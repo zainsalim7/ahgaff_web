@@ -120,7 +120,7 @@ def _balance(c: dict) -> dict:
     for x in sorted(c.get("ledger") or [], key=lambda x: (x.get("date") or "", x.get("created_at") or "")):
         side = KINDS[x["kind"]][1]
         if x["kind"] in CASH and x.get("status") != "received":
-            pend += x["amount"] if x.get("status") == "pending" else 0
+            pend += x["amount"]
             continue
         cr += x["amount"] if side == "credit" else 0
         db_ += x["amount"] if side == "debit" else 0
@@ -372,8 +372,14 @@ async def my_contracts(u: dict = Depends(get_current_user)):
 async def get_contract(cid: str, u: dict = Depends(get_current_user)):
     db = get_db()
     c = await _can_read(db, u, cid)
+    from services.hr_contract_pdf import contract_ctx
+    from services.vp_pdf import _fill
     out = _out(c)
     out["can_manage"] = has_permission(u, P_CONTRACTS)
+    ctx = contract_ctx(c, await _settings(db))
+    t = c.get("text") or {}
+    out["text_view"] = {"title": _fill(t.get("title"), ctx), "intro": _fill(t.get("intro"), ctx),
+                        "clauses": [{"title": _fill(x.get("title"), ctx), "body": _fill(x.get("body"), ctx)} for x in t.get("clauses") or []]}
     return out
 
 
@@ -482,7 +488,9 @@ async def add_ledger(cid: str, body: LedgerIn, u: dict = Depends(get_current_use
         raise HTTPException(status_code=400, detail="التاريخ مطلوب")
     if body.kind == "deduction" and not body.note.strip():
         raise HTTPException(status_code=400, detail="اكتب سبب الخصم")
-    if body.kind == "accrual" and body.period and any(x["kind"] == "accrual" and x.get("period") == body.period for x in c.get("ledger") or []):
+    if body.kind == "accrual" and not body.period:
+        raise HTTPException(status_code=400, detail="حدّد الشهر الذي يُستحق عنه الراتب")
+    if body.kind == "accrual" and any(x["kind"] == "accrual" and x.get("period") == body.period for x in c.get("ledger") or []):
         raise HTTPException(status_code=400, detail=f"راتب الشهر {body.period} مسجَّل مسبقاً")
     if body.kind == "payment":
         b = _balance(c)
@@ -510,6 +518,10 @@ async def delete_ledger(cid: str, lid: str, u: dict = Depends(get_current_user))
         raise HTTPException(status_code=404, detail="الحركة غير موجودة")
     if x.get("status") == "received":
         raise HTTPException(status_code=400, detail="لا تُحذف دفعة أكّد الموظف استلامها")
+    if KINDS[x["kind"]][1] == "credit":
+        b = _balance({**c, "ledger": [y for y in c["ledger"] if y["id"] != lid]})
+        if b["balance"] - b["pending"] < -0.001:
+            raise HTTPException(status_code=400, detail="لا يمكن حذف هذا الاستحقاق: صُرفت مبالغ مقابله وسيصبح الرصيد سالباً")
     await db.hr_contracts.update_one({"_id": c["_id"]}, {"$pull": {"ledger": {"id": lid}}, "$push": {"history": _hist(u, f"حذف حركة: {KINDS[x['kind']][0]} {x['amount']:,.0f}")}})
     return {"ok": True}
 

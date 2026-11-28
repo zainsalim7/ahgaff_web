@@ -251,3 +251,11 @@
 - GET /api/video-production/settings/contract-template (الافتراضي + المتغيرات)، GET /settings/contract-preview (PDF بالنص المحفوظ).
 - الواجهة: src/components/vp/ContractTemplateEditor.tsx داخل VpSettings. اختبارات VP: 20 passed (تتطلب REACT_APP_BACKEND_URL في البيئة).
 - أزيلت عبارة «تعميد الأمين العام» من العقد.
+
+## 2026-11-28 — عقود الموظفين (شؤون الموظفين)
+- صلاحية جديدة hr_manage_contracts (تُسند فردياً). صفحة /hr-contracts (العقود، نماذج العقود، الإعدادات) و/hr-my-contracts للموظف + زر في لوحة الموظف.
+- backend: routes/hr_contracts.py (prefix /api/hr/contracts)، services/hr_contract_pdf.py (النموذج الافتراضي من ملف المستخدم «عقد الموظفين.doc»). مجموعات: hr_contracts, hr_contract_templates, hr_contract_settings, hr_counters.
+- التسلسل: مسودة → إرسال → موافقة الموظف/إعادته بملاحظة → تعميد الإدارة → ساري → منتهٍ (مع استرجاع للتعديل).
+- كشف الحساب يدوي: استحقاق راتب لكل شهر (بلا تكرار)، مكافأة/بدل/إضافي، خصم بسبب، سلفة ودفعة تحتاجان تأكيد الموظف → سند HR-RC-YYYY-####. منع الدفع فوق الرصيد ومنع حذف استحقاق يجعل الرصيد سالباً.
+- PDF: العقد، كشف الحساب، السند بكليشة سجل الخطابات. وثيقة تطبيق الموظف: memory/handoffs/EMPLOYEE_APP_CONTRACTS.md
+- اختبارات: tests/test_hr_contracts.py + tests/test_hr_contracts_extended.py (29 passed مع VP). iteration_215. إصلاح z-index لقائمة HrSelect داخل النوافذ.

@@ -7,12 +7,12 @@ import { HC_COLOR, errOf, hc, hcPdf, money } from './hcUi';
 const Info = ({ c }: { c: any }) => { const f = c.fields || {}; const rows: [string, any][] = [['الموظف', `${c.employee_name}${c.employee_no ? ` (${c.employee_no})` : ''}`], ['المسمى الوظيفي', f.job_title], ['الوحدة', f.unit_name], ['المسؤول المباشر', f.manager_name], ['المباشرة', f.start_date], ['المدة', f.duration_type === 'fixed' ? `محددة حتى ${f.end_date}` : 'غير محددة'], ['الراتب الشهري', money(+f.salary || 0)], ['الدوام', [f.work_days, f.work_start && `${f.work_start}–${f.work_end}`].filter(Boolean).join(' · ')]];
   return <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px 18px', fontSize: 12.5 }}>{rows.map(([k, v]) => <div key={k} style={{ minWidth: 200 }}><span style={{ color: '#64748b' }}>{k}: </span><b>{v || '—'}</b></div>)}</div>; };
 
-export const HcContractDetail = ({ id, meta, admin, onEdit, onChanged }: { id: string; meta?: any; admin: boolean; onEdit?: (c: any) => void; onChanged?: () => void }) => {
+export const HcContractDetail = ({ id, meta, admin, onEdit, onChanged, onDeleted }: { id: string; meta?: any; admin: boolean; onEdit?: (c: any) => void; onChanged?: () => void; onDeleted?: () => void }) => {
   const [c, setC] = useState<any>(null); const [err, setErr] = useState('');
   const load = useCallback(() => api.get(hc(`/${id}`)).then((r) => setC(r.data)).catch((e) => setErr(errOf(e))), [id]);
   useEffect(() => { load(); }, [load]);
   const act = async (path: string, body?: any, confirm?: string) => { if (confirm && !window.confirm(confirm)) return; setErr(''); try { await api.post(hc(`/${id}${path}`), body); await load(); onChanged?.(); } catch (e) { setErr(errOf(e)); } };
-  const del = async () => { if (!window.confirm('حذف مسودة العقد؟')) return; try { await api.delete(hc(`/${id}`)); onChanged?.(); } catch (e) { setErr(errOf(e)); } };
+  const del = async () => { if (!window.confirm('حذف مسودة العقد؟')) return; try { await api.delete(hc(`/${id}`)); onChanged?.(); onDeleted?.(); } catch (e) { setErr(errOf(e)); } };
   const withNote = (path: string, q: string, required = false) => { const note = window.prompt(q); if (note === null || (required && !note.trim())) return; act(path, { note }); };
   if (!c) return <div style={{ padding: 20 }}>{err || 'جارٍ التحميل…'}</div>;
   const s = c.status;
@@ -35,7 +35,7 @@ export const HcContractDetail = ({ id, meta, admin, onEdit, onChanged }: { id: s
       {c.employee_note && ['returned', 'draft'].includes(s) && <div style={{ ...card, borderColor: '#f59e0b', background: '#fffbeb' }} data-testid="hc-d-note">ملاحظة الموظف: {c.employee_note}</div>}
       <div style={card}><Info c={c} /></div>
       <details style={card} data-testid="hc-d-text"><summary style={{ cursor: 'pointer', fontWeight: 800 }}>نص العقد وبنوده</summary>
-        <div style={{ fontSize: 12.5, lineHeight: 1.9, marginTop: 8 }}><b>{c.text?.title}</b>{(c.text?.clauses || []).map((x: any, i: number) => <div key={i} style={{ marginTop: 6 }}>{x.title && <b>{x.title}</b>}<div style={{ whiteSpace: 'pre-wrap' }}>{x.body}</div></div>)}</div>
+        <div style={{ fontSize: 12.5, lineHeight: 1.9, marginTop: 8 }}><b>{c.text_view?.title}</b>{c.text_view?.intro && <div>{c.text_view.intro}</div>}{(c.text_view?.clauses || []).map((x: any, i: number) => <div key={i} style={{ marginTop: 6 }}>{x.title && <b>{x.title}</b>}<div style={{ whiteSpace: 'pre-wrap' }}>{x.body}</div></div>)}</div>
       </details>
       {['issued', 'ended'].includes(s) && <HcLedger c={c} meta={meta} admin={admin} onChanged={() => { load(); onChanged?.(); }} />}
       <details style={card} data-testid="hc-d-history"><summary style={{ cursor: 'pointer', fontWeight: 800 }}>سجل العقد</summary>

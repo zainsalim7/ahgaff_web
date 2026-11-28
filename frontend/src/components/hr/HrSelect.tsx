@@ -29,7 +29,7 @@ const DropMenu: React.FC<{ anchor: React.RefObject<HTMLElement | null>; menuRef:
   }, [anchor, maxHeight]);
   if (!pos) return null;
   return createPortal(
-    <div ref={menuRef} data-testid={testID} style={{ position: 'fixed', top: pos.top, left: pos.left, width: pos.width, zIndex: 5000, backgroundColor: '#fff', border: '1px solid #e2e8f0', borderRadius: 10, boxShadow: '0 10px 30px rgba(0,0,0,0.18)', overflow: 'hidden', direction: 'rtl', maxHeight, display: 'flex', flexDirection: 'column' }}>{children}</div>,
+    <div ref={menuRef} data-testid={testID} style={{ position: 'fixed', top: pos.top, left: pos.left, width: pos.width, zIndex: 10050, backgroundColor: '#fff', border: '1px solid #e2e8f0', borderRadius: 10, boxShadow: '0 10px 30px rgba(0,0,0,0.18)', overflow: 'hidden', direction: 'rtl', maxHeight, display: 'flex', flexDirection: 'column' }}>{children}</div>,
     document.body,
   );
 };

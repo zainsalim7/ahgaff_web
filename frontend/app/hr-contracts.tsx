@@ -43,7 +43,7 @@ const ContractsTab = ({ meta }: { meta: any }) => {
       {edit && <Modal title={edit.id ? `تعديل العقد ${edit.ref_no}` : 'عقد عمل جديد'} onClose={() => setEdit(null)} width={960} testID="hc-form-modal" closeOnOverlay={false}>
         <HcContractForm initial={edit.id ? edit : undefined} meta={meta} onDone={() => { setEdit(null); load(); }} /></Modal>}
       {open && !edit && <Modal title="تفاصيل عقد العمل" onClose={() => setOpen('')} width={980} testID="hc-detail-modal">
-        <HcContractDetail id={open} meta={meta} admin onEdit={(c) => setEdit(c)} onChanged={() => { load(); }} /></Modal>}
+        <HcContractDetail id={open} meta={meta} admin onEdit={(c) => setEdit(c)} onChanged={() => { load(); }} onDeleted={() => setOpen('')} /></Modal>}
     </div>
   );
 };

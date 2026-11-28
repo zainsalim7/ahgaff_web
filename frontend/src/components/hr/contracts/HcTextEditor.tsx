@@ -32,7 +32,7 @@ export const HcTextEditor = ({ value: t, onChange, vars }: { value: HcText; onCh
           </div>
           <textarea style={{ ...area, marginTop: 6 }} value={c.body} onChange={(e) => setCl(i, 'body', e.target.value)} data-testid={`hc-clause-body-${i}`} />
         </div>))}
-      <button onClick={() => up({ clauses: [...t.clauses, { title: `المادة (${t.clauses.length}): `, body: '' }] })} style={btn('#f1f5f9', { color: '#0f2440', marginTop: 8 })} data-testid="hc-clause-add">+ مادة</button>
+      <button onClick={() => up({ clauses: [...t.clauses, { title: `المادة (${t.clauses.filter((c) => c.title.includes('المادة')).length + 1}): `, body: '' }] })} style={btn('#f1f5f9', { color: '#0f2440', marginTop: 8 })} data-testid="hc-clause-add">+ مادة</button>
       <span style={{ ...lbl, marginTop: 8 }}>الخاتمة (اختياري)</span><input style={inp} value={t.closing} onChange={(e) => up({ closing: e.target.value })} data-testid="hc-text-closing" />
       <span style={{ ...lbl, marginTop: 8 }}>خانات التوقيع (عمودان، الأولى على اليمين — كل سطر في الخانة يُطبع سطراً)</span>
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>

@@ -7,6 +7,6 @@ export const PAY_COLOR: Record<string, string> = { pending: '#d97706', received:
 export const PAY_AR: Record<string, string> = { pending: 'بانتظار تأكيد الموظف', received: 'مستلم', disputed: 'اعترض الموظف' };
 export const money = (v: number) => (v || 0).toLocaleString('en-US', { maximumFractionDigits: 0 });
 export const errOf = (e: any, d = 'تعذر تنفيذ العملية') => e?.response?.data?.detail || d;
-export const hcPdf = async (path: string, name: string) => { const r = await api.get(hc(path), { responseType: 'blob' }); downloadBlob(r.data, name, 'application/pdf'); };
-export const today = () => new Date().toISOString().slice(0, 10);
+export const hcPdf = async (path: string, name: string) => { try { const r = await api.get(hc(path), { responseType: 'blob' }); downloadBlob(r.data, name, 'application/pdf'); } catch { window.alert('تعذر تنزيل الملف'); } };
+export const today = () => { const d = new Date(); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
 export type HcText = { title: string; intro: string; clauses: { title: string; body: string }[]; closing: string; signatures: string[] };

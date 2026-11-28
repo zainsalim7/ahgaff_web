@@ -1,0 +1,46 @@
+{
+  "summary": "Tested HR employee contracts (عقود الموظفين) end to end, backend and UI. Backend: 9/9 pytest pass (3 existing + 6 new extended tests). UI: admin create (picking EMP-100 prefills the fields), per-contract clause edit, send, employee return with note, admin edit and resend, employee accept, admin تعميد, ledger (accrual, blocked duplicate month, bonus, deduction needing a reason, blocked over-balance payment, payment, advance), employee confirm (HR-RC-2026-#### receipt) and dispute, all PDFs for admin and employee, templates create/edit/copy/preview/delete, settings tab, permission-denied text for EMP-100, regression pages. Found 1 critical UI bug: the employee dropdown in the new-contract modal opened behind the modal and could not be clicked. I fixed it (z-index). Also 2 minor UI bugs and some business-logic edge cases.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/hr/contracts/{cid}/ledger (payment) + _balance()", "issue": "Disputed cash entries are not counted in 'pending', and the payment cap only subtracts 'pending'. So while an advance or payment is disputed, the admin can record another payment for the same money. If the employee later confirms the disputed entry, the balance can go negative. The admin's 'pending' figure also hides disputed amounts."},
+      {"endpoint": "DELETE /api/hr/contracts/{cid}/ledger/{lid}", "issue": "An accrual or bonus can be deleted after payments against it were received. The balance then goes negative with no warning."},
+      {"endpoint": "POST /api/hr/contracts/{cid}/ledger (accrual)", "issue": "The duplicate-month check only runs when 'period' is sent. The API allows an accrual with no period, which skips the check. The UI always sends a period."},
+      {"endpoint": "models/permissions.py HR_ROLE_PRESETS/_HR_ALL", "issue": "hr_manage_contracts is not in the hr_manager preset. It can still be assigned on its own, which matches the request, but it may be worth adding to the 'مدير شؤون الموظفين' preset."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "HrSelect DropMenu inside CorrUI Modal (HcContractForm employee picker)", "issue": "CRITICAL, FIXED BY TESTER: the dropdown menu (portal, zIndex 5000) rendered behind the CorrUI Modal overlay (zIndex 9999). Employee options could not be clicked ('subtree intercepts pointer events'), so a new contract could not be created from the UI. Fix: raised DropMenu zIndex to 10050 in src/components/hr/HrSelect.tsx. Re-tested and it works.", "selector": "[data-testid=hc-f-employee-opt-*]", "priority": "CRITICAL (fixed)"},
+      {"component": "HcContractDetail delete draft (hr-contracts.tsx)", "issue": "After deleting a draft, the row disappears from the list but the detail modal stays open and shows the deleted contract with its Send/Edit/Delete buttons. del() only calls onChanged and never closes the modal. Add an onDeleted callback that runs setOpen('').", "selector": "[data-testid=hc-d-delete]", "priority": "MEDIUM"},
+      {"component": "HcTextEditor clause add", "issue": "A new clause's default title is `المادة (${t.clauses.length})` (off by one). In a new template the 2nd clause also gets 'المادة (1): '. Use length+1.", "selector": "[data-testid=hc-clause-add]", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Contract detail → نص العقد وبنوده (admin and employee)", "issues": ["The on-screen clause text shows raw placeholders such as {job_title}, {salary}, {currency}, {start_date} instead of the real values. The employee is asked to approve on this screen, so the text should show the real values, as the PDF does."]},
+      {"screen": "hcUi.today()", "issues": ["new Date().toISOString() gives the UTC date. Between 00:00 and 03:00 Yemen time the default date and month are the previous day/month."]},
+      {"screen": "hcPdf", "issues": ["There is no try/catch, so a failed PDF download is an unhandled rejection and the user sees nothing."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_hr_contracts.py", "/app/backend/tests/test_hr_contracts_extended.py", "/app/test_reports/pytest/hr_contracts.xml"],
+  "action_items": [
+    "Close the detail modal after a draft is deleted (HcContractDetail del → parent setOpen(''))",
+    "Show variables substituted with real values in the on-screen contract text (detail view) so the employee reviews the actual terms",
+    "Fix the off-by-one default clause number in HcTextEditor",
+    "Count disputed cash entries in the payment cap and the pending figure (or block new payments while one is disputed)",
+    "Optional: block or warn on deleting an accrual or bonus when the balance would go negative; require a period for accruals in the API",
+    "Keep the HrSelect zIndex fix (10050). Check other dropdowns used inside CorrUI modals"
+  ],
+  "critical_code_review_comments": [
+    "HrSelect DropMenu z-index was below CorrUI Modal; any HrSelect inside a CorrUI Modal was unusable (fixed)",
+    "_balance(): 'pending' counts only status=='pending'; disputed amounts drop out of every total",
+    "update_contract ignores template_id changes (text stays the same unless sent explicitly). Fine, but undocumented",
+    "Code is otherwise clean: _id excluded, atomic status transitions via filtered update_one, the employee-only check is correct, drafts are hidden from the employee"
+  ],
+  "updated_files": ["/app/frontend/src/components/hr/HrSelect.tsx (DropMenu zIndex 5000→10050)", "/app/backend/tests/test_hr_contracts_extended.py (new)"],
+  "success_rate": {"backend": "100% (9/9 + 20/20 VP regression)", "frontend": "95% (all flows pass after the dropdown fix; draft-delete modal bug remains)"},
+  "seed_data_creation": "None kept. The test contracts (including UI contract HC-2026-0007, deleted by id from mongo) and the TEST templates were all deleted; the default template 'عقد عمل موظف' is kept. Side effects: hr_counters were incremented (HC and HR-RC numbering), and notifications were sent to EMP-100 and the admins. Settings were re-saved with their original values.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Login via API, then set localStorage token/user. The EMP-100 employee id comes from /api/hr/contracts/employees. Contract flow testids are confirmed working. window.confirm/prompt are used; accept them with a dialog handler. Run: set -a; . /app/backend/.env; set +a; export REACT_APP_BACKEND_URL=...; pytest tests/test_hr_contracts*.py -p no:xdist. Regression pages /video-production, /hr-my-leaves and /hr-tasks load; VP tests 20/20 pass."
+}
