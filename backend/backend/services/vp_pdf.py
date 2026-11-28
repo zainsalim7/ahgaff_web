@@ -147,7 +147,7 @@ def contract_pdf(c: dict, st: dict, lh: dict = None) -> bytes:
               Spacer(1, 8), P("والله ولي التوفيق", "c"), Spacer(1, 10)]
         from .pdf_pages import _ar
         sig = Table([[_ar("توقيع الطرف الثاني: ......................"), _ar("توقيع الطرف الأول: ...................... الختم:")],
-                     [_ar(f"التاريخ: {_dots('', 18)}"), _ar("تعميد الأمين العام — التوقيع: ......................")]], colWidths=[W / 2, W / 2])
+                     [_ar(f"التاريخ: {_dots('', 18)}"), ""]], colWidths=[W / 2, W / 2])
         sig.setStyle(TableStyle([("FONTNAME", (0, 0), (-1, -1), "Amiri-Bold"), ("FONTSIZE", (0, 0), (-1, -1), 10.5),
                                  ("ALIGN", (0, 0), (-1, -1), "RIGHT"), ("TOPPADDING", (0, 0), (-1, -1), 10), ("TEXTCOLOR", (0, 0), (-1, -1), colors.black)]))
         return s + [sig]

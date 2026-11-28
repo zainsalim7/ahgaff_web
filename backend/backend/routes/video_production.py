@@ -144,7 +144,7 @@ async def _contract(db, cid: str, u, staff_only=False) -> dict:
         ok = raw["teacher_id"] in await _my_tids(db, u) and raw["status"] in TEACHER_VISIBLE and await _app_visible(db, raw["teacher_id"])
     if not ok:
         raise HTTPException(status_code=403, detail="غير مصرح بالوصول إلى هذا العقد")
-    return {**raw, "_id": raw["_id"]}
+    return {**raw, "_id": str(raw["_id"])}
 
 
 def _hist(action: str, u: dict, note: str = "", **extra) -> dict:
@@ -479,7 +479,7 @@ async def update_contract(cid: str, body: ContractIn, u: dict = Depends(get_curr
             raise HTTPException(status_code=400, detail="التعديل يجعل المستحق أقل من المصروف للمدرس")
         d.update({"status": "sent", "teacher_accepted_at": None})
         note += " — أُعيد للمدرس للموافقة ثم التعميد"
-    await db.vp_contracts.update_one({"_id": c["_id"]}, {"$set": d, "$push": {"history": _hist(note, u)}})
+    await db.vp_contracts.update_one({"_id": ObjectId(c["_id"])}, {"$set": d, "$push": {"history": _hist(note, u)}})
     if reapprove:
         await notify_users(db, await _teacher_user_ids(db, c["teacher_id"]), "🎬 ملحق تعديل على عقدك", f"عُدّل عقد {c['course_name']} ({c['ref_no']}) — راجعه ووافق عليه من التطبيق",
                            "video_production", {"type": "video_contract", "id": cid, "route": "/video-production"})
@@ -512,7 +512,7 @@ async def contract_status(cid: str, body: ActIn, u: dict = Depends(get_current_u
         sets["issued_at"] = _now().isoformat()
     if body.action in ("send", "recall"):
         sets["teacher_accepted_at"] = None
-    await db.vp_contracts.update_one({"_id": c["_id"]}, {"$set": sets, "$push": {"history": _hist(label, u, body.note)}})
+    await db.vp_contracts.update_one({"_id": ObjectId(c["_id"])}, {"$set": sets, "$push": {"history": _hist(label, u, body.note)}})
     if body.action in ("send", "issue", "terminate"):
         await notify_users(db, await _teacher_user_ids(db, c["teacher_id"]), "🎬 عقد الإنتاج المرئي",
                            f"{label}: {c['course_name']} ({c['ref_no']})", "video_production", {"type": "video_contract", "id": cid, "route": "/video-production"})
@@ -549,7 +549,7 @@ async def item_status(cid: str, key: str, body: ItemAct, u: dict = Depends(get_c
         upd["items.$.delivered_at"] = now
     if body.status in ("accepted", "partial"):
         upd["items.$.accepted_at"] = now
-    await db.vp_contracts.update_one({"_id": c["_id"], "items.key": key},
+    await db.vp_contracts.update_one({"_id": ObjectId(c["_id"]), "items.key": key},
                                      {"$set": upd, "$push": {"history": _hist(f"{it['name']}: {ITEM_STATUS[body.status]}", u, body.note)}})
     return {"ok": True}
 
@@ -578,7 +578,7 @@ async def add_payment(cid: str, body: PayIn, u: dict = Depends(get_current_user)
         raise HTTPException(status_code=400, detail=f"المبلغ يتجاوز المستحق غير المصروف ({pr['balance']:,.0f})")
     p = {"id": str(ObjectId()), "status": "pending", "amount": body.amount, "date": body.date or _now().date().isoformat(), "stage": body.stage, "note": body.note,
          "by": u.get("full_name") or u.get("username"), "at": _now().isoformat()}
-    await db.vp_contracts.update_one({"_id": c["_id"]}, {"$push": {"payments": p, "history": _hist(f"صرف دفعة {body.amount:,.0f}", u, body.stage or body.note)}})
+    await db.vp_contracts.update_one({"_id": ObjectId(c["_id"])}, {"$push": {"payments": p, "history": _hist(f"صرف دفعة {body.amount:,.0f}", u, body.stage or body.note)}})
     await notify_users(db, await _teacher_user_ids(db, c["teacher_id"]), "💰 دفعة بانتظار تأكيد استلامك",
                        f"صُرف لك {body.amount:,.0f} من مستحقات عقد {c['course_name']} — أكّد الاستلام من التطبيق", "video_production",
                        {"type": "video_payment", "id": cid, "payment_id": p["id"], "route": "/video-production"})
@@ -595,7 +595,7 @@ async def del_payment(cid: str, pid: str, u: dict = Depends(get_current_user)):
         raise HTTPException(status_code=404, detail="الدفعة غير موجودة")
     if pay.get("status", "received") == "received":
         raise HTTPException(status_code=400, detail="لا يمكن حذف دفعة أكّد المدرس استلامها (سند استلام)")
-    await db.vp_contracts.update_one({"_id": c["_id"]}, {"$pull": {"payments": {"id": pid}}, "$push": {"history": _hist("حذف دفعة", u)}})
+    await db.vp_contracts.update_one({"_id": ObjectId(c["_id"])}, {"$pull": {"payments": {"id": pid}}, "$push": {"history": _hist("حذف دفعة", u)}})
     return {"ok": True}
 
 
@@ -992,7 +992,7 @@ async def my_accept(cid: str, u: dict = Depends(get_current_user)):
     c = await _my_contract(db, cid, u)
     if c["status"] != "sent":
         raise HTTPException(status_code=400, detail="العقد ليس بانتظار موافقتك")
-    await db.vp_contracts.update_one({"_id": c["_id"]}, {"$set": {"status": "teacher_accepted", "teacher_accepted_at": _now().isoformat()},
+    await db.vp_contracts.update_one({"_id": ObjectId(c["_id"])}, {"$set": {"status": "teacher_accepted", "teacher_accepted_at": _now().isoformat()},
                                                         "$push": {"history": _hist("موافقة المدرس على العقد وبنوده", u)}})
     await _notify_admin(db, c, "🎬 وافق المدرس على العقد", f"{c['teacher_name']} وافق على عقد {c['course_name']} ({c['ref_no']}) — بانتظار التعميد")
     return {"ok": True}
@@ -1010,7 +1010,7 @@ async def my_return(cid: str, body: NoteIn, u: dict = Depends(get_current_user))
         raise HTTPException(status_code=400, detail="العقد ليس بانتظار موافقتك")
     if not body.note.strip():
         raise HTTPException(status_code=400, detail="اكتب ملاحظتك على العقد")
-    await db.vp_contracts.update_one({"_id": c["_id"]}, {"$set": {"status": "returned", "teacher_note": body.note.strip()},
+    await db.vp_contracts.update_one({"_id": ObjectId(c["_id"])}, {"$set": {"status": "returned", "teacher_note": body.note.strip()},
                                                         "$push": {"history": _hist("أعاد المدرس العقد بملاحظة", u, body.note.strip())}})
     await _notify_admin(db, c, "🎬 ملاحظة المدرس على العقد", f"{c['teacher_name']} أعاد عقد {c['ref_no']}: {body.note.strip()}")
     return {"ok": True}
@@ -1040,7 +1040,7 @@ async def my_payment_answer(cid: str, pid: str, body: PayAnswer, u: dict = Depen
         label, msg = f"اعتراض على دفعة {pay['amount']:,.0f}", f"{c['teacher_name']} اعترض على دفعة {pay['amount']:,.0f}: {body.note.strip()}"
     else:
         raise HTTPException(status_code=400, detail="إجراء غير معروف")
-    await db.vp_contracts.update_one({"_id": c["_id"], "payments.id": pid}, {"$set": sets, "$push": {"history": _hist(label, u, body.note)}})
+    await db.vp_contracts.update_one({"_id": ObjectId(c["_id"]), "payments.id": pid}, {"$set": sets, "$push": {"history": _hist(label, u, body.note)}})
     await _notify_admin(db, c, "💰 الدفعات — الإنتاج المرئي", msg)
     return {"ok": True, **({"receipt_no": sets.get("payments.$.receipt_no")} if body.action == "confirm" else {})}
 
