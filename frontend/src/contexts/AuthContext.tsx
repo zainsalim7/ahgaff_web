@@ -97,6 +97,7 @@ export const PERMISSIONS = {
   HR_MANAGE_CORRESPONDENCE: 'hr_manage_correspondence',
   HR_MANAGE_TASKS: 'hr_manage_tasks',
   HR_MANAGE_APPRAISALS: 'hr_manage_appraisals',
+  HR_MANAGE_CONTRACTS: 'hr_manage_contracts',
   ISSUE_LETTERS: 'issue_letters',
   MANAGE_LETTER_SETTINGS: 'manage_letter_settings',
   MANAGE_STUDENT_EXCUSES: 'manage_student_excuses',

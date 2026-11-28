@@ -180,9 +180,11 @@ export const MENU_ITEMS: MenuItem[] = [
   { id: 'hr-profile-requests', label: 'طلبات تعديل البيانات', icon: 'create', path: '/hr-profile-requests', category: 'administrative', permissions: [PERMISSIONS.HR_VIEW_EMPLOYEES, PERMISSIONS.HR_MANAGE_EMPLOYEES] },
   { id: 'hr-photo-approvals', label: 'اعتماد صور البطاقات', icon: 'images', path: '/hr-photo-approvals', category: 'administrative', permissions: [PERMISSIONS.HR_VIEW_EMPLOYEES, PERMISSIONS.HR_MANAGE_EMPLOYEES, 'hr_approve_photos'], advPermissionKeys: ['cards_hr_cards_pending_photos'] },
   { id: 'hr-card-print', label: 'طباعة بطاقات الموظفين', icon: 'print', path: '/hr-card-print', category: 'administrative', permissions: [PERMISSIONS.HR_VIEW_EMPLOYEES, PERMISSIONS.HR_MANAGE_EMPLOYEES, 'hr_print_cards'], advPermissionKeys: ['cards_hr_card_print_get_print_settings'] },
+  { id: 'hr-contracts', label: 'عقود الموظفين', icon: 'document-attach', path: '/hr-contracts', category: 'administrative', permissions: [PERMISSIONS.HR_MANAGE_CONTRACTS] },
   { id: 'hr-tasks', label: 'المهام', icon: 'checkbox', path: '/hr-tasks', category: 'administrative', permissions: [], forAll: true },
   { id: 'hr-appraisals', label: 'التقييم السنوي', icon: 'star', path: '/hr-appraisals', category: 'administrative', permissions: [], forAll: true },
   { id: 'hr-my-profile', label: 'ملفي الإداري', icon: 'person-circle', path: '/hr-my-profile', category: 'administrative', permissions: [], forAll: true },
+  { id: 'hr-my-contracts', label: 'عقودي ومستحقاتي', icon: 'wallet', path: '/hr-my-contracts', category: 'administrative', permissions: [], forAll: true },
   { id: 'hr-my-leaves', label: 'إجازاتي', icon: 'calendar', path: '/hr-my-leaves', category: 'administrative', permissions: [], forAll: true },
 
   // 📜 المراسلات الرسمية (المرحلة 1) — الصلاحيات تُقيَّم في الخادم حسب العضويات التنظيمية

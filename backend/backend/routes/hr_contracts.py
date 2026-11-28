@@ -1,0 +1,574 @@
+"""📝 عقود الموظفين — نماذج قابلة للتعديل، اعتماد من الطرفين، وكشف حساب (له/عليه) وسندات استلام"""
+from datetime import datetime
+from typing import List, Optional
+
+from bson import ObjectId
+from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import Response
+from pydantic import BaseModel
+
+from .deps import get_current_user, get_db, has_permission, log_activity
+from .hr_common import (YEMEN_TZ, _oid, assert_in_scope, employee_user_ids, find_my_employee, hr_manager_user_ids, notify_users,
+                        scope_employee_ids, user_id_of)
+
+router = APIRouter(prefix="/hr/contracts", tags=["شؤون الموظفين - عقود الموظفين"])
+P_CONTRACTS = "hr_manage_contracts"
+STATUS = {"draft": "مسودة", "sent": "بانتظار موافقة الموظف", "returned": "أعاده الموظف بملاحظة", "employee_accepted": "وافق الموظف — بانتظار التعميد",
+          "issued": "معمّد / ساري", "ended": "منتهٍ"}
+KINDS = {"accrual": ("استحقاق راتب", "credit"), "bonus": ("مكافأة / بدل / عمل إضافي", "credit"), "deduction": ("خصم", "debit"),
+         "advance": ("سلفة", "debit"), "payment": ("دفعة مصروفة", "debit")}
+CASH = ("advance", "payment")
+DEFAULT_SETTINGS = {"first_party_org": "جامعة الأحقاف – كلية التعليم عن بُعد", "first_party_name": "", "first_party_title": "", "currency": "ريال يمني",
+                    "letterhead_id": "", "default_pay_method": "التحويل البنكي"}
+FIELD_KEYS = ("job_title", "unit_name", "manager_name", "work_place", "start_date", "duration_type", "end_date", "probation", "work_days", "work_start",
+              "work_end", "salary", "pay_day", "pay_method", "first_party_name", "first_party_title")
+
+
+def _now() -> str:
+    return datetime.now(YEMEN_TZ).isoformat()
+
+
+def _guard(u):
+    if not has_permission(u, P_CONTRACTS):
+        raise HTTPException(status_code=403, detail="ليست لديك صلاحية إدارة عقود الموظفين")
+
+
+class Clause(BaseModel):
+    title: str = ""
+    body: str = ""
+
+
+class TextIn(BaseModel):
+    title: str
+    intro: str = ""
+    clauses: List[Clause] = []
+    closing: str = ""
+    signatures: List[str] = []
+
+
+class TemplateIn(TextIn):
+    name: str
+
+
+class ContractIn(BaseModel):
+    employee_id: str
+    template_id: str = ""
+    contract_date: str = ""
+    fields: dict = {}
+    text: Optional[TextIn] = None
+
+
+class LedgerIn(BaseModel):
+    kind: str
+    amount: float
+    date: str
+    note: str = ""
+    period: str = ""
+
+
+class NoteIn(BaseModel):
+    note: str = ""
+
+
+class SettingsIn(BaseModel):
+    first_party_org: str = ""
+    first_party_name: str = ""
+    first_party_title: str = ""
+    currency: str = "ريال يمني"
+    letterhead_id: str = ""
+    default_pay_method: str = ""
+
+
+def _clean_text(t: dict) -> dict:
+    t["title"] = (t.get("title") or "").strip()
+    if not t["title"]:
+        raise HTTPException(status_code=400, detail="عنوان العقد مطلوب")
+    t["clauses"] = [c for c in t.get("clauses") or [] if c["title"].strip() or c["body"].strip()][:60]
+    if not t["clauses"]:
+        raise HTTPException(status_code=400, detail="أضف مادة واحدة على الأقل")
+    t["signatures"] = [s for s in t.get("signatures") or [] if s.strip()][:6]
+    return t
+
+
+async def _settings(db) -> dict:
+    s = await db.hr_contract_settings.find_one({"_id": "main"}) or {}
+    return {**DEFAULT_SETTINGS, **{k: v for k, v in s.items() if k != "_id"}}
+
+
+async def _seq(db, key: str) -> int:
+    r = await db.hr_counters.find_one_and_update({"_id": key}, {"$inc": {"n": 1}}, upsert=True, return_document=True)
+    return r["n"]
+
+
+async def _emp(db, eid: str) -> dict:
+    e = await db.employees.find_one({"_id": _oid(eid, "الموظف")})
+    if not e:
+        raise HTTPException(status_code=404, detail="الموظف غير موجود")
+    return e
+
+
+async def _emp_info(db, e: dict) -> dict:
+    unit = await db.org_units.find_one({"_id": ObjectId(e["org_unit_id"])}, {"name": 1}) if ObjectId.is_valid(e.get("org_unit_id") or "") else None
+    mgr = await db.employees.find_one({"_id": ObjectId(e["manager_employee_id"])}, {"full_name": 1}) if ObjectId.is_valid(e.get("manager_employee_id") or "") else None
+    return {"employee_name": e.get("full_name", ""), "employee_no": e.get("employee_no", ""), "national_id": e.get("national_id", ""), "address": e.get("address", ""),
+            "phone": e.get("phone", ""), "email": e.get("email", ""), "unit_name": (unit or {}).get("name", ""), "manager_name": (mgr or {}).get("full_name", "")}
+
+
+def _balance(c: dict) -> dict:
+    cr = db_ = pend = 0.0
+    rows = []
+    for x in sorted(c.get("ledger") or [], key=lambda x: (x.get("date") or "", x.get("created_at") or "")):
+        side = KINDS[x["kind"]][1]
+        if x["kind"] in CASH and x.get("status") != "received":
+            pend += x["amount"] if x.get("status") == "pending" else 0
+            continue
+        cr += x["amount"] if side == "credit" else 0
+        db_ += x["amount"] if side == "debit" else 0
+        desc = KINDS[x["kind"]][0] + (f" — {x['period']}" if x.get("period") else "") + (f" — {x['note']}" if x.get("note") else "")
+        rows.append({"date": x.get("date", ""), "desc": desc, "credit": x["amount"] if side == "credit" else 0, "debit": x["amount"] if side == "debit" else 0,
+                     "receipt_no": x.get("receipt_no", "")})
+    return {"credit": cr, "debit": db_, "balance": cr - db_, "pending": pend, "rows": rows}
+
+
+def _out(c: dict) -> dict:
+    b = _balance(c)
+    d = {k: v for k, v in c.items() if k != "_id"}
+    d["id"] = str(c["_id"])
+    d["status_ar"] = STATUS.get(c["status"], c["status"])
+    d["ledger"] = [{**x, "kind_ar": KINDS[x["kind"]][0], "side": KINDS[x["kind"]][1]} for x in c.get("ledger") or []]
+    d["balance"] = {k: b[k] for k in ("credit", "debit", "balance", "pending")}
+    d["ledger_rows"] = b["rows"]
+    return d
+
+
+async def _get(db, cid: str) -> dict:
+    c = await db.hr_contracts.find_one({"_id": _oid(cid, "العقد")})
+    if not c:
+        raise HTTPException(status_code=404, detail="العقد غير موجود")
+    return c
+
+
+async def _admin_get(db, u, cid: str) -> dict:
+    _guard(u)
+    c = await _get(db, cid)
+    await assert_in_scope(db, u, employee_id=c["employee_id"])
+    return c
+
+
+async def _mine_get(db, u, cid: str) -> dict:
+    c = await _get(db, cid)
+    me = await find_my_employee(db, u)
+    if not me or str(me["_id"]) != c["employee_id"] or c["status"] == "draft":
+        raise HTTPException(status_code=403, detail="غير مصرح")
+    return c
+
+
+async def _can_read(db, u, cid: str) -> dict:
+    c = await _get(db, cid)
+    me = await find_my_employee(db, u)
+    if me and str(me["_id"]) == c["employee_id"] and c["status"] != "draft":
+        return c
+    return await _admin_get(db, u, cid)
+
+
+def _hist(u, action: str, note: str = "") -> dict:
+    return {"at": _now(), "by": u.get("full_name") or u.get("username", ""), "action": action, "note": note}
+
+
+async def _notify_emp(db, c: dict, title: str, msg: str):
+    uid = (await employee_user_ids(db, [c["employee_id"]])).get(c["employee_id"])
+    if uid:
+        await notify_users(db, [uid], title, msg, "hr_contract", {"data": {"type": "hr_contract", "contract_id": str(c["_id"])}})
+
+
+async def _notify_admins(db, c: dict, title: str, msg: str):
+    await notify_users(db, await hr_manager_user_ids(db, P_CONTRACTS), title, msg, "hr_contract", {"data": {"type": "hr_contract", "contract_id": str(c["_id"])}})
+
+
+async def _letterhead(db, st: dict) -> dict:
+    lid = st.get("letterhead_id")
+    d = await db.letterheads.find_one({"_id": ObjectId(lid)}) if lid and ObjectId.is_valid(lid) else None
+    return d or await db.letterheads.find_one({"is_default": True}) or {}
+
+
+def _pdf(pdf: bytes, name: str) -> Response:
+    from urllib.parse import quote
+    return Response(pdf, media_type="application/pdf", headers={"Content-Disposition": f"inline; filename*=UTF-8''{quote(name)}"})
+
+
+# ══════════ الإعدادات والنماذج ══════════
+@router.get("/settings")
+async def get_settings(u: dict = Depends(get_current_user)):
+    _guard(u)
+    from services.hr_contract_pdf import HC_VARS
+    db = get_db()
+    lhs = [{"id": str(x["_id"]), "name": x.get("name", "")} for x in await db.letterheads.find({"is_active": {"$ne": False}}, {"name": 1}).to_list(200)]
+    return {"settings": await _settings(db), "vars": HC_VARS, "letterheads": lhs, "kinds": {k: v[0] for k, v in KINDS.items()}, "statuses": STATUS}
+
+
+@router.put("/settings")
+async def put_settings(body: SettingsIn, u: dict = Depends(get_current_user)):
+    _guard(u)
+    await get_db().hr_contract_settings.update_one({"_id": "main"}, {"$set": body.dict()}, upsert=True)
+    return await _settings(get_db())
+
+
+@router.get("/templates")
+async def list_templates(u: dict = Depends(get_current_user)):
+    _guard(u)
+    db = get_db()
+    if not await db.hr_contract_templates.count_documents({}):
+        from services.hr_contract_pdf import HC_TEMPLATE
+        await db.hr_contract_templates.insert_one({**HC_TEMPLATE, "is_active": True, "created_at": _now()})
+    return [{**{k: v for k, v in t.items() if k != "_id"}, "id": str(t["_id"])} for t in await db.hr_contract_templates.find().sort("created_at", 1).to_list(200)]
+
+
+@router.post("/templates")
+async def create_template(body: TemplateIn, u: dict = Depends(get_current_user)):
+    _guard(u)
+    d = _clean_text(body.dict())
+    d["name"] = d["name"].strip() or d["title"]
+    r = await get_db().hr_contract_templates.insert_one({**d, "is_active": True, "created_at": _now()})
+    return {"id": str(r.inserted_id)}
+
+
+@router.put("/templates/{tid}")
+async def update_template(tid: str, body: TemplateIn, u: dict = Depends(get_current_user)):
+    _guard(u)
+    d = _clean_text(body.dict())
+    d["name"] = d["name"].strip() or d["title"]
+    r = await get_db().hr_contract_templates.update_one({"_id": _oid(tid, "النموذج")}, {"$set": {**d, "updated_at": _now()}})
+    if not r.matched_count:
+        raise HTTPException(status_code=404, detail="النموذج غير موجود")
+    return {"ok": True}
+
+
+@router.delete("/templates/{tid}")
+async def delete_template(tid: str, u: dict = Depends(get_current_user)):
+    _guard(u)
+    db = get_db()
+    if await db.hr_contract_templates.count_documents({}) <= 1:
+        raise HTTPException(status_code=400, detail="لا يمكن حذف آخر نموذج")
+    await db.hr_contract_templates.delete_one({"_id": _oid(tid, "النموذج")})
+    return {"ok": True}
+
+
+@router.get("/templates/{tid}/preview")
+async def preview_template(tid: str, u: dict = Depends(get_current_user)):
+    _guard(u)
+    from services.hr_contract_pdf import contract_pdf
+    db = get_db()
+    t = await db.hr_contract_templates.find_one({"_id": _oid(tid, "النموذج")})
+    if not t:
+        raise HTTPException(status_code=404, detail="النموذج غير موجود")
+    st = await _settings(db)
+    sample = {"ref_no": "HC-معاينة", "employee_name": "اسم الموظف", "contract_date": datetime.now(YEMEN_TZ).date().isoformat(), "text": t,
+              "fields": {"job_title": "المسمى الوظيفي", "unit_name": "الوحدة", "salary": 0, "pay_method": st["default_pay_method"]}}
+    return _pdf(contract_pdf(sample, st, await _letterhead(db, st)), "معاينة-نموذج.pdf")
+
+
+# ══════════ العقود (الإدارة) ══════════
+@router.get("/employees")
+async def contract_employees(u: dict = Depends(get_current_user)):
+    _guard(u)
+    db = get_db()
+    allowed = await scope_employee_ids(db, u)
+    flt = {"status": {"$ne": "ended"}, **({"_id": {"$in": [ObjectId(i) for i in allowed]}} if allowed is not None else {})}
+    return [{"id": str(e["_id"]), "full_name": e.get("full_name", ""), "employee_no": e.get("employee_no", ""), "job_title": e.get("job_title", "")}
+            for e in await db.employees.find(flt, {"full_name": 1, "employee_no": 1, "job_title": 1}).sort("full_name", 1).to_list(5000)]
+
+
+@router.get("/prefill/{employee_id}")
+async def prefill(employee_id: str, u: dict = Depends(get_current_user)):
+    _guard(u)
+    db = get_db()
+    await assert_in_scope(db, u, employee_id=employee_id)
+    e = await _emp(db, employee_id)
+    info = await _emp_info(db, e)
+    st = await _settings(db)
+    return {"employee": info, "fields": {"job_title": e.get("job_title", ""), "unit_name": info["unit_name"], "manager_name": info["manager_name"],
+                                        "start_date": e.get("hire_date") or "", "duration_type": "fixed" if e.get("contract_end_date") else "open",
+                                        "end_date": e.get("contract_end_date") or "", "pay_method": st["default_pay_method"],
+                                        "first_party_name": st["first_party_name"], "first_party_title": st["first_party_title"]}}
+
+
+@router.get("")
+async def list_contracts(status: str = "", q: str = "", employee_id: str = "", u: dict = Depends(get_current_user)):
+    _guard(u)
+    db = get_db()
+    flt: dict = {}
+    allowed = await scope_employee_ids(db, u)
+    if allowed is not None:
+        flt["employee_id"] = {"$in": allowed}
+    if employee_id:
+        flt["employee_id"] = employee_id if allowed is None or employee_id in allowed else "__none__"
+    if status:
+        flt["status"] = status
+    if q.strip():
+        import re
+        rx = {"$regex": re.escape(q.strip()), "$options": "i"}
+        flt["$or"] = [{"employee_name": rx}, {"ref_no": rx}, {"employee_no": rx}, {"fields.job_title": rx}]
+    items = [_out(c) for c in await db.hr_contracts.find(flt).sort("created_at", -1).to_list(1000)]
+    for x in items:
+        x.pop("text", None); x.pop("ledger_rows", None); x.pop("history", None)
+    counts = {k: 0 for k in STATUS}
+    for c in await db.hr_contracts.find({k: v for k, v in flt.items() if k not in ("status",)}, {"status": 1}).to_list(5000):
+        counts[c["status"]] = counts.get(c["status"], 0) + 1
+    return {"items": items, "counts": counts}
+
+
+async def _apply(db, d: dict, body: ContractIn, u) -> dict:
+    e = await _emp(db, body.employee_id)
+    fields = {k: (body.fields or {}).get(k, "") for k in FIELD_KEYS}
+    try:
+        fields["salary"] = float(fields["salary"] or 0)
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="الراتب غير صحيح")
+    if fields["salary"] < 0:
+        raise HTTPException(status_code=400, detail="الراتب غير صحيح")
+    if fields["duration_type"] not in ("open", "fixed"):
+        fields["duration_type"] = "open"
+    if fields["duration_type"] == "fixed" and (not fields["start_date"] or not fields["end_date"] or fields["end_date"] < fields["start_date"]):
+        raise HTTPException(status_code=400, detail="حدّد تاريخي بداية ونهاية صحيحين للعقد محدد المدة")
+    d.update(await _emp_info(db, e))
+    d.update({"employee_id": str(e["_id"]), "fields": fields, "contract_date": body.contract_date or datetime.now(YEMEN_TZ).date().isoformat(), "updated_at": _now()})
+    if body.text:
+        d["text"] = _clean_text(body.text.dict())
+    return d
+
+
+@router.post("")
+async def create_contract(body: ContractIn, u: dict = Depends(get_current_user)):
+    _guard(u)
+    db = get_db()
+    await assert_in_scope(db, u, employee_id=body.employee_id)
+    d: dict = {}
+    if not body.text:
+        t = await db.hr_contract_templates.find_one({"_id": _oid(body.template_id, "النموذج")}) if body.template_id else None
+        if not t:
+            raise HTTPException(status_code=400, detail="اختر نموذج العقد")
+        d["text"] = {k: t.get(k) for k in ("title", "intro", "clauses", "closing", "signatures")}
+        d["template_id"] = body.template_id
+    await _apply(db, d, body, u)
+    year = datetime.now(YEMEN_TZ).year
+    d.update({"ref_no": f"HC-{year}-{await _seq(db, f'hc{year}'):04d}", "status": "draft", "ledger": [], "created_at": _now(),
+              "created_by": user_id_of(u), "history": [_hist(u, "إنشاء العقد")]})
+    r = await db.hr_contracts.insert_one(d)
+    await log_activity(u, "hr_contract_create", f"إنشاء عقد عمل {d['ref_no']} للموظف {d['employee_name']}")
+    return {"id": str(r.inserted_id), "ref_no": d["ref_no"]}
+
+
+@router.get("/my")
+async def my_contracts(u: dict = Depends(get_current_user)):
+    db = get_db()
+    me = await find_my_employee(db, u)
+    if not me:
+        return {"items": [], "has_profile": False}
+    items = [_out(c) for c in await db.hr_contracts.find({"employee_id": str(me["_id"]), "status": {"$ne": "draft"}}).sort("created_at", -1).to_list(100)]
+    return {"items": items, "has_profile": True}
+
+
+@router.get("/{cid}")
+async def get_contract(cid: str, u: dict = Depends(get_current_user)):
+    db = get_db()
+    c = await _can_read(db, u, cid)
+    out = _out(c)
+    out["can_manage"] = has_permission(u, P_CONTRACTS)
+    return out
+
+
+@router.put("/{cid}")
+async def update_contract(cid: str, body: ContractIn, u: dict = Depends(get_current_user)):
+    db = get_db()
+    c = await _admin_get(db, u, cid)
+    if c["status"] not in ("draft", "returned"):
+        raise HTTPException(status_code=400, detail="لا يُعدّل العقد إلا وهو مسودة أو معاد من الموظف (استرجعه أولاً)")
+    if body.employee_id != c["employee_id"]:
+        await assert_in_scope(db, u, employee_id=body.employee_id)
+    d = await _apply(db, {}, body, u)
+    await db.hr_contracts.update_one({"_id": c["_id"]}, {"$set": d, "$push": {"history": _hist(u, "تعديل العقد")}})
+    return {"ok": True}
+
+
+@router.delete("/{cid}")
+async def delete_contract(cid: str, u: dict = Depends(get_current_user)):
+    db = get_db()
+    c = await _admin_get(db, u, cid)
+    if c["status"] != "draft":
+        raise HTTPException(status_code=400, detail="يُحذف العقد وهو مسودة فقط")
+    await db.hr_contracts.delete_one({"_id": c["_id"]})
+    await log_activity(u, "hr_contract_delete", f"حذف مسودة عقد {c['ref_no']}")
+    return {"ok": True}
+
+
+async def _move(db, c, u, frm: tuple, to: str, action: str, note: str = "", extra: dict = None):
+    r = await db.hr_contracts.update_one({"_id": c["_id"], "status": {"$in": list(frm)}},
+                                         {"$set": {"status": to, "updated_at": _now(), **(extra or {})}, "$push": {"history": _hist(u, action, note)}})
+    if not r.modified_count:
+        raise HTTPException(status_code=400, detail=f"لا يمكن هذا الإجراء والعقد في حالة «{STATUS.get(c['status'], c['status'])}»")
+
+
+@router.post("/{cid}/send")
+async def send_contract(cid: str, u: dict = Depends(get_current_user)):
+    db = get_db()
+    c = await _admin_get(db, u, cid)
+    if not (await employee_user_ids(db, [c["employee_id"]])).get(c["employee_id"]):
+        raise HTTPException(status_code=400, detail="لا يوجد حساب دخول لهذا الموظف — أنشئ له حساباً من سجل الموظفين ليتمكن من الموافقة")
+    await _move(db, c, u, ("draft", "returned"), "sent", "إرسال للموظف للموافقة", extra={"employee_note": ""})
+    await _notify_emp(db, c, "📝 عقد عمل بانتظار موافقتك", f"وصلك عقد العمل {c['ref_no']} — راجع بنوده ووافق عليه أو أعده بملاحظة")
+    return {"ok": True}
+
+
+@router.post("/{cid}/recall")
+async def recall_contract(cid: str, u: dict = Depends(get_current_user)):
+    db = get_db()
+    c = await _admin_get(db, u, cid)
+    await _move(db, c, u, ("sent", "employee_accepted", "returned"), "draft", "استرجاع العقد للتعديل", extra={"employee_accepted_at": None})
+    return {"ok": True}
+
+
+@router.post("/{cid}/issue")
+async def issue_contract(cid: str, u: dict = Depends(get_current_user)):
+    db = get_db()
+    c = await _admin_get(db, u, cid)
+    await _move(db, c, u, ("employee_accepted",), "issued", "تعميد العقد", extra={"issued_at": _now(), "issued_by": u.get("full_name") or u.get("username", "")})
+    await _notify_emp(db, c, "✅ تم تعميد عقد عملك", f"أصبح العقد {c['ref_no']} معمّداً وسارياً")
+    await log_activity(u, "hr_contract_issue", f"تعميد عقد العمل {c['ref_no']}")
+    return {"ok": True}
+
+
+@router.post("/{cid}/end")
+async def end_contract(cid: str, body: NoteIn, u: dict = Depends(get_current_user)):
+    db = get_db()
+    c = await _admin_get(db, u, cid)
+    await _move(db, c, u, ("issued",), "ended", "إنهاء العقد", body.note, extra={"ended_at": _now()})
+    await _notify_emp(db, c, "عقد العمل", f"تم إنهاء العقد {c['ref_no']}" + (f": {body.note}" if body.note else ""))
+    return {"ok": True}
+
+
+# ══════════ الموظف ══════════
+@router.post("/{cid}/accept")
+async def accept_contract(cid: str, u: dict = Depends(get_current_user)):
+    db = get_db()
+    c = await _mine_get(db, u, cid)
+    await _move(db, c, u, ("sent",), "employee_accepted", "موافقة الموظف", extra={"employee_accepted_at": _now()})
+    await _notify_admins(db, c, "📝 وافق موظف على عقده", f"وافق {c['employee_name']} على العقد {c['ref_no']} — بانتظار التعميد")
+    return {"ok": True}
+
+
+@router.post("/{cid}/return")
+async def return_contract(cid: str, body: NoteIn, u: dict = Depends(get_current_user)):
+    if not body.note.strip():
+        raise HTTPException(status_code=400, detail="اكتب ملاحظتك على العقد")
+    db = get_db()
+    c = await _mine_get(db, u, cid)
+    await _move(db, c, u, ("sent",), "returned", "أعاده الموظف", body.note.strip(), extra={"employee_note": body.note.strip()})
+    await _notify_admins(db, c, "↩️ أعاد موظف عقده بملاحظة", f"{c['employee_name']} — {c['ref_no']}: {body.note.strip()}")
+    return {"ok": True}
+
+
+# ══════════ كشف الحساب ══════════
+@router.post("/{cid}/ledger")
+async def add_ledger(cid: str, body: LedgerIn, u: dict = Depends(get_current_user)):
+    db = get_db()
+    c = await _admin_get(db, u, cid)
+    if c["status"] not in ("issued", "ended"):
+        raise HTTPException(status_code=400, detail="لا تُسجَّل المستحقات والدفعات إلا بعد تعميد العقد")
+    if body.kind not in KINDS:
+        raise HTTPException(status_code=400, detail="نوع الحركة غير صحيح")
+    if body.amount <= 0:
+        raise HTTPException(status_code=400, detail="المبلغ يجب أن يكون أكبر من صفر")
+    if not body.date:
+        raise HTTPException(status_code=400, detail="التاريخ مطلوب")
+    if body.kind == "deduction" and not body.note.strip():
+        raise HTTPException(status_code=400, detail="اكتب سبب الخصم")
+    if body.kind == "accrual" and body.period and any(x["kind"] == "accrual" and x.get("period") == body.period for x in c.get("ledger") or []):
+        raise HTTPException(status_code=400, detail=f"راتب الشهر {body.period} مسجَّل مسبقاً")
+    if body.kind == "payment":
+        b = _balance(c)
+        if body.amount > b["balance"] - b["pending"] + 0.001:
+            raise HTTPException(status_code=400, detail=f"الدفعة تتجاوز الرصيد المستحق للموظف ({b['balance'] - b['pending']:,.0f}) — سجّل الاستحقاق أولاً أو اصرفها كسلفة")
+    x = {"id": str(ObjectId()), "kind": body.kind, "amount": round(body.amount, 2), "date": body.date[:10], "note": body.note.strip(), "period": body.period[:7],
+         "created_at": _now(), "created_by": u.get("full_name") or u.get("username", "")}
+    if body.kind in CASH:
+        x["status"] = "pending"
+    await db.hr_contracts.update_one({"_id": c["_id"]}, {"$push": {"ledger": x}})
+    st = await _settings(db)
+    label = KINDS[body.kind][0]
+    msg = f"{label}: {x['amount']:,.0f} {st['currency']}" + (f" — {x['note']}" if x["note"] else "")
+    await _notify_emp(db, c, "💰 صرف مبلغ لك — أكّد الاستلام" if body.kind in CASH else f"كشف حسابك: {label}", msg)
+    await log_activity(u, "hr_contract_ledger", f"{label} {x['amount']} على العقد {c['ref_no']}")
+    return {"ok": True, "id": x["id"]}
+
+
+@router.delete("/{cid}/ledger/{lid}")
+async def delete_ledger(cid: str, lid: str, u: dict = Depends(get_current_user)):
+    db = get_db()
+    c = await _admin_get(db, u, cid)
+    x = next((x for x in c.get("ledger") or [] if x["id"] == lid), None)
+    if not x:
+        raise HTTPException(status_code=404, detail="الحركة غير موجودة")
+    if x.get("status") == "received":
+        raise HTTPException(status_code=400, detail="لا تُحذف دفعة أكّد الموظف استلامها")
+    await db.hr_contracts.update_one({"_id": c["_id"]}, {"$pull": {"ledger": {"id": lid}}, "$push": {"history": _hist(u, f"حذف حركة: {KINDS[x['kind']][0]} {x['amount']:,.0f}")}})
+    return {"ok": True}
+
+
+@router.post("/{cid}/ledger/{lid}/confirm")
+async def confirm_receipt(cid: str, lid: str, u: dict = Depends(get_current_user)):
+    db = get_db()
+    c = await _mine_get(db, u, cid)
+    x = next((x for x in c.get("ledger") or [] if x["id"] == lid and x["kind"] in CASH), None)
+    if not x or x.get("status") not in ("pending", "disputed"):
+        raise HTTPException(status_code=400, detail="لا توجد دفعة بانتظار التأكيد")
+    year = datetime.now(YEMEN_TZ).year
+    rno = f"HR-RC-{year}-{await _seq(db, f'hrrc{year}'):04d}"
+    await db.hr_contracts.update_one({"_id": c["_id"], "ledger.id": lid},
+                                     {"$set": {"ledger.$.status": "received", "ledger.$.received_at": _now(), "ledger.$.receipt_no": rno, "ledger.$.employee_note": ""}})
+    await _notify_admins(db, c, "🧾 أكّد موظف استلام مبلغ", f"{c['employee_name']} أكّد استلام {x['amount']:,.0f} — سند {rno}")
+    return {"ok": True, "receipt_no": rno}
+
+
+@router.post("/{cid}/ledger/{lid}/dispute")
+async def dispute_receipt(cid: str, lid: str, body: NoteIn, u: dict = Depends(get_current_user)):
+    if not body.note.strip():
+        raise HTTPException(status_code=400, detail="اكتب ملاحظتك")
+    db = get_db()
+    c = await _mine_get(db, u, cid)
+    r = await db.hr_contracts.update_one({"_id": c["_id"], "ledger": {"$elemMatch": {"id": lid, "status": "pending"}}},
+                                         {"$set": {"ledger.$.status": "disputed", "ledger.$.employee_note": body.note.strip()}})
+    if not r.modified_count:
+        raise HTTPException(status_code=400, detail="لا توجد دفعة بانتظار التأكيد")
+    await _notify_admins(db, c, "⚠️ اعتراض موظف على دفعة", f"{c['employee_name']} — {c['ref_no']}: {body.note.strip()}")
+    return {"ok": True}
+
+
+# ══════════ PDF ══════════
+@router.get("/{cid}/pdf")
+async def contract_pdf(cid: str, u: dict = Depends(get_current_user)):
+    from services.hr_contract_pdf import contract_pdf as build
+    db = get_db()
+    c = await _can_read(db, u, cid)
+    st = await _settings(db)
+    return _pdf(build(c, st, await _letterhead(db, st)), f"{c['ref_no']}.pdf")
+
+
+@router.get("/{cid}/statement")
+async def statement(cid: str, u: dict = Depends(get_current_user)):
+    from services.hr_contract_pdf import statement_pdf
+    db = get_db()
+    c = await _can_read(db, u, cid)
+    st = await _settings(db)
+    return _pdf(statement_pdf(_out(c), st, await _letterhead(db, st)), f"كشف-حساب-{c['ref_no']}.pdf")
+
+
+@router.get("/{cid}/ledger/{lid}/receipt")
+async def receipt(cid: str, lid: str, u: dict = Depends(get_current_user)):
+    from services.hr_contract_pdf import receipt_pdf
+    db = get_db()
+    c = await _can_read(db, u, cid)
+    x = next((x for x in c.get("ledger") or [] if x["id"] == lid and x.get("status") == "received"), None)
+    if not x:
+        raise HTTPException(status_code=404, detail="لا يوجد سند لهذه الحركة")
+    st = await _settings(db)
+    return _pdf(receipt_pdf(c, x, st, await _letterhead(db, st)), f"سند-{x['receipt_no']}.pdf")

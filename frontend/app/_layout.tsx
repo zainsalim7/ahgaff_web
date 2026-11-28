@@ -214,6 +214,8 @@ export default function RootLayout() {
           <Stack.Screen name="corr-letterheads" options={{ title: 'الترويسات' }} />
           <Stack.Screen name="corr-compose" options={{ title: 'محرر الخطاب' }} />
           <Stack.Screen name="hr-tasks" options={{ title: 'المهام' }} />
+          <Stack.Screen name="hr-contracts" options={{ title: 'عقود الموظفين' }} />
+          <Stack.Screen name="hr-my-contracts" options={{ title: 'عقودي ومستحقاتي' }} />
           <Stack.Screen name="hr-appraisals" options={{ title: 'التقييم السنوي' }} />
           <Stack.Screen name="hr-letters" options={{ title: 'الخطابات الرسمية' }} />
           <Stack.Screen name="hr-profile-requests" options={{ title: 'طلبات تعديل البيانات' }} />

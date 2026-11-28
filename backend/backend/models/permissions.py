@@ -95,6 +95,7 @@ class Permission:
     HR_MANAGE_CORRESPONDENCE = "hr_manage_correspondence"
     HR_MANAGE_TASKS = "hr_manage_tasks"
     HR_MANAGE_APPRAISALS = "hr_manage_appraisals"
+    HR_MANAGE_CONTRACTS = "hr_manage_contracts"
     
     # صلاحيات التسجيل
     MANAGE_ENROLLMENTS = "manage_enrollments"
@@ -421,6 +422,7 @@ ALL_PERMISSIONS = [
     {"key": Permission.HR_MANAGE_CORRESPONDENCE, "label": "إدارة المراسلات والتعاميم", "category": "شؤون الموظفين"},
     {"key": Permission.HR_MANAGE_TASKS, "label": "إسناد المهام لأي موظف ومتابعتها (المدير المباشر يسند لفريقه دون هذه الصلاحية)", "category": "شؤون الموظفين"},
     {"key": Permission.HR_MANAGE_APPRAISALS, "label": "اعتماد التقييم السنوي وإدارته لكل الموظفين", "category": "شؤون الموظفين"},
+    {"key": Permission.HR_MANAGE_CONTRACTS, "label": "عقود الموظفين: نماذج العقود، الإرسال والتعميد، المستحقات والدفعات وكشف الحساب", "category": "شؤون الموظفين"},
     {"key": Permission.ISSUE_LETTERS, "label": "إصدار الخطابات الرسمية (يرى في السجل ما أصدره وما يخص كلياته/نطاقه الإداري)", "category": "الخطابات الرسمية"},
     {"key": Permission.MANAGE_LETTER_SETTINGS, "label": "إدارة كليشة الخطابات وقوالبها", "category": "الخطابات الرسمية"},
     {"key": Permission.USE_ASSISTANT, "label": "استخدام مرشد الأحقاف (المساعد الإرشادي الذكي)", "category": "عام"},
