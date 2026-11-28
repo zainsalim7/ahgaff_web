@@ -93,7 +93,7 @@ export const ContractDetail = ({ id, settings, onEdit, onChanged, onOpenSession 
         {(c.payments || []).map((x: any) => (
           <div key={x.id} style={{ display: 'flex', gap: 10, fontSize: 12.5, padding: '6px 0', borderTop: '1px solid #eef0f3', alignItems: 'center', flexWrap: 'wrap' }} data-testid={`vp-cd-pay-${x.id}`}>
             <strong>{money(x.amount)}</strong><span>{x.date}</span><span>{x.stage}</span><Badge text={x.status_ar} color={P_COLOR[x.status]} />
-            {x.receipt_no && <strong style={{ color: '#16a34a' }}>سند {x.receipt_no}</strong>}{x.teacher_note && <span style={{ color: '#b91c1c' }}>ملاحظة المدرس: {x.teacher_note}</span>}
+            {x.receipt_no && <button onClick={() => pdf(`/contracts/${id}/payments/${x.id}/receipt`, `سند-${x.receipt_no}.pdf`)} style={btn('#ecfdf5', { color: '#166534', padding: '3px 8px' })} data-testid={`vp-cd-receipt-${x.id}`}>🧾 سند {x.receipt_no}</button>}{x.teacher_note && <span style={{ color: '#b91c1c' }}>ملاحظة المدرس: {x.teacher_note}</span>}
             <span style={{ flex: 1 }} /><span style={{ color: '#94a3b8' }}>{x.by}</span>
             {canPay && x.status !== 'received' && <button onClick={() => window.confirm('حذف الدفعة؟') && run(() => api.delete(vp(`/contracts/${id}/payments/${x.id}`)))} style={btn('#fee2e2', { color: '#b91c1c', padding: '3px 8px' })} data-testid={`vp-cd-pay-del-${x.id}`}>حذف</button>}
           </div>))}

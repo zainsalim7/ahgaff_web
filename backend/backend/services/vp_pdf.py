@@ -235,3 +235,31 @@ def statement_pdf(c: dict, st: dict, lh: dict = None) -> bytes:
         return out + [sig]
 
     return _doc(story, f"statement-{c['ref_no']}", lh)
+
+
+def receipt_pdf(c: dict, pay: dict, st: dict, lh: dict = None) -> bytes:
+    """سند استلام دفعة مؤكد إلكترونياً من المدرس"""
+    from reportlab.lib import colors
+    from reportlab.platypus import Spacer, Table, TableStyle
+    from .pdf_pages import _ar
+    S = _styles()
+    cur = st.get("currency", "ريال يمني")
+
+    def story(W):
+        P = lambda t, s_="p": _para(t, S[s_], W)
+        rows = [[_ar(str(v)), _ar(k)] for k, v in (("رقم السند", pay.get("receipt_no", "")), ("المبلغ", f"{_money(pay['amount'])} {cur}"),
+                                                    ("تاريخ الصرف", pay.get("date", "")), ("تاريخ تأكيد الاستلام", (pay.get("received_at") or "")[:16].replace("T", " ")),
+                                                    ("المرحلة / البيان", pay.get("stage") or pay.get("note") or "—"), ("المدرس", c.get("teacher_name", "")),
+                                                    ("العقد", f"{c['ref_no']} — {c.get('course_name', '')}"))]
+        t = Table(rows, colWidths=[W * 0.65, W * 0.35])
+        t.setStyle(TableStyle([("FONTNAME", (0, 0), (-1, -1), "Amiri"), ("FONTNAME", (1, 0), (1, -1), "Amiri-Bold"), ("FONTSIZE", (0, 0), (-1, -1), 11.5),
+                               ("ALIGN", (0, 0), (-1, -1), "RIGHT"), ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#94a3b8")),
+                               ("BACKGROUND", (1, 0), (1, -1), colors.HexColor("#F1F5F9")), ("TOPPADDING", (0, 0), (-1, -1), 6), ("BOTTOMPADDING", (0, 0), (-1, -1), 6)]))
+        return [P("سند استلام", "t"), Spacer(1, 6),
+                P(f"أقرّ أنا {c.get('teacher_name', '')} باستلامي مبلغ ({_money(pay['amount'])} {cur}) من {st.get('first_party_org') or 'كلية التعليم عن بعد'} من مستحقات عقد الإنتاج المرئي رقم {c['ref_no']}."),
+                Spacer(1, 8), t, Spacer(1, 10),
+                P("تم تأكيد الاستلام إلكترونياً من المدرس عبر تطبيقه، ويُعد هذا السند جزءاً من كشف حسابه."), Spacer(1, 24),
+                Table([[_ar("المستلم: ......................"), _ar("المحاسب: ......................")]], colWidths=[W / 2] * 2,
+                      style=TableStyle([("FONTNAME", (0, 0), (-1, -1), "Amiri-Bold"), ("FONTSIZE", (0, 0), (-1, -1), 11), ("ALIGN", (0, 0), (-1, -1), "CENTER")]))]
+
+    return _doc(story, pay.get("receipt_no", "receipt"), lh)

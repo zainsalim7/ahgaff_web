@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 from typing import List, Optional
 
 from bson import ObjectId
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import Response
 from pydantic import BaseModel
 
@@ -58,6 +58,22 @@ DEFAULT_ITEMS = [
 DEFAULT_SETTINGS = {"studios": [], "semester_weeks": 16, "letterhead_id": "", "min_notice_hours": 2, "max_part_minutes": 60, "stall_days": 3, "pipeline_steps": DEFAULT_STEPS,
                     "first_party_org": "كلية التعليم عن بعد جامعة الأحقاف", "first_party_name": "", "first_party_title": "القائم بأعمال العميد",
                     "default_duration_days": 60, "currency": "ريال يمني", "default_items": DEFAULT_ITEMS}
+
+
+async def _dl_user(request: Request, token: Optional[str]) -> dict:
+    """للتحميل من تطبيق المدرس: يقبل Bearer أو ?token= (فتح الرابط مباشرة في المتصفح/عارض PDF)"""
+    from .deps import get_current_user_from_token
+    auth = request.headers.get("authorization", "")
+    raw = auth[7:] if auth.lower().startswith("bearer ") else token
+    user = await get_current_user_from_token(raw) if raw else None
+    if not user:
+        raise HTTPException(status_code=401, detail="غير مصرح")
+    return user
+
+
+def _pdf_resp(pdf: bytes, name: str) -> Response:
+    from urllib.parse import quote
+    return Response(pdf, media_type="application/pdf", headers={"Content-Disposition": f"inline; filename*=UTF-8''{quote(name)}"})
 
 
 def _now():
@@ -119,14 +135,16 @@ async def _app_visible(db, teacher_id: str) -> bool:
 
 
 async def _contract(db, cid: str, u, staff_only=False) -> dict:
-    c = await db.vp_contracts.find_one({"_id": _oid(cid)})
-    if not c:
+    """مستند العقد الخام (للاستخدام الداخلي فقط — المخرجات تمر عبر _c_out)"""
+    raw = await db.vp_contracts.find_one({"_id": _oid(cid)})
+    if not raw:
         raise HTTPException(status_code=404, detail="العقد غير موجود")
-    if _staff(u) and _in_scope(u, c):
-        return c
-    if not staff_only and c["teacher_id"] in await _my_tids(db, u) and c["status"] in TEACHER_VISIBLE and await _app_visible(db, c["teacher_id"]):
-        return c
-    raise HTTPException(status_code=403, detail="غير مصرح بالوصول إلى هذا العقد")
+    ok = _staff(u) and _in_scope(u, raw)
+    if not ok and not staff_only:
+        ok = raw["teacher_id"] in await _my_tids(db, u) and raw["status"] in TEACHER_VISIBLE and await _app_visible(db, raw["teacher_id"])
+    if not ok:
+        raise HTTPException(status_code=403, detail="غير مصرح بالوصول إلى هذا العقد")
+    return {**raw, "_id": raw["_id"]}
 
 
 def _hist(action: str, u: dict, note: str = "", **extra) -> dict:
@@ -582,15 +600,15 @@ async def del_payment(cid: str, pid: str, u: dict = Depends(get_current_user)):
 
 
 @router.get("/contracts/{cid}/pdf")
-async def contract_pdf(cid: str, u: dict = Depends(get_current_user)):
+async def contract_pdf(cid: str, request: Request, token: Optional[str] = None):
     from services.vp_pdf import contract_pdf as build
+    u = await _dl_user(request, token)
     db = get_db()
     c = await _contract(db, cid, u)
     if _staff(u) and not _fin(u) and c["teacher_id"] not in await _my_tids(db, u):
         raise HTTPException(status_code=403, detail="العقد يتضمن بيانات مالية — غير مصرح")
     st = await _settings(db)
-    pdf = build(c, st, await _letterhead(db, st))
-    return Response(pdf, media_type="application/pdf", headers={"Content-Disposition": f'attachment; filename="{c["ref_no"]}.pdf"'})
+    return _pdf_resp(build(c, st, await _letterhead(db, st)), f"{c['ref_no']}.pdf")
 
 
 async def _letterhead(db, st: dict) -> dict:
@@ -600,8 +618,9 @@ async def _letterhead(db, st: dict) -> dict:
 
 
 @router.get("/contracts/{cid}/statement")
-async def statement_pdf(cid: str, u: dict = Depends(get_current_user)):
+async def statement_pdf(cid: str, request: Request, token: Optional[str] = None):
     from services.vp_pdf import statement_pdf as build
+    u = await _dl_user(request, token)
     db = get_db()
     c = await _contract(db, cid, u)
     if not (_fin(u) or c["teacher_id"] in await _my_tids(db, u)):
@@ -609,8 +628,23 @@ async def statement_pdf(cid: str, u: dict = Depends(get_current_user)):
     fl = await _flow(db)
     out = _c_out(c, await _sessions(db, {"contract_id": cid}, fl), fl, full=True)
     st = await _settings(db)
-    pdf = build(out, st, await _letterhead(db, st))
-    return Response(pdf, media_type="application/pdf", headers={"Content-Disposition": f'attachment; filename="statement-{c["ref_no"]}.pdf"'})
+    return _pdf_resp(build(out, st, await _letterhead(db, st)), f"كشف-حساب-{c['ref_no']}.pdf")
+
+
+@router.get("/contracts/{cid}/payments/{pid}/receipt")
+async def receipt_pdf(cid: str, pid: str, request: Request, token: Optional[str] = None):
+    """🧾 سند استلام دفعة (بعد تأكيد المدرس) — بكليشة الإعدادات"""
+    from services.vp_pdf import receipt_pdf as build
+    u = await _dl_user(request, token)
+    db = get_db()
+    c = await _contract(db, cid, u)
+    if not (_fin(u) or c["teacher_id"] in await _my_tids(db, u)):
+        raise HTTPException(status_code=403, detail="غير مصرح")
+    pay = next((p for p in c.get("payments", []) if p["id"] == pid), None)
+    if not pay or pay.get("status", "received") != "received":
+        raise HTTPException(status_code=400, detail="السند يصدر بعد تأكيد المدرس لاستلام الدفعة")
+    st = await _settings(db)
+    return _pdf_resp(build(c, pay, st, await _letterhead(db, st)), f"سند-{pay.get('receipt_no', pid)}.pdf")
 
 
 class FlagIn(BaseModel):
@@ -903,13 +937,14 @@ async def session_edit(sid: str, body: SessEdit, u: dict = Depends(get_current_u
 
 
 @router.get("/sessions/{sid}/pdf")
-async def session_pdf(sid: str, u: dict = Depends(get_current_user)):
+async def session_pdf(sid: str, request: Request, token: Optional[str] = None):
     from services.vp_pdf import session_pdf as build
+    u = await _dl_user(request, token)
     db = get_db()
     s = await _session(db, sid, u, staff_only=False)
     st = await _settings(db)
     pdf = build(s, next((x["name"] for x in st["studios"] if x["id"] == s.get("studio_id")), ""), st["max_part_minutes"], await _letterhead(db, st))
-    return Response(pdf, media_type="application/pdf", headers={"Content-Disposition": f'attachment; filename="{s["ref_no"]}.pdf"'})
+    return _pdf_resp(pdf, f"{s['ref_no']}.pdf")
 
 
 # ---------------- واجهة المعلم (تطبيق المدرس) ----------------
@@ -928,6 +963,10 @@ async def my_contracts(u: dict = Depends(get_current_user)):
     for c in cs:
         o = _c_out(c, await _sessions(db, {"contract_id": str(c["_id"])}, fl), fl, full=True)
         o.pop("history", None)
+        base = f"/api/video-production/contracts/{o['id']}"
+        o["pdf_url"], o["statement_url"] = f"{base}/pdf", f"{base}/statement"
+        for p_ in o.get("payments", []):
+            p_["receipt_url"] = f"{base}/payments/{p_['id']}/receipt" if p_["status"] == "received" else None
         out.append(o)
     st = await _settings(db)
     return {"items": out, "settings": {"min_notice_hours": st["min_notice_hours"], "max_part_minutes": st["max_part_minutes"],

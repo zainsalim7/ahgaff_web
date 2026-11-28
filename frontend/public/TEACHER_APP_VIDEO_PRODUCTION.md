@@ -51,6 +51,18 @@
 - `received` ← «مستلم — سند VR-2026-00001».
 - `disputed` ← «اعترضت — بانتظار الإدارة».
 
+## 1-ب) تحميل العقد والسندات وكشف الحساب (مهم)
+كل عقد في `my/contracts` يحمل روابط جاهزة:
+- `pdf_url`: العقد.
+- `statement_url`: كشف الحساب.
+- `payments[].receipt_url`: **سند الاستلام**. يظهر بعد تأكيدك الاستلام، وقبل ذلك قيمته `null`.
+
+**طريقة الفتح:**
+- الطريقة المفضلة: نزّل الملف بـ `fetch`/`axios` مع ترويسة `Authorization: Bearer <token>`، ثم افتحه بعارض PDF أو بـ `expo-sharing`.
+- أو افتحه مباشرة في المتصفح أو `Linking.openURL` بإضافة التوكن: `https://api.ahgaff.net{pdf_url}?token=<token>`.
+  - **السبب الشائع لفشل التحميل:** فتح الرابط بدون ترويسة وبدون `?token=`، فيرجع الخادم 401.
+- الرد `application/pdf` بخيار عرض مباشر (inline).
+
 ## 2) طلب حجز تسجيل (نموذج تسجيل محاضرة في الأستوديو)
 1. قبل الإرسال، اعرض الأستوديوهات المتاحة: `GET /video-production/availability?date=2026-12-01&start=10:00&minutes=30` → `{"studios": [...المتاح فقط], "end": "10:30"}`.
 2. `POST /video-production/my/sessions`
