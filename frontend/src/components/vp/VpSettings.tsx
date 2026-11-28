@@ -3,6 +3,7 @@ import api from '../../services/api';
 import { btn, card, inp, lbl } from '../corr/CorrUI';
 import { errOf, vp } from './vpUi';
 import { StepsEditor } from './StepsEditor';
+import { ContractTemplateEditor } from './ContractTemplateEditor';
 
 export const VpSettings = ({ settings, onSaved }: { settings: any; onSaved: (s: any) => void }) => {
   const [f, setF] = useState<any>(() => JSON.parse(JSON.stringify(settings)));
@@ -45,6 +46,7 @@ export const VpSettings = ({ settings, onSaved }: { settings: any; onSaved: (s: 
           </div>))}
         <button onClick={() => set('default_items', [...f.default_items, { name: '', amount: 0, kind: 'fixed' }])} style={btn('#f1f5f9', { color: '#0f2440', marginTop: 8 })} data-testid="vp-set-item-add">+ بند</button>
       </div>}
+      {f.default_items && <ContractTemplateEditor value={f.contract_template || null} onChange={(v) => set('contract_template', v)} />}
       <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}><button onClick={save} style={btn('#0f2440')} data-testid="vp-set-save">حفظ الإعدادات</button><span data-testid="vp-set-msg" style={{ fontWeight: 700 }}>{msg}</span></div>
     </div>
   );

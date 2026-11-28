@@ -245,3 +245,9 @@
 - 2026-11-28: مركز النتائج — زر «استعلام عن طالب» (RcStudentLookup + GET /api/rc/student-lookup): بحث بالاسم/رقم القيد ضمن النطاق، ثم كل مقررات الطالب في الفصل (السعي، الأدوار، الغياب، الأهلية، الدرجة، النتيجة) والضغط يفتح كشف المقرر.
 - 2026-11-28: المحصلة النهائية للغياب — بحث باسم الطالب أو رقم قيده (as-student-search) يصفّي الجدول، والتصدير PDF/Excel وملخصه يتبعان البحث (باراميتر q).
 - 2026-11-28: الإنتاج المرئي — تحميل PDF من تطبيق المدرس عبر ?token= (العقد، كشف الحساب، نموذج التسجيل) + سند استلام PDF لكل دفعة مؤكدة (/contracts/{id}/payments/{pid}/receipt) وروابط جاهزة pdf_url/statement_url/receipt_url في my/contracts.
+
+## 2026-11-28 — نص عقد الإنتاج المرئي من الإعدادات
+- إعداد contract_template (عنوان، مقدمة، مواد قابلة للإضافة/الحذف/الترتيب، خاتمة، خانات توقيع) يحرره من لديه VP_MANAGE_CONTRACTS فقط؛ متغيرات {course_name}... و{items} لقائمة المبالغ.
+- GET /api/video-production/settings/contract-template (الافتراضي + المتغيرات)، GET /settings/contract-preview (PDF بالنص المحفوظ).
+- الواجهة: src/components/vp/ContractTemplateEditor.tsx داخل VpSettings. اختبارات VP: 20 passed (تتطلب REACT_APP_BACKEND_URL في البيئة).
+- أزيلت عبارة «تعميد الأمين العام» من العقد.

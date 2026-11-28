@@ -258,6 +258,19 @@ class StepIn(BaseModel):
     notify: bool = False
 
 
+class ClauseIn(BaseModel):
+    title: str = ""
+    body: str = ""
+
+
+class ContractTplIn(BaseModel):
+    title: str
+    intro: str = ""
+    clauses: List[ClauseIn] = []
+    closing: str = ""
+    signatures: List[str] = []
+
+
 class SettingsIn(BaseModel):
     studios: List[StudioIn] = []
     min_notice_hours: float = 2
@@ -272,6 +285,7 @@ class SettingsIn(BaseModel):
     default_items: List[ItemIn] = []
     semester_weeks: int = 16
     letterhead_id: str = ""
+    contract_template: Optional[ContractTplIn] = None
 
 
 @router.get("/letterheads")
@@ -296,7 +310,18 @@ async def put_settings(body: SettingsIn, u: dict = Depends(get_current_user)):
     _need(u, Permission.VP_STUDIO, Permission.VP_MANAGE_CONTRACTS)
     data = body.dict()
     if not _fin(u):
-        data["default_items"] = (await _settings(get_db()))["default_items"]
+        cur = await _settings(get_db())
+        data["default_items"] = cur["default_items"]
+        data["contract_template"] = cur.get("contract_template")
+    elif data["contract_template"]:
+        t = data["contract_template"]
+        t["title"] = t["title"].strip()
+        if not t["title"]:
+            raise HTTPException(status_code=400, detail="عنوان العقد مطلوب")
+        t["clauses"] = [x for x in t["clauses"] if x["title"].strip() or x["body"].strip()]
+        if not t["clauses"] or len(t["clauses"]) > 40:
+            raise HTTPException(status_code=400, detail="أضف مادة واحدة على الأقل (حتى 40 مادة)")
+        t["signatures"] = [x for x in t["signatures"] if x.strip()][:8]
     for s in data["studios"]:
         s["id"] = s.get("id") or str(ObjectId())
     for i, it in enumerate(data["default_items"]):
@@ -609,6 +634,26 @@ async def contract_pdf(cid: str, request: Request, token: Optional[str] = None):
         raise HTTPException(status_code=403, detail="العقد يتضمن بيانات مالية — غير مصرح")
     st = await _settings(db)
     return _pdf_resp(build(c, st, await _letterhead(db, st)), f"{c['ref_no']}.pdf")
+
+
+@router.get("/settings/contract-template")
+async def contract_template_info(u: dict = Depends(get_current_user)):
+    from services.vp_pdf import CONTRACT_TEMPLATE, CONTRACT_VARS
+    _need(u, Permission.VP_MANAGE_CONTRACTS)
+    return {"default": CONTRACT_TEMPLATE, "vars": CONTRACT_VARS}
+
+
+@router.get("/settings/contract-preview")
+async def contract_preview(u: dict = Depends(get_current_user)):
+    from services.vp_pdf import contract_pdf as build
+    _need(u, Permission.VP_MANAGE_CONTRACTS)
+    db = get_db()
+    st = await _settings(db)
+    sample = {"ref_no": "VC-معاينة", "teacher_name": "د. اسم المدرس", "course_name": "اسم المقرر", "department_name": "اسم القسم", "weekly_hours": 3,
+              "semester_weeks": st["semester_weeks"], "course_hours": 3 * st["semester_weeks"], "required_hours": round(2 * st["semester_weeks"], 1),
+              "duration_days": st["default_duration_days"], "start_date": _now().date().isoformat(), "end_date": "", "contract_date": _now().date().isoformat(),
+              "items": st["default_items"], "total_amount": sum(float(i.get("amount") or 0) for i in st["default_items"])}
+    return _pdf_resp(build(sample, st, await _letterhead(db, st)), "contract-preview.pdf")
 
 
 async def _letterhead(db, st: dict) -> dict:
