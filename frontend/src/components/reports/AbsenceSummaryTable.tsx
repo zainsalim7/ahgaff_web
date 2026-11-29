@@ -5,7 +5,8 @@ type Cell = { excused: number; unexcused: number; excess_u: number; excess_t: nu
 export type SummaryData = {
   limits: { unexcused: number; total: number; dismiss: number };
   courses: { id: string; name: string; executed_hours: number; hours_label?: string; h_u: number; h_t: number }[];
-  rows: { student_db_id: string; name: string; reg_no: string; section: string; cells: Cell[]; outcomes: string[]; all_first: boolean }[];
+  rows: { student_db_id: string; name: string; reg_no: string; section: string; cells: Cell[]; outcomes: string[]; all_first: boolean; guest?: boolean; home?: string }[];
+  guests_total?: number; home_students?: number;
   counts: { first: number; takmili: number; repeat: number; dismiss: number };
   cell_counts: { first: number; takmili: number; repeat: number; dismiss: number };
   students: number;
@@ -58,9 +59,12 @@ export const AbsenceSummaryTable = ({ d }: { d: SummaryData }) => {
         </thead>
         <tbody>
           {d.rows.map((r, i) => (
-            <tr key={r.student_db_id} data-testid={`as-row-${i}`}>
+            <React.Fragment key={r.student_db_id}>
+            {r.guest && !d.rows[i - 1]?.guest && <tr data-testid="as-guests-header"><td colSpan={3 + d.courses.length * 5} style={{ background: '#fff7ed', padding: 0, borderBottom: '1px solid #fed7aa' }}>
+              <div style={{ position: 'sticky', right: 0, display: 'inline-block', padding: '8px 10px', fontWeight: 800, color: '#9a3412', fontSize: 12.5 }}>طلاب من أقسام/مستويات أخرى — مقررات مشتركة</div></td></tr>}
+            <tr data-testid={`as-row-${i}`}>
               <td style={{ ...td, position: 'sticky', right: 0, background: '#fff', zIndex: 2, width: 34, minWidth: 34, boxSizing: 'border-box' }}>{i + 1}</td>
-              <td style={{ ...td, position: 'sticky', right: 34, background: '#fff', zIndex: 2, textAlign: 'right', fontWeight: 600, width: 220, minWidth: 220, maxWidth: 220, boxSizing: 'border-box', overflow: 'hidden', textOverflow: 'ellipsis' }}>{r.name}</td>
+              <td style={{ ...td, position: 'sticky', right: 34, background: '#fff', zIndex: 2, textAlign: 'right', fontWeight: 600, width: 220, minWidth: 220, maxWidth: 220, boxSizing: 'border-box', overflow: 'hidden', textOverflow: 'ellipsis' }} title={r.guest ? `${r.name} (${r.home})` : r.name}>{r.name}{r.guest ? <div style={{ color: '#c2410c', fontSize: 10.5, fontWeight: 700 }} data-testid={`as-home-${i}`}>{r.home}</div> : null}</td>
               <td style={{ ...td, position: 'sticky', right: 254, background: '#fff', zIndex: 2, minWidth: 90 }} data-testid={`as-reg-${i}`}>{r.reg_no || '—'}</td>
               {r.cells.map((c, j) => c ? (
                 <React.Fragment key={j}>
@@ -71,8 +75,9 @@ export const AbsenceSummaryTable = ({ d }: { d: SummaryData }) => {
                   <td style={{ ...td, fontWeight: 700, background: OUT[c.outcome] || undefined, borderLeft: '2px solid #1e293b' }} title={c.board ? 'بقرار مجلس الكلية' : undefined}
                     data-testid={`as-out-${i}-${j}`}>{c.outcome_ar}{c.board ? ' *' : ''}</td>
                 </React.Fragment>
-              ) : <td key={j} colSpan={5} style={{ ...td, color: '#94a3b8', borderLeft: '2px solid #1e293b' }}>غير مسجّل</td>)}
+              ) : <td key={j} colSpan={5} title="غير مسجّل في هذا المقرر" style={{ ...td, background: '#f1f5f9', borderLeft: '2px solid #1e293b' }} />)}
             </tr>
+            </React.Fragment>
           ))}
         </tbody>
       </table>

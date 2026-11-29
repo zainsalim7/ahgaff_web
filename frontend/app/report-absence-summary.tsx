@@ -52,7 +52,13 @@ export default function AbsenceSummaryReport() {
 
   const meta = facultyMeta(faculties as Fac[], f.faculty || departments.find((d) => d.id === f.department_id)?.faculty_id || '');
   const ready = !!f.department_id && !!f.level;
-  const params = () => ({ department_id: f.department_id, level: Number(f.level), ...(f.section ? { section: f.section } : {}), ...(f.semester_id ? { semester_id: f.semester_id } : {}) });
+  const [guests, setGuests] = useState(false);
+  const params = (g = guests) => ({ department_id: f.department_id, level: Number(f.level), ...(f.section ? { section: f.section } : {}), ...(f.semester_id ? { semester_id: f.semester_id } : {}), ...(g ? { guests: true } : {}) });
+  const toggleGuests = async (g: boolean) => {
+    setGuests(g); if (!data) return;
+    setRunning(true);
+    try { setData((await api.get('/reports/absence-summary', { params: params(g) })).data); } catch (e: any) { setErr(e?.response?.data?.detail || 'فشل تنفيذ التقرير'); } finally { setRunning(false); }
+  };
   const run = async () => {
     if (!ready) { setErr('اختر القسم والمستوى'); return; }
     setRunning(true); setErr('');
@@ -93,7 +99,7 @@ export default function AbsenceSummaryReport() {
         {data && c && (
           <>
             <ReportKpis testID="as-kpis" items={[
-              { label: 'الطلاب', value: data.students, color: '#1a2540', icon: 'people', sub: 'في الكشف', active: !outcome && false, onPress: () => setOutcome(''), testID: 'as-kpi-all' },
+              { label: 'الطلاب', value: data.students, color: '#1a2540', icon: 'people', sub: guests && data.guests_total ? `${data.home_students ?? 0} من القسم + ${data.students - (data.home_students ?? 0)} ضيف` : 'من القسم والمستوى', active: !outcome && false, onPress: () => setOutcome(''), testID: 'as-kpi-all' },
               kpi('first', 'دور أول', '#2e7d32', 'checkmark-circle', 'في كل مقرراته'),
               kpi('takmili', 'تكميلي', '#ef6c00', 'alert-circle', `في ${cc?.takmili ?? 0} مقرر`),
               kpi('repeat', 'إعادة', '#c62828', 'refresh-circle', `في ${cc?.repeat ?? 0} مقرر`),
@@ -123,6 +129,13 @@ export default function AbsenceSummaryReport() {
             <TextInput value={q} onChangeText={setQ} placeholder="بحث باسم الطالب أو رقم قيده" placeholderTextColor="#94a3b8" style={{ flex: 1, paddingVertical: 8, textAlign: 'right', fontSize: 13.5, outlineStyle: 'none' } as any} testID="as-student-search" />
             {!!q && <TouchableOpacity onPress={() => setQ('')} testID="as-student-search-clear"><Ionicons name="close-circle" size={16} color="#94a3b8" /></TouchableOpacity>}
             {!!qt && <Text style={{ fontSize: 12, color: '#64748b' }} testID="as-student-search-count">{shown.length} طالب</Text>}
+          </View>
+        )}
+        {data && (
+          <View style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 8, marginBottom: 8 }} testID="as-guests-bar">
+            <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5, color: '#334155', cursor: 'pointer', fontWeight: 700, direction: 'rtl' }}>
+              <input type="checkbox" checked={guests} disabled={running} onChange={(e) => toggleGuests(e.target.checked)} data-testid="as-guests-toggle" />إظهار الطلاب من أقسام/مستويات أخرى (مقررات مشتركة)</label>
+            <Text style={{ fontSize: 12, color: '#64748b' }} testID="as-guests-count">{data.guests_total ? `${data.guests_total} طالب من أقسام/مستويات أخرى${guests ? ' — في آخر الكشف' : ' (مخفيون، والأعداد أعلاه لطلاب القسم فقط)'}` : 'لا يوجد طلاب من أقسام أخرى في مقررات هذا المستوى'}</Text>
           </View>
         )}
         {data && (shown.length ? <AbsenceSummaryTable d={{ ...data, rows: shown }} /> : <ReportEmpty text={qt ? `لا يوجد طالب يطابق «${qt}»` : outcome ? 'لا يوجد طلاب بهذه النتيجة' : 'لا يوجد طلاب في هذا المستوى/الشعبة'} />)}

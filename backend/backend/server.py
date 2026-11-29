@@ -13268,6 +13268,7 @@ async def absence_summary_report(
     outcome: Optional[str] = None,
     view: str = "sheet",
     q: Optional[str] = None,
+    guests: bool = False,
     current_user: dict = Depends(get_current_user)
 ):
     """كشف «المحصلة النهائية للغياب» لمستوى/شعبة — نفس النموذج الرسمي (دور أول · تكميلي · إعادة · فصل)"""
@@ -13285,6 +13286,7 @@ async def absence_summary_report(
         cq = {"$and": [cq, own_scope]}
     courses = sorted(await db.courses.find(cq).to_list(100), key=lambda c: (str(c.get("code") or ""), c.get("name", "")))
     studs: dict = {}
+    guest_ids: set = set()
     cols, lim = [], None
     for c in courses:
         cid = str(c["_id"])
@@ -13293,9 +13295,12 @@ async def absence_summary_report(
         sids = [e["student_id"] async for e in db.enrollments.find({"course_id": cid}, {"student_id": 1}) if ObjectId.is_valid(e.get("student_id") or "")]
         for st in await db.students.find({"_id": {"$in": [ObjectId(x) for x in sids if x not in studs]}, "status": {"$ne": "repeat"}}, {"full_name": 1, "student_id": 1, "section": 1, "level": 1, "department_id": 1}).to_list(None):
             studs[str(st["_id"])] = st
-        mine = [x for x in sids if x in studs and str(studs[x].get("level") or "") == str(level)
-                and (not studs[x].get("department_id") or str(studs[x]["department_id"]) == department_id)
-                and (not section or str(studs[x].get("section") or "") == section)]
+        in_sec = [x for x in sids if x in studs and (not section or str(studs[x].get("section") or "") == section)]
+        mine = [x for x in in_sec if str(studs[x].get("level") or "") == str(level)
+                and (not studs[x].get("department_id") or str(studs[x]["department_id"]) == department_id)]
+        guest_ids.update(x for x in in_sec if x not in mine)
+        if guests:
+            mine = in_sec
         profs = await course_profiles(db, c, mine, limits=limits) if mine else {}
         hrs = [p["executed_hours"] for p in profs.values()]
         # نفس المقرر مكرر لكل شعبة (سجل مستقل لكل شعبة/أستاذ) ⇒ عمود واحد في الكشف
@@ -13309,7 +13314,8 @@ async def absence_summary_report(
         cols.append({"key": key, "course": c, "profs": dict(profs), "limits": limits, "hours": hrs, "executed_hours": max(hrs or [0])})
     cols = [x for x in cols if x["profs"]] or cols
     lim = lim or {"unexcused_limit": 10.9, "total_limit": 25.9}
-    sids_all = sorted({sid for col in cols for sid in col["profs"]}, key=lambda x: studs[x].get("full_name", ""))
+    sids_all = sorted({sid for col in cols for sid in col["profs"]}, key=lambda x: (x in guest_ids, studs[x].get("full_name", "")))
+    gdeps = {str(x["_id"]): x.get("name", "") async for x in db.departments.find({"_id": {"$in": [ObjectId(studs[g]["department_id"]) for g in guest_ids if ObjectId.is_valid(str(studs[g].get("department_id") or ""))]}}, {"name": 1})} if guests and guest_ids else {}
     d = {"limits": {"unexcused": lim["unexcused_limit"], "total": lim["total_limit"], "repeat": lim.get("repeat_limit", 50.9), "dismiss": lim.get("dismiss_limit", 75.0)},
          "courses": [{"id": str(col["course"]["_id"]), "name": col["course"].get("name", ""), "code": col["course"].get("code", ""),
                       "executed_hours": col["executed_hours"],
@@ -13330,12 +13336,16 @@ async def absence_summary_report(
                           "pct_total": p["pct_total"], "board": bool(p.get("board_decision"))})
         st = studs[sid]
         outs = {c["outcome"] for c in cells if c}
+        g = sid in guest_ids
         d["rows"].append({"student_db_id": sid, "name": st.get("full_name", ""), "reg_no": str(st.get("student_id") or ""), "section": st.get("section") or "",
-                          "cells": cells, "outcomes": sorted(outs), "all_first": outs <= {"first"}})
+                          "cells": cells, "outcomes": sorted(outs), "all_first": outs <= {"first"}, "guest": g,
+                          "home": f"{(gdeps.get(str(st.get('department_id') or ''), '') or 'قسم آخر').strip()} · م{st.get('level') or '؟'}" if g else ""})
     # عدّ الطلاب (لا الخانات): «دور أول» = كل مقرراته دور أول · البقية = طالب لديه هذه النتيجة في مقرر واحد على الأقل
     d["cell_counts"] = counts
     d["counts"] = {"first": sum(r["all_first"] for r in d["rows"]), **{k: sum(k in r["outcomes"] for r in d["rows"]) for k in ("takmili", "repeat", "dismiss")}}
     d["students"] = len(d["rows"])
+    d["guests_total"] = len(guest_ids)
+    d["home_students"] = sum(not r["guest"] for r in d["rows"])
     if outcome in ("first", "takmili", "repeat", "dismiss"):
         d["rows"] = [r for r in d["rows"] if (r["all_first"] if outcome == "first" else outcome in r["outcomes"])]
     if q and q.strip():
@@ -13343,6 +13353,9 @@ async def absence_summary_report(
         d["rows"] = [r for r in d["rows"] if t in " ".join(str(r.get("name") or "").split()) or str(r.get("reg_no") or "").startswith(t)]
     if fmt == "json":
         return d
+    for r in d["rows"]:
+        if r["guest"]:
+            r["name"] = f"{r['name']} ({r['home']})"
     dep = await db.departments.find_one({"_id": ObjectId(department_id)}, {"name": 1}) if ObjectId.is_valid(department_id) else None
     sem = await db.semesters.find_one({"_id": ObjectId(semester_id)}, {"name": 1, "academic_year": 1}) if semester_id and ObjectId.is_valid(semester_id) else None
     sub = " · ".join(x for x in [f"المستوى {level} {((dep or {}).get('name') or '').strip()} {section or ''}".strip(),
