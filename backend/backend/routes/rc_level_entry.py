@@ -3,6 +3,7 @@ import io
 import re
 from typing import Optional
 
+from bson import ObjectId
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import StreamingResponse
 
@@ -45,20 +46,31 @@ async def _grid(db, user: dict, department_id: str, level: int, semester_id: str
     for s in sheets:
         k = _norm(s["course"]["name"])
         for r in s["rows"]:
+            guest = r.get("st_department_id") != department_id or str(r.get("st_level") or "") != str(level)
             st = students.setdefault(r["student_db_id"], {"student_db_id": r["student_db_id"], "name": r["name"], "reg_no": r["reg_no"], "section": r["section"] or "",
-                                                          "other_level": str(r.get("st_level") or "") != str(level), "cells": {}})
+                                                          "guest": guest, "home_dep_id": r.get("st_department_id") or "", "home_level": r.get("st_level"), "cells": {}})
             st["cells"][k] = _cell(r, s)
             if r["section"] and r["section"] not in groups[k]["sections"]:
                 groups[k]["sections"].append(r["section"])
     rows = sorted(students.values(), key=lambda x: x["name"])
+    dep_ids = [ObjectId(x["home_dep_id"]) for x in rows if x["guest"] and ObjectId.is_valid(x["home_dep_id"])]
+    names = {str(x["_id"]): x.get("name", "") async for x in db.departments.find({"_id": {"$in": dep_ids}}, {"name": 1})} if dep_ids else {}
+    for x in rows:
+        x["home"] = f"{names.get(x.pop('home_dep_id'), '') or 'قسم آخر'} · م{x.pop('home_level') or '؟'}" if x["guest"] else ""
+        if not x["guest"]:
+            x.pop("home_dep_id", None); x.pop("home_level", None)
     return {"courses": list(groups.values()), "rows": rows, "sections": sorted({r["section"] for r in rows if r["section"]})}
 
 
-def _filter(d: dict, section: str, course_key: str) -> dict:
+def _filter(d: dict, section: str, course_key: str, guests: bool = True) -> dict:
+    """مقرر واحد: كل المسجلين فيه · كل المقررات: طلاب القسم والمستوى، والضيوف عند الطلب (في آخر الكشف)"""
     if course_key:
         d["courses"] = [c for c in d["courses"] if c["key"] == course_key]
     keys = {c["key"] for c in d["courses"]}
-    d["rows"] = [r for r in d["rows"] if (not section or r["section"] == section) and keys & set(r["cells"])]
+    rows = [r for r in d["rows"] if (not section or r["section"] == section) and keys & set(r["cells"])]
+    if not course_key and not guests:
+        rows = [r for r in rows if not r["guest"]]
+    d["rows"] = [r for r in rows if not r["guest"]] + [r for r in rows if r["guest"]]
     return d
 
 
@@ -80,13 +92,13 @@ async def entry_course_cells(course_id: str, current_user: dict = Depends(get_cu
 
 
 @router.get("/rc/entry-sheet/export")
-async def entry_export(department_id: str, level: int, semester_id: str, section: str = "", course_key: str = "",
+async def entry_export(department_id: str, level: int, semester_id: str, section: str = "", course_key: str = "", guests: bool = False,
                        current_user: dict = Depends(get_current_user)):
     import openpyxl
     from openpyxl.styles import Alignment, Font, PatternFill
     _view(current_user)
     db = get_db()
-    d = _filter(await _grid(db, current_user, department_id, level, semester_id), section, course_key)
+    d = _filter(await _grid(db, current_user, department_id, level, semester_id), section, course_key, guests)
     wb = openpyxl.Workbook()
     ws = wb.active
     ws.title = "السعي والأدوار"
@@ -106,7 +118,7 @@ async def entry_export(department_id: str, level: int, semester_id: str, section
         for x in r:
             x.font, x.alignment, x.fill = bold, center, fill
     for n, row in enumerate(d["rows"], 1):
-        line = [n, row["reg_no"], row["name"], row["section"]]
+        line = [n, row["reg_no"], row["name"] + (f" ({row['home']})" if row["guest"] else ""), row["section"]]
         for c in d["courses"]:
             cell = row["cells"].get(c["key"])
             num = lambda x: float(x) if isinstance(x, (int, float)) and not float(x).is_integer() else (int(x) if isinstance(x, (int, float)) else (x or None))

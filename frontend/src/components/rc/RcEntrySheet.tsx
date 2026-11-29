@@ -10,7 +10,7 @@ type F = 'coursework' | 'first_exam' | 'second_exam' | 'exceptional_exam';
 const FIELDS: F[] = ['coursework', 'first_exam', 'second_exam', 'exceptional_exam'];
 const SUB: Record<F, string> = { coursework: 'سعي', first_exam: 'دور أول', second_exam: 'دور ثان', exceptional_exam: 'تصفية' };
 type Cell = Record<F, any> & { course_id: string; final: any; result: string; eligibility: string; att: string; blocks: Record<F, string | null> };
-type Row = { student_db_id: string; name: string; reg_no: string; section: string; other_level: boolean; cells: Record<string, Cell> };
+type Row = { student_db_id: string; name: string; reg_no: string; section: string; guest: boolean; home: string; cells: Record<string, Cell> };
 type Course = { key: string; name: string; code: string; course_ids: string[]; sections: string[]; locked: boolean; max: Record<F, number> };
 type Data = { courses: Course[]; rows: Row[]; sections: string[] };
 
@@ -107,6 +107,8 @@ export const RcEntrySheet = ({ departmentId, departmentName, level, semesterId, 
   const [course, setCourse] = useState('');
   const [q, setQ] = useState('');
   const [imp, setImp] = useState(false);
+  const [showGuests, setShowGuests] = useState(false);
+  const [guestsOpen, setGuestsOpen] = useState(true);
   const params = { department_id: departmentId, level, semester_id: semesterId };
   const load = useCallback(async () => {
     setErr('');
@@ -126,10 +128,17 @@ export const RcEntrySheet = ({ departmentId, departmentName, level, semesterId, 
   };
   const courses = d ? d.courses.filter((c) => !course || c.key === course) : [];
   const t = q.trim();
-  const rows = d ? d.rows.filter((r) => (!section || r.section === section) && courses.some((c) => r.cells[c.key]) && (!t || r.name.includes(t) || r.reg_no.startsWith(t))) : [];
+  const all = d ? d.rows.filter((r) => (!section || r.section === section) && courses.some((c) => r.cells[c.key]) && (!t || r.name.includes(t) || r.reg_no.startsWith(t))) : [];
+  const home = all.filter((r) => !r.guest);
+  const guests = all.filter((r) => r.guest);
+  const withGuests = !!course || showGuests;
+  const rows = [...home, ...(withGuests && (course || guestsOpen) ? guests : [])];
+  const guestHeader = (<tr><td colSpan={3 + courses.length * 5} style={{ background: '#fff7ed', padding: 0, borderBottom: '1px solid #fed7aa' }}>
+    <div onClick={() => setGuestsOpen(!guestsOpen)} style={{ position: 'sticky', right: 0, display: 'inline-block', padding: '8px 10px', fontWeight: 800, color: '#9a3412', cursor: 'pointer', fontSize: 12.5 }} data-testid="rc-es-guests-header">
+      {guestsOpen ? '▼' : '◀'} طلاب من أقسام/مستويات أخرى — مقررات مشتركة ({guests.length})</div></td></tr>);
   const canF = (f: F) => (f === 'coursework' ? perms.cw : perms.exams);
   const exportX = async () => {
-    try { downloadBlob((await api.get('/rc/entry-sheet/export', { params: { ...params, section, course_key: course }, responseType: 'blob' })).data, `كشف رصد السعي والأدوار - ${departmentName.trim()} م${level}.xlsx`); } catch { setErr('فشل التصدير'); }
+    try { downloadBlob((await api.get('/rc/entry-sheet/export', { params: { ...params, section, course_key: course, guests: withGuests }, responseType: 'blob' })).data, `كشف رصد السعي والأدوار - ${departmentName.trim()} م${level}.xlsx`); } catch { setErr('فشل التصدير'); }
   };
   const sel = { padding: '7px 10px', borderRadius: 8, border: '1px solid #dbe2ea', fontFamily: 'inherit', fontSize: 13, background: '#fff', direction: 'rtl' } as any;
   return (
@@ -150,7 +159,9 @@ export const RcEntrySheet = ({ departmentId, departmentName, level, semesterId, 
             <option value="">كل الشعب</option>{d.sections.map((s) => <option key={s} value={s}>شعبة {s}</option>)}
           </select>
           <input style={{ ...sel, width: 220 }} placeholder="بحث بالاسم أو رقم القيد" value={q} onChange={(e) => setQ(e.target.value)} data-testid="rc-es-search" />
-          <Text style={{ color: '#64748b', fontSize: 12.5 }} testID="rc-es-count">{rows.length} طالب · {courses.length} مقرر</Text>
+          {!course && <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5, color: '#334155', cursor: 'pointer', fontWeight: 700 }} data-testid="rc-es-guests-toggle-label">
+            <input type="checkbox" checked={showGuests} onChange={(e) => setShowGuests(e.target.checked)} data-testid="rc-es-guests-toggle" />إظهار الطلاب من أقسام/مستويات أخرى</label>}
+          <Text style={{ color: '#64748b', fontSize: 12.5 }} testID="rc-es-count">{home.length + guests.length} طالب: {home.length} من القسم{guests.length ? ` + ${guests.length} من أقسام/مستويات أخرى${withGuests ? '' : ' (مخفيون)'}` : ''} · {courses.length} مقرر</Text>
           <View style={{ flex: 1 }} />
           <Text style={{ color: '#64748b', fontSize: 11.5, textAlign: 'right' }}>تُحفظ الخانة عند الخروج منها (Enter/↓ للطالب التالي) · الرمادي = غير متاح (مرّر الفأرة لمعرفة السبب) · «غ» = غائب عن الامتحان</Text>
         </View>
@@ -174,17 +185,20 @@ export const RcEntrySheet = ({ departmentId, departmentName, level, semesterId, 
               </thead>
               <tbody>
                 {rows.map((r, i) => {
-                  const bg = i % 2 ? '#fbfcfe' : '#fff';
+                  const bg = r.guest ? (i % 2 ? '#fffaf0' : '#fffcf5') : i % 2 ? '#fbfcfe' : '#fff';
+                  const sep = !course && r.guest && i === home.length;
                   return (
-                    <tr key={r.student_db_id} style={{ background: bg }} data-testid={`rc-es-row-${r.student_db_id}`}>
+                    <React.Fragment key={r.student_db_id}>
+                    {sep && guestHeader}
+                    <tr style={{ background: bg }} data-testid={`rc-es-row-${r.student_db_id}`}>
                       <td style={{ ...T.c, color: '#94a3b8' }}>{i + 1}</td>
                       <td style={T.c}>{r.reg_no}</td>
                       <td style={{ ...T.c, textAlign: 'right', fontWeight: 700, whiteSpace: 'nowrap', position: 'sticky', right: 0, background: bg, zIndex: 1, padding: '4px 6px' }}>
-                        {r.name}{r.section ? <span style={{ color: '#94a3b8', fontWeight: 600 }}> · {r.section}</span> : null}{r.other_level ? <span style={{ color: '#c2410c', fontSize: 10.5 }}> (مستوى آخر)</span> : null}
+                        {r.name}{r.section ? <span style={{ color: '#94a3b8', fontWeight: 600 }}> · {r.section}</span> : null}{r.guest ? <span style={{ color: '#c2410c', fontSize: 10.5, fontWeight: 700 }} data-testid={`rc-es-home-${r.student_db_id}`}> ({r.home})</span> : null}
                       </td>
                       {courses.map((c, ci) => {
                         const cell = r.cells[c.key];
-                        if (!cell) return <td key={c.key} colSpan={5} style={{ ...T.c, color: '#cbd5e1', borderLeft: '2px solid #e0e7ff' }}>غير مسجّل</td>;
+                        if (!cell) return <td key={c.key} colSpan={5} title="غير مسجّل في هذا المقرر" style={{ ...T.c, background: '#f1f5f9', borderLeft: '2px solid #e0e7ff' }} />;
                         return (
                           <React.Fragment key={c.key}>
                             {FIELDS.map((f, fi) => <td key={f} style={T.c}><MarkInput cell={cell} sid={r.student_db_id} f={f} can={canF(f)} id={`e-${i}-${ci * 4 + fi}`} onSave={save} /></td>)}
@@ -193,8 +207,10 @@ export const RcEntrySheet = ({ departmentId, departmentName, level, semesterId, 
                         );
                       })}
                     </tr>
+                    </React.Fragment>
                   );
                 })}
+                {!course && showGuests && !guestsOpen && guests.length > 0 && guestHeader}
               </tbody>
             </table>
           </ScrollBox>
