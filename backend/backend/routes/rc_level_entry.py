@@ -1,0 +1,262 @@
+"""📝 كشف رصد المستوى: كل مقررات القسم/المستوى في صفحة واحدة (سعي · أول · ثانٍ · تصفية · مجموع) — يقرأ ويكتب نفس درجات كشف المقرر"""
+import io
+import re
+from typing import Optional
+
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi.responses import StreamingResponse
+
+from .deps import get_current_user, get_db, has_permission, log_activity
+from .results_center import FIELD_PERM, _allowed, _collect, _need, _save, _view
+from services import rc_engine as E
+
+router = APIRouter()
+ORDER = ("coursework", "first_exam", "second_exam", "exceptional_exam")
+SUB_AR = {"coursework": "سعي", "first_exam": "دور أول", "second_exam": "دور ثان", "exceptional_exam": "دور تصفية"}
+
+
+def _norm(s: str) -> str:
+    s = re.sub(r"[إأآا]", "ا", str(s or "")).replace("ة", "ه").replace("ى", "ي")
+    return re.sub(r"[^\w]|_", "", s)
+
+
+def _v(x):
+    return E.fmt(x) if isinstance(x, (int, float)) else (x or None)
+
+
+def _cell(row: dict, sheet: dict) -> dict:
+    locked = sheet["sheet"]["coursework_locked"]
+    return {"course_id": sheet["course"]["id"], **{f: row.get(f) for f in ORDER}, "final": row.get("final"), "result": row.get("result"),
+            "letter": row.get("letter"), "stage_label": row.get("stage_label"), "eligibility": row.get("eligibility"),
+            "att": (row.get("att") or {}).get("outcome_ar"), "blocks": {f: _allowed(f, row, locked) for f in ORDER}}
+
+
+async def _grid(db, user: dict, department_id: str, level: int, semester_id: str) -> dict:
+    _, sheets = await _collect(db, user, department_id, level, semester_id)
+    groups: dict = {}
+    for s in sheets:
+        g = groups.setdefault(_norm(s["course"]["name"]), {"key": _norm(s["course"]["name"]), "name": s["course"]["name"].strip(), "code": s["course"]["code"],
+                                                          "course_ids": [], "sections": [], "locked": True, "max": {f: E.field_max(f, s["settings"]) for f in ORDER}})
+        g["course_ids"].append(s["course"]["id"])
+        g["locked"] = g["locked"] and s["sheet"]["coursework_locked"]
+    students: dict = {}
+    for s in sheets:
+        k = _norm(s["course"]["name"])
+        for r in s["rows"]:
+            st = students.setdefault(r["student_db_id"], {"student_db_id": r["student_db_id"], "name": r["name"], "reg_no": r["reg_no"], "section": r["section"] or "",
+                                                          "other_level": str(r.get("st_level") or "") != str(level), "cells": {}})
+            st["cells"][k] = _cell(r, s)
+            if r["section"] and r["section"] not in groups[k]["sections"]:
+                groups[k]["sections"].append(r["section"])
+    rows = sorted(students.values(), key=lambda x: x["name"])
+    return {"courses": list(groups.values()), "rows": rows, "sections": sorted({r["section"] for r in rows if r["section"]})}
+
+
+def _filter(d: dict, section: str, course_key: str) -> dict:
+    if course_key:
+        d["courses"] = [c for c in d["courses"] if c["key"] == course_key]
+    keys = {c["key"] for c in d["courses"]}
+    d["rows"] = [r for r in d["rows"] if (not section or r["section"] == section) and keys & set(r["cells"])]
+    return d
+
+
+@router.get("/rc/entry-sheet")
+async def entry_sheet(department_id: str, level: int, semester_id: str, section: str = "", course_key: str = "",
+                      current_user: dict = Depends(get_current_user)):
+    _view(current_user)
+    return _filter(await _grid(get_db(), current_user, department_id, level, semester_id), section, course_key)
+
+
+@router.get("/rc/entry-sheet/course/{course_id}")
+async def entry_course_cells(course_id: str, current_user: dict = Depends(get_current_user)):
+    """خانات مقرر واحد بعد الحفظ — لتحديث الكشف دون إعادة تحميله كاملاً"""
+    from .results_center import _build, _course_scoped
+    _view(current_user)
+    db = get_db()
+    s = await _build(db, await _course_scoped(db, current_user, course_id))
+    return {"key": _norm(s["course"]["name"]), "cells": {r["student_db_id"]: _cell({**r, "stage_label": r.get("stage_label")}, s) for r in s["rows"]}}
+
+
+@router.get("/rc/entry-sheet/export")
+async def entry_export(department_id: str, level: int, semester_id: str, section: str = "", course_key: str = "",
+                       current_user: dict = Depends(get_current_user)):
+    import openpyxl
+    from openpyxl.styles import Alignment, Font, PatternFill
+    _view(current_user)
+    db = get_db()
+    d = _filter(await _grid(db, current_user, department_id, level, semester_id), section, course_key)
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "السعي والأدوار"
+    ws.sheet_view.rightToLeft = True
+    bold, center, fill = Font(bold=True), Alignment(horizontal="center", vertical="center", wrap_text=True), PatternFill("solid", fgColor="FFF2CC")
+    for i, h in enumerate(("الرقم", "رقم القيد", "الاسم", "الشعبة"), 1):
+        ws.cell(1, i, h)
+        ws.merge_cells(start_row=1, start_column=i, end_row=2, end_column=i)
+    col = 5
+    for c in d["courses"]:
+        ws.cell(1, col, c["name"])
+        ws.merge_cells(start_row=1, start_column=col, end_row=1, end_column=col + 4)
+        for j, h in enumerate([SUB_AR[f] for f in ORDER] + ["مجموع"]):
+            ws.cell(2, col + j, h)
+        col += 5
+    for r in ws.iter_rows(min_row=1, max_row=2):
+        for x in r:
+            x.font, x.alignment, x.fill = bold, center, fill
+    for n, row in enumerate(d["rows"], 1):
+        line = [n, row["reg_no"], row["name"], row["section"]]
+        for c in d["courses"]:
+            cell = row["cells"].get(c["key"])
+            line += [_v(cell[f]) for f in ORDER] + [_v(cell["final"])] if cell else ["—"] * 5
+        ws.append(line)
+    ws.column_dimensions["C"].width = 34
+    ws.column_dimensions["B"].width = 12
+    for i in range(5, col):
+        ws.column_dimensions[openpyxl.utils.get_column_letter(i)].width = 7
+    ws.row_dimensions[1].height = 34
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    return StreamingResponse(buf, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                             headers={"Content-Disposition": "attachment; filename=rc_entry_sheet.xlsx"})
+
+
+def _read_book(content: bytes, filename: str) -> list:
+    """يختار ورقة «السعي والأدوار» أو أول ورقة فيها رقم القيد + سعي"""
+    sheets = []
+    if (filename or "").lower().endswith(".xls"):
+        import xlrd
+        wb = xlrd.open_workbook(file_contents=content)
+        sheets = [(sh.name, [sh.row_values(i) for i in range(sh.nrows)]) for sh in wb.sheets()]
+    else:
+        import openpyxl
+        wb = openpyxl.load_workbook(io.BytesIO(content), data_only=True, read_only=True)
+        sheets = [(ws.title, [list(r) for r in ws.iter_rows(values_only=True, max_col=400)]) for ws in wb.worksheets]
+    ok = [(t, rows) for t, rows in sheets if any("القيد" in str(v or "") for r in rows[:15] for v in r) and any("سعي" in str(v or "") for r in rows[:15] for v in r)]
+    if not ok:
+        raise HTTPException(status_code=400, detail="لم أجد ورقة فيها عمود «رقم القيد» وأعمدة «سعي» — استخدم ملف تصدير كشف الرصد")
+    return next((rows for t, rows in ok if "السعي والأدوار" in t), ok[0][1])
+
+
+def _sub_field(h: str) -> Optional[str]:
+    h = str(h or "")
+    if "سعي" in h:
+        return "coursework"
+    if "تصفي" in h or "استثنائ" in h:
+        return "exceptional_exam"
+    if "ثان" in h or "ثاني" in h:
+        return "second_exam"
+    if "أول" in h or "اول" in h:
+        return "first_exam"
+    return None
+
+
+def _parse(rows: list) -> tuple:
+    s = next(i for i, r in enumerate(rows[:15]) if sum("سعي" in str(v or "") for v in r) >= 1)
+    sub, top = rows[s], rows[s - 1] if s else []
+    reg_col = next((j for j, v in enumerate(sub) if "القيد" in str(v or "")), None)
+    if reg_col is None:
+        reg_col = next((j for j, v in enumerate(top) if "القيد" in str(v or "")), None)
+    if reg_col is None:
+        raise HTTPException(status_code=400, detail="لم أجد عمود «رقم القيد»")
+    cols, cur = [], ""
+    for j, v in enumerate(sub):
+        t = str(top[j] if j < len(top) and top[j] is not None else "").strip()
+        if t and not any(w in t for w in ("القيد", "الاسم", "الرقم", "الشعبة")):
+            cur = t
+        f = _sub_field(v)
+        if f and cur:
+            cols.append((j, cur, f))
+    return s, reg_col, cols
+
+
+@router.post("/rc/entry-sheet/import")
+async def entry_import(file: UploadFile = File(...), department_id: str = Form(...), level: int = Form(...), semester_id: str = Form(...),
+                       commit: str = Form("false"), current_user: dict = Depends(get_current_user)):
+    """Excel بنفس شكل التصدير: صف أسماء المقررات + صف (سعي/دور أول/دور ثان/دور تصفية/مجموع) — الخانات الفارغة لا تمسح شيئاً"""
+    from .student_results import _text
+    db = get_db()
+    _view(current_user)
+    try:
+        rows = _read_book(await file.read(), file.filename)
+        s, reg_col, cols = _parse(rows)
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(status_code=400, detail="تعذّرت قراءة الملف — استخدم ملف Excel بنفس شكل تصدير كشف الرصد")
+    d = await _grid(db, current_user, department_id, level, semester_id)
+    by_reg = {r["reg_no"]: r for r in d["rows"]}
+    groups = {c["key"]: c for c in d["courses"]}
+    unknown_courses = sorted({name for _, name, _ in cols if _norm(name) not in groups})
+    cols = [(j, _norm(name), f) for j, name, f in cols if _norm(name) in groups]
+    perms = {f: has_permission(current_user, FIELD_PERM[f]) for f in ORDER}
+    stats = {"ok": 0, "unchanged": 0, "exists": 0, "rejected": 0}
+    problems, plan, unknown_regs = [], {}, []
+    for raw in rows[s + 1:]:
+        raw = list(raw)
+        reg = _text(raw[reg_col]) if reg_col < len(raw) else ""
+        if not reg or not any(ch.isdigit() for ch in reg):
+            continue
+        st = by_reg.get(reg)
+        if not st:
+            unknown_regs.append(reg)
+            continue
+        vals: dict = {}
+        for j, key, f in cols:
+            v = raw[j] if j < len(raw) else None
+            if v is None or str(v).strip() == "":
+                continue
+            vals.setdefault(key, {})[f] = v
+        for key, fv in vals.items():
+            cell = st["cells"].get(key)
+            if not cell:
+                problems.append({"reg_no": reg, "name": st["name"], "course": groups[key]["name"], "reason": "غير مسجّل في المقرر"})
+                stats["rejected"] += len(fv)
+                continue
+            parsed = {}
+            for f in ORDER:
+                if f not in fv:
+                    continue
+                val, err = E.parse_mark(fv[f], groups[key]["max"][f], f != "coursework")
+                if err or val is None:
+                    if err:
+                        problems.append({"reg_no": reg, "name": st["name"], "course": groups[key]["name"], "field": E.FIELDS[f], "reason": err})
+                        stats["rejected"] += 1
+                    continue
+                if val == cell[f]:
+                    stats["unchanged"] += 1
+                elif cell[f] is not None:
+                    stats["exists"] += 1
+                elif not perms[f]:
+                    stats["rejected"] += 1
+                    problems.append({"reg_no": reg, "name": st["name"], "course": groups[key]["name"], "field": E.FIELDS[f], "reason": "لا تملك صلاحية رصد هذا الحقل"})
+                else:
+                    parsed[f] = val
+            # الأهلية بعد احتساب سعي الملف (يُحفظ السعي أولاً ثم الأدوار، ويتحقق الحفظ مرة أخرى)
+            for f, val in parsed.items():
+                block = cell["blocks"][f]
+                if f != "coursework" and block and cell["coursework"] is None and "coursework" in parsed:
+                    block = None
+                if block:
+                    stats["rejected"] += 1
+                    problems.append({"reg_no": reg, "name": st["name"], "course": groups[key]["name"], "field": E.FIELDS[f], "reason": block})
+                else:
+                    stats["ok"] += 1
+                    plan.setdefault((cell["course_id"], f), []).append({"student_db_id": st["student_db_id"], "value": val})
+    summary = {"stats": stats, "problems": problems[:300], "unknown_courses": unknown_courses, "unknown_regs": unknown_regs[:100],
+               "matched_courses": len({k for _, k, _ in cols}), "unknown_regs_count": len(unknown_regs)}
+    if commit.lower() != "true":
+        return {"preview": True, **summary}
+    from .results_center import _course_scoped
+    saved, errors = 0, []
+    for f in ORDER:
+        for (cid, ff), items in plan.items():
+            if ff != f:
+                continue
+            res = await _save(db, current_user, await _course_scoped(db, current_user, cid), f, items, "excel_level")
+            saved += res["saved"]
+            errors += res["errors"]
+    await log_activity(current_user, "rc_entry_sheet_import", "rc_marks", department_id, f"م{level}", {"saved": saved, "errors": len(errors)})
+    msg = f"تم حفظ {saved} درجة" + (f" · لم تُحفظ {len(errors)}" if errors else "")
+    return {**summary, "saved": saved, "errors": errors[:200], "message": msg}
+

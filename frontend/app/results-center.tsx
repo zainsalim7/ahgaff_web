@@ -12,6 +12,7 @@ import { RcSheet } from '../src/components/rc/RcSheet';
 import { RcSettingsModal } from '../src/components/rc/RcSettingsModal';
 import { RcPublishModal } from '../src/components/rc/RcPublishModal';
 import { RcLevelSheet } from '../src/components/rc/RcLevelSheet';
+import { RcEntrySheet } from '../src/components/rc/RcEntrySheet';
 import { Badge } from '../src/components/rc/rcUi';
 import { RcStudentLookup } from '../src/components/rc/RcStudentLookup';
 
@@ -55,6 +56,7 @@ export default function ResultsCenterPage() {
   const [err, setErr] = useState('');
   const open = qp.view === 'course' && qp.course ? String(qp.course) : null;
   const levelView = qp.view === 'level';
+  const entryView = qp.view === 'entry';
   const [openFac, setOpenFac] = useState('');
   const [lookup, setLookup] = useState(false);
   const [pubCtx, setPubCtx] = useState<{ department_id: string; level: string; semester_id: string; preselect?: string } | null>(null);
@@ -104,7 +106,7 @@ export default function ResultsCenterPage() {
         <View dataSet={{ responsive: 'page-header' }} style={st.pageHeader}>
           <View style={{ alignItems: 'flex-end' }}>
             <Text dataSet={{ responsive: 'page-title' }} style={st.pageTitle}>مركز النتائج</Text>
-            <ResultsNav current="/results-center" crumbs={open || levelView ? [{ label: 'مركز النتائج', onPress: toList }, { label: levelView ? 'كشف الدور الأول للمستوى' : 'كشف المقرر' }] : [{ label: 'مركز النتائج' }]} />
+            <ResultsNav current="/results-center" crumbs={open || levelView || entryView ? [{ label: 'مركز النتائج', onPress: toList }, { label: entryView ? 'كشف رصد المستوى' : levelView ? 'كشف الدور الأول للمستوى' : 'كشف المقرر' }] : [{ label: 'مركز النتائج' }]} />
           </View>
           <View dataSet={{ responsive: 'page-header-actions' }} style={st.actions}>
             {!!facId && (
@@ -112,13 +114,19 @@ export default function ResultsCenterPage() {
                 <Ionicons name="settings-outline" size={16} color="#1a2540" /><Text style={[st.hBtnTxt, { color: '#1a2540' }]}>إعدادات اللائحة</Text>
               </TouchableOpacity>
             )}
-            {!open && !levelView && (
+            {!open && !levelView && !entryView && (
+              <TouchableOpacity style={[st.hBtn, { backgroundColor: f.department_id && f.level && f.semester_id ? '#7c3aed' : '#94a3b8' }]} testID="rc-entry-open-btn"
+                onPress={() => (f.department_id && f.level && f.semester_id ? openView({ view: 'entry' }) : setErr('اختر القسم والمستوى والفصل أولاً لفتح كشف رصد المستوى'))}>
+                <Ionicons name="create-outline" size={16} color="#fff" /><Text style={st.hBtnTxt}>كشف رصد المستوى</Text>
+              </TouchableOpacity>
+            )}
+            {!open && !levelView && !entryView && (
               <TouchableOpacity style={[st.hBtn, { backgroundColor: f.department_id && f.level && f.semester_id ? '#1565c0' : '#94a3b8' }]} testID="rc-level-open-btn"
                 onPress={() => (f.department_id && f.level && f.semester_id ? openView({ view: 'level' }) : setErr('اختر القسم والمستوى والفصل أولاً لعرض كشف الدور الأول'))}>
                 <Ionicons name="grid-outline" size={16} color="#fff" /><Text style={st.hBtnTxt}>كشف الدور الأول للمستوى</Text>
               </TouchableOpacity>
             )}
-            {canApprove && !open && !levelView && (
+            {canApprove && !open && !levelView && !entryView && (
               <TouchableOpacity style={[st.hBtn, { backgroundColor: f.department_id && f.level && f.semester_id ? '#2e7d32' : '#94a3b8' }]} testID="rc-publish-open-btn"
                 onPress={() => (f.department_id && f.level && f.semester_id ? setPubCtx({ department_id: f.department_id, level: f.level, semester_id: f.semester_id }) : setErr('اختر القسم والمستوى والفصل أولاً لاعتماد نتائجهم'))}>
                 <Ionicons name="checkmark-done-outline" size={16} color="#fff" /><Text style={st.hBtnTxt}>اعتماد ونقل إلى النتائج</Text>
@@ -127,7 +135,9 @@ export default function ResultsCenterPage() {
           </View>
         </View>
 
-        {levelView ? <RcLevelSheet departmentId={f.department_id} departmentName={departments.find((d) => d.id === f.department_id)?.name || ''} level={f.level}
+        {entryView ? <RcEntrySheet departmentId={f.department_id} departmentName={departments.find((d) => d.id === f.department_id)?.name || ''} level={f.level}
+          semesterId={f.semester_id} perms={perms} onBack={toList} />
+        : levelView ? <RcLevelSheet departmentId={f.department_id} departmentName={departments.find((d) => d.id === f.department_id)?.name || ''} level={f.level}
           semesterId={f.semester_id} canImport={hasPermission('rc_approve')} onBack={toList} />
         : open ? <RcSheet courseId={open} perms={perms} onPublish={canApprove ? (c) => setPubCtx({ department_id: c.department_id, level: String(c.level ?? ''), semester_id: c.semester_id, preselect: c.id }) : undefined} onBack={() => { setOpenFac(''); toList(); }} onFaculty={setOpenFac} /> : (
           <>

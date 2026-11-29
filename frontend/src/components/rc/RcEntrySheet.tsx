@@ -1,0 +1,199 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import { View, Text, TouchableOpacity, ActivityIndicator, Platform } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import api from '../../services/api';
+import { ModalShell, downloadBlob } from '../results/resultsUi';
+import { Btn, Msg, Badge, rc, resultColor } from './rcUi';
+import { ScrollBox } from '../ScrollBox';
+
+type F = 'coursework' | 'first_exam' | 'second_exam' | 'exceptional_exam';
+const FIELDS: F[] = ['coursework', 'first_exam', 'second_exam', 'exceptional_exam'];
+const SUB: Record<F, string> = { coursework: 'سعي', first_exam: 'دور أول', second_exam: 'دور ثان', exceptional_exam: 'تصفية' };
+type Cell = Record<F, any> & { course_id: string; final: any; result: string; eligibility: string; att: string; blocks: Record<F, string | null> };
+type Row = { student_db_id: string; name: string; reg_no: string; section: string; other_level: boolean; cells: Record<string, Cell> };
+type Course = { key: string; name: string; code: string; course_ids: string[]; sections: string[]; locked: boolean; max: Record<F, number> };
+type Data = { courses: Course[]; rows: Row[]; sections: string[] };
+
+const T: Record<string, any> = {
+  table: { borderCollapse: 'separate', borderSpacing: 0, direction: 'rtl', fontFamily: 'inherit', minWidth: '100%' },
+  g: { fontSize: 12, fontWeight: 800, color: '#1a2540', padding: '6px 4px', background: '#eef4ff', borderLeft: '2px solid #c7d2fe', borderBottom: '1px solid #e3e7ee', whiteSpace: 'nowrap', textAlign: 'center', position: 'sticky', top: 0, zIndex: 3 },
+  h: { fontSize: 11, fontWeight: 800, color: '#475569', padding: '5px 2px', background: '#f8fafc', borderLeft: '1px solid #eef1f6', borderBottom: '1px solid #e3e7ee', textAlign: 'center', position: 'sticky', top: 29, zIndex: 3 },
+  c: { fontSize: 12.5, color: '#1a2540', padding: '2px', borderLeft: '1px solid #f0f2f7', borderBottom: '1px solid #f0f2f7', textAlign: 'center' },
+  inp: { width: 46, padding: '5px 2px', textAlign: 'center', fontSize: 12.5, fontWeight: 700, borderRadius: 6, border: '1px solid #dbe2ea', outline: 'none', fontFamily: 'inherit' },
+};
+const show = (v: any) => (v === null || v === undefined ? '' : String(v));
+
+const MarkInput = ({ cell, sid, f, can, id, onSave }: { cell: Cell; sid: string; f: F; can: boolean; id: string; onSave: (cid: string, sid: string, f: F, v: string) => Promise<string | null> }) => {
+  const [v, setV] = useState(show(cell[f]));
+  const [state, setState] = useState<'' | 'saving' | 'ok' | 'err'>('');
+  const [err, setErr] = useState('');
+  useEffect(() => { setV(show(cell[f])); }, [cell, f]);
+  const block = cell.blocks[f];
+  const off = !can || (!!block && cell[f] === null);
+  const commit = async () => {
+    if (v.trim() === show(cell[f])) return;
+    setState('saving');
+    const e = await onSave(cell.course_id, sid, f, v.trim());
+    setErr(e || ''); setState(e ? 'err' : 'ok');
+    if (e) setV(show(cell[f]));
+    else setTimeout(() => setState(''), 1200);
+  };
+  const border = state === 'err' ? '#dc2626' : state === 'ok' ? '#16a34a' : state === 'saving' ? '#f59e0b' : '#dbe2ea';
+  return (
+    <input id={id} value={v} disabled={off} title={err || (off ? block || 'لا تملك صلاحية الرصد' : '')} data-testid={`rc-es-${id}`}
+      onChange={(e) => setV(e.target.value)} onBlur={commit}
+      onKeyDown={(e) => { if (e.key === 'Enter' || e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); const [, r, c] = id.split('-'); const nx = document.getElementById(`e-${+r + (e.key === 'ArrowUp' ? -1 : 1)}-${c}`) as HTMLInputElement | null; (nx || (e.target as HTMLInputElement)).focus(); nx?.select(); } }}
+      style={{ ...T.inp, borderColor: border, background: off ? '#f1f5f9' : state === 'ok' ? '#f0fdf4' : '#fff', color: off ? '#94a3b8' : '#1a2540', cursor: off ? 'not-allowed' : 'text' }} />
+  );
+};
+
+const ImportModal = ({ params, onClose, onDone }: { params: any; onClose: () => void; onDone: () => void }) => {
+  const [file, setFile] = useState<File | null>(null);
+  const [prev, setPrev] = useState<any>(null);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const send = async (commit: boolean) => {
+    if (!file) return;
+    const fd = new FormData(); fd.append('file', file); Object.entries(params).forEach(([k, v]) => fd.append(k, String(v))); fd.append('commit', commit ? 'true' : 'false');
+    setBusy(true);
+    try { const r = await api.post('/rc/entry-sheet/import', fd, { headers: { 'Content-Type': 'multipart/form-data' } }); if (commit) { setMsg({ ok: true, text: r.data.message }); setPrev(null); onDone(); } else setPrev(r.data); }
+    catch (e: any) { setMsg({ ok: false, text: e?.response?.data?.detail || 'فشل الرفع' }); } finally { setBusy(false); }
+  };
+  const s = prev?.stats;
+  return (
+    <ModalShell title="استيراد كشف الرصد من Excel" icon="cloud-upload-outline" onClose={onClose} testID="rc-es-import-modal">
+      <Text style={[rc.td, { color: '#475569', marginBottom: 8 }]}>نفس شكل ملف «تصدير Excel»: صف أسماء المقررات ثم صف (سعي · دور أول · دور ثان · دور تصفية · مجموع)، وعمود رقم القيد. تُقرأ ورقة «السعي والأدوار» إن وُجدت. الخانات الفارغة وعمود المجموع لا تُقرأ، والدرجة المرصودة سابقاً لا تُستبدل (عدّلها يدوياً).</Text>
+      {Platform.OS === 'web' && (
+        <label style={{ display: 'block', margin: '6px 0 10px', padding: 10, border: '1.5px dashed #90caf9', borderRadius: 10, textAlign: 'center', cursor: 'pointer', color: '#1565c0', fontWeight: 700 }} data-testid="rc-es-file-label">
+          {file ? `الملف: ${file.name}` : 'اختر ملف الإكسل'}
+          <input type="file" accept=".xlsx,.xls" style={{ display: 'none' }} data-testid="rc-es-file-input" onChange={(e: any) => { setFile(e.target.files?.[0] || null); setPrev(null); setMsg(null); }} />
+        </label>
+      )}
+      <Msg m={msg} testID="rc-es-import-msg" />
+      {!prev ? <Btn icon="eye-outline" label={busy ? 'جارٍ القراءة…' : 'معاينة'} color="#1565c0" onPress={() => send(false)} disabled={!file || busy} testID="rc-es-preview-btn" /> : (
+        <View>
+          <Text style={[rc.td, { fontWeight: '800', marginBottom: 6 }]} testID="rc-es-import-counts">
+            مقررات مطابقة: {prev.matched_courses} · يُحفظ: {s.ok} · بلا تغيير: {s.unchanged} · مرصودة سابقاً: {s.exists} · مرفوض: {s.rejected}
+          </Text>
+          {!!prev.unknown_courses.length && <Text style={[rc.td, { color: '#c2410c' }]} testID="rc-es-unknown-courses">مقررات في الملف غير موجودة في هذا المستوى: {prev.unknown_courses.join('، ')}</Text>}
+          {!!prev.unknown_regs_count && <Text style={[rc.td, { color: '#c2410c' }]} testID="rc-es-unknown-regs">{prev.unknown_regs_count} رقم قيد غير موجود: {prev.unknown_regs.slice(0, 15).join('، ')}</Text>}
+          <Btn icon="checkmark-done" label={busy ? 'جارٍ الحفظ…' : `حفظ ${s.ok} درجة`} color="#2e7d32" onPress={() => send(true)} disabled={!s.ok || busy} testID="rc-es-commit-btn" />
+          {prev.problems.map((p: any, i: number) => (
+            <View key={i} style={rc.tr}>
+              <Text style={[rc.td, { flex: 1 }]}>{p.reg_no}</Text><Text style={[rc.td, { flex: 2 }]} numberOfLines={1}>{p.name}</Text>
+              <Text style={[rc.td, { flex: 2 }]} numberOfLines={1}>{p.course}{p.field ? ` · ${p.field}` : ''}</Text>
+              <View style={{ flex: 2 }}><Badge text={p.reason} color="#c62828" /></View>
+            </View>
+          ))}
+        </View>
+      )}
+    </ModalShell>
+  );
+};
+
+export const RcEntrySheet = ({ departmentId, departmentName, level, semesterId, perms, onBack }: {
+  departmentId: string; departmentName: string; level: string; semesterId: string; perms: { cw: boolean; exams: boolean }; onBack: () => void;
+}) => {
+  const [d, setD] = useState<Data | null>(null);
+  const [err, setErr] = useState('');
+  const [section, setSection] = useState('');
+  const [course, setCourse] = useState('');
+  const [q, setQ] = useState('');
+  const [imp, setImp] = useState(false);
+  const params = { department_id: departmentId, level, semester_id: semesterId };
+  const load = useCallback(async () => {
+    setErr('');
+    try { setD((await api.get('/rc/entry-sheet', { params })).data); } catch (e: any) { setErr(e?.response?.data?.detail || 'تعذر جلب الكشف'); }
+  }, [departmentId, level, semesterId]);
+  useEffect(() => { load(); }, [load]);
+  const refreshCourse = async (cid: string) => {
+    const r = (await api.get(`/rc/entry-sheet/course/${cid}`)).data;
+    setD((p) => p && ({ ...p, rows: p.rows.map((row) => (r.cells[row.student_db_id] ? { ...row, cells: { ...row.cells, [r.key]: r.cells[row.student_db_id] } } : row)) }));
+  };
+  const save = async (cid: string, sid: string, f: F, v: string): Promise<string | null> => {
+    try {
+      const r = await api.put(`/rc/courses/${cid}/marks`, { field: f, marks: [{ student_db_id: sid, value: v }] });
+      await refreshCourse(cid);
+      return r.data.errors?.length ? r.data.errors[0].error : null;
+    } catch (e: any) { return e?.response?.data?.detail || 'تعذر الحفظ'; }
+  };
+  const courses = d ? d.courses.filter((c) => !course || c.key === course) : [];
+  const t = q.trim();
+  const rows = d ? d.rows.filter((r) => (!section || r.section === section) && courses.some((c) => r.cells[c.key]) && (!t || r.name.includes(t) || r.reg_no.startsWith(t))) : [];
+  const canF = (f: F) => (f === 'coursework' ? perms.cw : perms.exams);
+  const exportX = async () => {
+    try { downloadBlob((await api.get('/rc/entry-sheet/export', { params: { ...params, section, course_key: course }, responseType: 'blob' })).data, `كشف رصد السعي والأدوار - ${departmentName} م${level}.xlsx`); } catch { setErr('فشل التصدير'); }
+  };
+  const sel = { padding: '7px 10px', borderRadius: 8, border: '1px solid #dbe2ea', fontFamily: 'inherit', fontSize: 13, background: '#fff', direction: 'rtl' } as any;
+  return (
+    <View testID="rc-entry-sheet">
+      <View style={[rc.card, { padding: 14, flexDirection: 'row-reverse', alignItems: 'center', gap: 10, flexWrap: 'wrap' }]}>
+        <TouchableOpacity onPress={onBack} testID="rc-es-back-btn"><Ionicons name="arrow-forward" size={22} color="#2962ff" /></TouchableOpacity>
+        <Text style={{ fontSize: 18, fontWeight: '800', color: '#1a2540' }}>كشف رصد السعي والأدوار · {departmentName} · المستوى {level}</Text>
+        <View style={{ flex: 1 }} />
+        {(perms.cw || perms.exams) && <Btn icon="cloud-upload-outline" label="استيراد من Excel" color="#0f766e" onPress={() => setImp(true)} testID="rc-es-import-open-btn" />}
+        <Btn icon="download-outline" label="تصدير Excel" color="#475569" outline onPress={exportX} testID="rc-es-export-btn" />
+      </View>
+      {!!d && (
+        <View style={[rc.card, { padding: 10, flexDirection: 'row-reverse', alignItems: 'center', gap: 10, flexWrap: 'wrap' }]}>
+          <select style={sel} value={course} onChange={(e) => setCourse(e.target.value)} data-testid="rc-es-course-filter">
+            <option value="">كل المقررات ({d.courses.length})</option>{d.courses.map((c) => <option key={c.key} value={c.key}>{c.name}</option>)}
+          </select>
+          <select style={sel} value={section} onChange={(e) => setSection(e.target.value)} data-testid="rc-es-section-filter">
+            <option value="">كل الشعب</option>{d.sections.map((s) => <option key={s} value={s}>شعبة {s}</option>)}
+          </select>
+          <input style={{ ...sel, width: 220 }} placeholder="بحث بالاسم أو رقم القيد" value={q} onChange={(e) => setQ(e.target.value)} data-testid="rc-es-search" />
+          <Text style={{ color: '#64748b', fontSize: 12.5 }} testID="rc-es-count">{rows.length} طالب · {courses.length} مقرر</Text>
+          <View style={{ flex: 1 }} />
+          <Text style={{ color: '#64748b', fontSize: 11.5, textAlign: 'right' }}>تُحفظ الخانة عند الخروج منها (Enter/↓ للطالب التالي) · الرمادي = غير متاح (مرّر الفأرة لمعرفة السبب) · «غ» = غائب عن الامتحان</Text>
+        </View>
+      )}
+      {!!err && <Text style={{ color: '#c62828', textAlign: 'right', marginBottom: 8 }} testID="rc-es-error">{err}</Text>}
+      {!d ? <ActivityIndicator style={{ marginTop: 20 }} /> : (
+        <View style={[rc.card, { overflow: 'hidden' }]}>
+          <ScrollBox testID="rc-es-table">
+            <table style={T.table}>
+              <thead>
+                <tr>
+                  <th style={{ ...T.g, background: '#fff', right: 0, zIndex: 4 }} colSpan={3}></th>
+                  {courses.map((c) => <th key={c.key} colSpan={5} style={T.g} data-testid={`rc-es-course-${c.key}`}>{c.name}{c.locked ? ' 🔒' : ''}</th>)}
+                </tr>
+                <tr>
+                  <th style={{ ...T.h, width: 30 }}>#</th>
+                  <th style={{ ...T.h, minWidth: 70 }}>رقم القيد</th>
+                  <th style={{ ...T.h, minWidth: 190, right: 0, zIndex: 4 }}>الاسم</th>
+                  {courses.map((c) => <React.Fragment key={c.key}>{FIELDS.map((f) => <th key={f} style={T.h}>{SUB[f]}<div style={{ fontWeight: 600, color: '#94a3b8' }}>/{c.max[f]}</div></th>)}<th style={{ ...T.h, borderLeft: '2px solid #c7d2fe' }}>مجموع</th></React.Fragment>)}
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((r, i) => {
+                  const bg = i % 2 ? '#fbfcfe' : '#fff';
+                  return (
+                    <tr key={r.student_db_id} style={{ background: bg }} data-testid={`rc-es-row-${r.student_db_id}`}>
+                      <td style={{ ...T.c, color: '#94a3b8' }}>{i + 1}</td>
+                      <td style={T.c}>{r.reg_no}</td>
+                      <td style={{ ...T.c, textAlign: 'right', fontWeight: 700, whiteSpace: 'nowrap', position: 'sticky', right: 0, background: bg, zIndex: 1, padding: '4px 6px' }}>
+                        {r.name}{r.section ? <span style={{ color: '#94a3b8', fontWeight: 600 }}> · {r.section}</span> : null}{r.other_level ? <span style={{ color: '#c2410c', fontSize: 10.5 }}> (مستوى آخر)</span> : null}
+                      </td>
+                      {courses.map((c, ci) => {
+                        const cell = r.cells[c.key];
+                        if (!cell) return <td key={c.key} colSpan={5} style={{ ...T.c, color: '#cbd5e1', borderLeft: '2px solid #e0e7ff' }}>غير مسجّل</td>;
+                        return (
+                          <React.Fragment key={c.key}>
+                            {FIELDS.map((f, fi) => <td key={f} style={T.c}><MarkInput cell={cell} sid={r.student_db_id} f={f} can={canF(f)} id={`e-${i}-${ci * 4 + fi}`} onSave={save} /></td>)}
+                            <td style={{ ...T.c, fontWeight: 800, color: resultColor(cell.result), borderLeft: '2px solid #e0e7ff' }} title={`${cell.result} · الأهلية: ${cell.eligibility} · الغياب: ${cell.att || '—'}`} data-testid={`rc-es-final-${r.student_db_id}-${c.key}`}>{show(cell.final) || '—'}</td>
+                          </React.Fragment>
+                        );
+                      })}
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </ScrollBox>
+        </View>
+      )}
+      {imp && <ImportModal params={params} onClose={() => setImp(false)} onDone={load} />}
+    </View>
+  );
+};
