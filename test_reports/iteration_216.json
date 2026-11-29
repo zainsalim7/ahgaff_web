@@ -1,0 +1,38 @@
+{
+  "summary": "Tested the Results Center level entry sheet (كشف رصد المستوى), backend and UI, on dep 698e501d97fef774e66e93a9 / level 3 / semester 6a21bee0ddb8d04530cf65f4 (3 courses, 72 students). Backend: 11/11 pytest pass, plus extra scripted checks for scope, the 'غ' absent mark, chained import and a view-only user. UI: the button and its no-selection error, the grid, course/section filters, search and counter, save on blur, the eligibility gate (first exam opens after coursework, stays disabled when coursework is too low), the مجموع update, invalid-value handling (red border, value reverted, reason in tooltip), sync both ways with the single-course RcSheet, Excel export download, the import modal (preview counts, commit, problems list), view-only disabled inputs and regression of the course list and level sheet all work. One UX bug: Enter/ArrowDown does not save when the next row's cell is disabled or missing. All test marks were reverted.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/rc/entry-sheet/export", "issue": "Marks are written as text strings (E.fmt returns str, e.g. '30'), not numbers. Excel shows 'number stored as text' and SUM formulas will not work. Re-import still parses them correctly."},
+      {"endpoint": "POST /api/rc/entry-sheet/import", "issue": "The preview only clears the eligibility block for exam fields when the file also has coursework. A second_exam in the same file as a failing first_exam is counted ok because coursework is present, but a final eligibility failure only shows up at commit as errors. The preview 'ok' count can therefore be higher than the number actually saved (commit reports 'لم تُحفظ N')."},
+      {"endpoint": "_grid (rc_level_entry.py)", "issue": "Courses are grouped by normalized name. If a student is enrolled in two course docs with the same name (e.g. two section docs), the later one overwrites the earlier cell silently."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "RcEntrySheet MarkInput onKeyDown", "issue": "Enter/ArrowDown on a cell whose next-row cell is disabled (e.g. first exam of an ineligible student), or on the last row: nx.focus() on a disabled input or null does nothing. Focus stays, no blur fires, so the value is NOT saved until the user clicks elsewhere. Reproduced: row 13 first_exam = 30 + Enter → activeElement still e-13-1, مجموع stays '—'. It saved (60) only after clicking the search box. Fix: call commit() directly in the Enter handler, and/or skip disabled cells when looking for the next row.", "selector": "rc-es-e-{row}-{col}", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Entry sheet", "issues": ["The green 'saved' state lasts only 1.2s. The save error reason is only in the title tooltip, not visible inline (fine on desktop, invisible on touch).", "The export filename has a double space: 'الدراسات الإسلامية  م3.xlsx' (the name probably ends with a space or the template adds one)."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_rc_entry_sheet.py", "/app/backend/tests/rc_entry_extra_check.py", "/app/backend/tests/rc_entry_scope_check.py", "/app/backend/tests/rc_entry_cleanup.py", "/app/test_reports/pytest/rc_entry_sheet.xml"],
+  "action_items": [
+    "RcEntrySheet MarkInput: on Enter/ArrowDown/ArrowUp, commit the value even when there is no enabled next cell (call commit() or blur), and ideally skip disabled cells",
+    "Optional: write numeric values (not strings) in the entry-sheet export",
+    "Optional: make the import preview simulate eligibility after file coursework/first_exam, so the ok count matches what commit saves"
+  ],
+  "critical_code_review_comments": [
+    "rc_level_entry.py reuses _save/_allowed/_build/_course_scoped correctly. Scope is enforced on grid/export/import (403 'هذا القسم خارج نطاقك') and on the per-course cells endpoint.",
+    "The import endpoint can be called by a view-only user (preview only). With no rc_enter_* permission everything is rejected and commit saves nothing (correct), though _need could short-circuit when commit=true.",
+    "ImportModal: after commit, the preview resets and the success message shows. OK."
+  ],
+  "updated_files": ["/app/backend/tests/test_rc_entry_sheet.py", "/app/backend/tests/rc_entry_extra_check.py", "/app/backend/tests/rc_entry_scope_check.py", "/app/backend/tests/rc_entry_cleanup.py"],
+  "success_rate": {"backend": "100% (11/11 pytest + extra checks)", "frontend": "~95% (1 UX bug: Enter does not save when the next cell is disabled)"},
+  "test_credentials": "admin/admin123. Temporary TEST_rc_viewer (department_head of DEP, permissions [rc_view]) was created for scope and view-only checks, then deleted via DELETE /api/users/{id}.",
+  "seed_data_creation": "None left. All marks entered (15 rc_log docs) were reverted to old values, the logs deleted, and the 8 all-null rc_marks docs I created removed. Back to the original state: 2 pre-existing all-null rc_marks docs, 0 rc_log, no locks. activity_logs entries from saves remain.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run: set -a; . /app/backend/.env; set +a; export REACT_APP_BACKEND_URL=...; pytest backend/tests/test_rc_entry_sheet.py -p no:xdist -o addopts='' (tests are order-dependent: they create marks on rows 0-2). Before running, save an ObjectId() 'since' marker; afterwards run 'python3 backend/tests/rc_entry_cleanup.py <since>' to revert. UI login: placeholder 'اسم المستخدم / رقم القيد / الرقم المرجعي', then click the text 'تسجيل الدخول'. Single-sheet inputs: mark-coursework-{sid}, rc-save-btn, rc-tab-coursework."
+}

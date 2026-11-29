@@ -28,7 +28,8 @@ def _cell(row: dict, sheet: dict) -> dict:
     locked = sheet["sheet"]["coursework_locked"]
     return {"course_id": sheet["course"]["id"], **{f: row.get(f) for f in ORDER}, "final": row.get("final"), "result": row.get("result"),
             "letter": row.get("letter"), "stage_label": row.get("stage_label"), "eligibility": row.get("eligibility"),
-            "att": (row.get("att") or {}).get("outcome_ar"), "blocks": {f: _allowed(f, row, locked) for f in ORDER}}
+            "att": (row.get("att") or {}).get("outcome_ar"), "blocks": {f: _allowed(f, row, locked) for f in ORDER},
+            "_sim": {"att": {"status": (row.get("att") or {}).get("status"), "outcome": (row.get("att") or {}).get("outcome")}, "dec": row.get("decisions") or {}, "locked": locked}}
 
 
 async def _grid(db, user: dict, department_id: str, level: int, semester_id: str) -> dict:
@@ -36,7 +37,8 @@ async def _grid(db, user: dict, department_id: str, level: int, semester_id: str
     groups: dict = {}
     for s in sheets:
         g = groups.setdefault(_norm(s["course"]["name"]), {"key": _norm(s["course"]["name"]), "name": s["course"]["name"].strip(), "code": s["course"]["code"],
-                                                          "course_ids": [], "sections": [], "locked": True, "max": {f: E.field_max(f, s["settings"]) for f in ORDER}})
+                                                          "course_ids": [], "sections": [], "locked": True, "max": {f: E.field_max(f, s["settings"]) for f in ORDER},
+                                                          "_cfg": s["settings"]})
         g["course_ids"].append(s["course"]["id"])
         g["locked"] = g["locked"] and s["sheet"]["coursework_locked"]
     students: dict = {}
@@ -107,7 +109,8 @@ async def entry_export(department_id: str, level: int, semester_id: str, section
         line = [n, row["reg_no"], row["name"], row["section"]]
         for c in d["courses"]:
             cell = row["cells"].get(c["key"])
-            line += [_v(cell[f]) for f in ORDER] + [_v(cell["final"])] if cell else ["—"] * 5
+            num = lambda x: float(x) if isinstance(x, (int, float)) and not float(x).is_integer() else (int(x) if isinstance(x, (int, float)) else (x or None))
+            line += [num(cell[f]) for f in ORDER] + [num(cell["final"])] if cell else ["—"] * 5
         ws.append(line)
     ws.column_dimensions["C"].width = 34
     ws.column_dimensions["B"].width = 12
@@ -233,10 +236,14 @@ async def entry_import(file: UploadFile = File(...), department_id: str = Form(.
                 else:
                     parsed[f] = val
             # الأهلية بعد احتساب سعي الملف (يُحفظ السعي أولاً ثم الأدوار، ويتحقق الحفظ مرة أخرى)
-            for f, val in parsed.items():
-                block = cell["blocks"][f]
-                if f != "coursework" and block and cell["coursework"] is None and "coursework" in parsed:
-                    block = None
+            sim = cell["_sim"]
+            for f in ORDER:
+                if f not in parsed:
+                    continue
+                val = parsed[f]
+                m_before = {k: (parsed[k] if k in parsed and ORDER.index(k) < ORDER.index(f) else cell[k]) for k in ORDER}
+                r2 = E.compute(m_before, groups[key]["_cfg"], sim["att"], sim["dec"])
+                block = _allowed(f, {**r2, **m_before}, sim["locked"])
                 if block:
                     stats["rejected"] += 1
                     problems.append({"reg_no": reg, "name": st["name"], "course": groups[key]["name"], "field": E.FIELDS[f], "reason": block})

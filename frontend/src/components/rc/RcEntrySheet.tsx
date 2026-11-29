@@ -42,7 +42,14 @@ const MarkInput = ({ cell, sid, f, can, id, onSave }: { cell: Cell; sid: string;
   return (
     <input id={id} value={v} disabled={off} title={err || (off ? block || 'لا تملك صلاحية الرصد' : '')} data-testid={`rc-es-${id}`}
       onChange={(e) => setV(e.target.value)} onBlur={commit}
-      onKeyDown={(e) => { if (e.key === 'Enter' || e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); const [, r, c] = id.split('-'); const nx = document.getElementById(`e-${+r + (e.key === 'ArrowUp' ? -1 : 1)}-${c}`) as HTMLInputElement | null; (nx || (e.target as HTMLInputElement)).focus(); nx?.select(); } }}
+      onKeyDown={(e) => {
+        if (e.key !== 'Enter' && e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+        e.preventDefault();
+        const [, r, c] = id.split('-'); const step = e.key === 'ArrowUp' ? -1 : 1;
+        let nx: HTMLInputElement | null = null;
+        for (let k = +r + step; k >= 0; k += step) { const el = document.getElementById(`e-${k}-${c}`) as HTMLInputElement | null; if (!el) break; if (!el.disabled) { nx = el; break; } }
+        if (nx) { nx.focus(); nx.select(); } else (e.target as HTMLInputElement).blur();
+      }}
       style={{ ...T.inp, borderColor: border, background: off ? '#f1f5f9' : state === 'ok' ? '#f0fdf4' : '#fff', color: off ? '#94a3b8' : '#1a2540', cursor: off ? 'not-allowed' : 'text' }} />
   );
 };
@@ -122,7 +129,7 @@ export const RcEntrySheet = ({ departmentId, departmentName, level, semesterId, 
   const rows = d ? d.rows.filter((r) => (!section || r.section === section) && courses.some((c) => r.cells[c.key]) && (!t || r.name.includes(t) || r.reg_no.startsWith(t))) : [];
   const canF = (f: F) => (f === 'coursework' ? perms.cw : perms.exams);
   const exportX = async () => {
-    try { downloadBlob((await api.get('/rc/entry-sheet/export', { params: { ...params, section, course_key: course }, responseType: 'blob' })).data, `كشف رصد السعي والأدوار - ${departmentName} م${level}.xlsx`); } catch { setErr('فشل التصدير'); }
+    try { downloadBlob((await api.get('/rc/entry-sheet/export', { params: { ...params, section, course_key: course }, responseType: 'blob' })).data, `كشف رصد السعي والأدوار - ${departmentName.trim()} م${level}.xlsx`); } catch { setErr('فشل التصدير'); }
   };
   const sel = { padding: '7px 10px', borderRadius: 8, border: '1px solid #dbe2ea', fontFamily: 'inherit', fontSize: 13, background: '#fff', direction: 'rtl' } as any;
   return (

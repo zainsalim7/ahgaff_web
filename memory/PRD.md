@@ -265,3 +265,8 @@
 - المحصلة: تجاوز بلا عذر/بعذر/الإجمالي = تكميلي · الإجمالي > حد الإعادة = إعادة · > حد الفصل = فصل.
 - ترحيل مرة واحدة migrate_repeat_dismiss_limits: حد الفصل القديم لكل كلية صار حد الإعادة، والفصل 75.
 - اختبارات test_absence_outcomes محدثة (6 passed). ما زال اختباران قديمان في test_absence_engine يفشلان (قاعدة البعذر القديمة) بانتظار قرار المستخدم.
+
+## 2026-11-29 — كشف رصد المستوى (مركز النتائج)
+- زر «كشف رصد المستوى» (view=entry) → RcEntrySheet.tsx: طلاب المستوى × المقررات (سعي/أول/ثان/تصفية/مجموع)، المقرر المكرر بين الشعب عمود واحد، فلتر مقرر واحد/الكل والشعبة والبحث، حفظ عند الخروج من الخانة عبر PUT /rc/courses/{cid}/marks (نفس بيانات كشف المقرر).
+- backend routes/rc_level_entry.py: GET /rc/entry-sheet، GET /rc/entry-sheet/course/{cid}، GET /rc/entry-sheet/export (xlsx بنفس شكل ملف الكلية)، POST /rc/entry-sheet/import (معاينة/حفظ، يقرأ ورقة «السعي والأدوار»، لا يستبدل المرصود، يحاكي الأهلية).
+- اختبارات tests/test_rc_entry_sheet.py (11 passed). iteration_216.
