@@ -66,7 +66,7 @@ def compute(m: dict, cfg: dict, att: dict, decs: dict) -> dict:
     elif not cw_ok:
         reasons.append(f"السعي أقل من {fmt(cw_need)}")
     if not att_ok:
-        reasons.append({"repeat": "إعادة المقرر (تجاوز الحد الإجمالي للغياب)", "dismiss": "فصل (تجاوز حد الفصل للغياب)"}.get(outcome)
+        reasons.append({"repeat": "إعادة المقرر (تجاوز حد الإعادة للغياب)", "dismiss": "فصل (تجاوز حد الفصل للغياب)"}.get(outcome)
                        or ("محروم بقرار المجلس — تكميلي" if att_status == "deprived" else "تكميلي (تجاوز حد الغياب)"))
     eligible = cw_ok and att_ok
     r = {"cw_need": cw_need, "cw_ok": cw_ok, "att_ok": att_ok, "att_status": att_status, "eligible": eligible,

@@ -40,6 +40,15 @@ async def migrate_absence_limits(db) -> None:
     await db.migrations.insert_one({"key": "absence_limits_10_9_15_9_25_9", "at": _now()})
 
 
+async def migrate_repeat_dismiss_limits(db) -> None:
+    """مرة واحدة: حد الفصل القديم يصبح «حد الإعادة»، وحد الفصل الجديد 75%"""
+    if await db.migrations.find_one({"key": "absence_repeat_limit_split"}):
+        return
+    async for f in db.faculties.find({}, {"dismiss_absence_percent": 1}):
+        await db.faculties.update_one({"_id": f["_id"]}, {"$set": {"repeat_absence_percent": float(f.get("dismiss_absence_percent") or 50.9), "dismiss_absence_percent": 75.0}})
+    await db.migrations.insert_one({"key": "absence_repeat_limit_split", "at": _now()})
+
+
 # ==================== ⚙️ إعدادات اللائحة (لكل كلية) ====================
 async def _settings(db, faculty_id: Optional[str]) -> dict:
     d = await db.rc_settings.find_one({"faculty_id": faculty_id}) if faculty_id else None

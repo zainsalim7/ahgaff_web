@@ -13309,7 +13309,7 @@ async def absence_summary_report(
     cols = [x for x in cols if x["profs"]] or cols
     lim = lim or {"unexcused_limit": 10.9, "total_limit": 25.9}
     sids_all = sorted({sid for col in cols for sid in col["profs"]}, key=lambda x: studs[x].get("full_name", ""))
-    d = {"limits": {"unexcused": lim["unexcused_limit"], "total": lim["total_limit"], "dismiss": lim.get("dismiss_limit", 50.9)},
+    d = {"limits": {"unexcused": lim["unexcused_limit"], "total": lim["total_limit"], "repeat": lim.get("repeat_limit", 50.9), "dismiss": lim.get("dismiss_limit", 75.0)},
          "courses": [{"id": str(col["course"]["_id"]), "name": col["course"].get("name", ""), "code": col["course"].get("code", ""),
                       "executed_hours": col["executed_hours"],
                       "hours_label": (f"{round(min(col['hours']))}–{round(max(col['hours']))}" if col["hours"] and round(min(col["hours"])) != round(max(col["hours"])) else ""), "h_u": round(col["executed_hours"] * col["limits"]["unexcused_limit"] / 100, 3),
@@ -19262,7 +19262,8 @@ async def get_faculty(faculty_id: str, current_user: dict = Depends(get_current_
         "max_absence_percent": faculty.get("max_absence_percent", 25.9),
         "max_unexcused_percent": faculty.get("max_unexcused_percent", 10.9),
         "max_excused_percent": faculty.get("max_excused_percent", 15.9),
-        "dismiss_absence_percent": faculty.get("dismiss_absence_percent", 50.9),
+        "repeat_absence_percent": faculty.get("repeat_absence_percent", 50.9),
+        "dismiss_absence_percent": faculty.get("dismiss_absence_percent", 75.0),
         "attendance_duration_minutes": faculty.get("attendance_duration_minutes", 15),
         "max_attendance_delay_minutes": faculty.get("max_attendance_delay_minutes", 30),
         "excuse_window_days": faculty.get("excuse_window_days", 3),
@@ -19293,7 +19294,7 @@ async def update_faculty_settings(
         "levels_count", "sections", "attendance_late_minutes", "max_absence_percent",
         "primary_color", "secondary_color", "phone", "whatsapp", "email",
         "attendance_duration_minutes", "max_attendance_delay_minutes", "max_unexcused_percent", "max_excused_percent", "excuse_window_days",
-        "dismiss_absence_percent"
+        "dismiss_absence_percent", "repeat_absence_percent"
     ]
     
     update_data = {k: v for k, v in data.items() if k in allowed_fields and v is not None}
@@ -20885,8 +20886,9 @@ async def _ensure_weekly_schedule_unique_indexes(db, dedupe: bool = False):
         await db.result_entries.create_index([("reg_no", 1), ("level", 1), ("semester", 1), ("academic_year", 1)], unique=True, name="uniq_reg_lvl_sem_year")
         from routes.student_results import migrate_legacy_results
         await migrate_legacy_results(db)
-        from routes.results_center import migrate_absence_limits
+        from routes.results_center import migrate_absence_limits, migrate_repeat_dismiss_limits
         await migrate_absence_limits(db)
+        await migrate_repeat_dismiss_limits(db)
         await db.weekly_schedule.create_index(
             [("teacher_id", 1), ("day", 1), ("slot_number", 1), ("merge_key", 1)],
             unique=True,
