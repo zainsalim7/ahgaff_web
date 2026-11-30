@@ -5,13 +5,14 @@ import api from '../../services/api';
 import { ModalShell, downloadBlob } from '../results/resultsUi';
 import { Btn, Msg, Badge, rc, resultColor } from './rcUi';
 import { ScrollBox } from '../ScrollBox';
+import { RcWorkflowBar } from './RcWorkflow';
 
 type F = 'coursework' | 'first_exam' | 'second_exam' | 'exceptional_exam';
 const FIELDS: F[] = ['coursework', 'first_exam', 'second_exam', 'exceptional_exam'];
 const SUB: Record<F, string> = { coursework: 'سعي', first_exam: 'دور أول', second_exam: 'دور ثان', exceptional_exam: 'تصفية' };
 type Cell = Record<F, any> & { course_id: string; final: any; result: string; eligibility: string; att: string; blocks: Record<F, string | null> };
 type Row = { student_db_id: string; name: string; reg_no: string; section: string; guest: boolean; home: string; cells: Record<string, Cell> };
-type Course = { key: string; name: string; code: string; course_ids: string[]; sections: string[]; locked: boolean; max: Record<F, number> };
+type Course = { key: string; name: string; code: string; course_ids: string[]; sections: string[]; locked: boolean; max: Record<F, number>; stages?: Record<string, boolean> };
 type Data = { courses: Course[]; rows: Row[]; sections: string[] };
 
 const T: Record<string, any> = {
@@ -150,6 +151,7 @@ export const RcEntrySheet = ({ departmentId, departmentName, level, semesterId, 
         {(perms.cw || perms.exams) && <Btn icon="cloud-upload-outline" label="استيراد من Excel" color="#0f766e" onPress={() => setImp(true)} testID="rc-es-import-open-btn" />}
         <Btn icon="download-outline" label="تصدير Excel" color="#475569" outline onPress={exportX} testID="rc-es-export-btn" />
       </View>
+      <RcWorkflowBar departmentId={departmentId} level={level} semesterId={semesterId} onChanged={load} testID="rc-es-workflow" />
       {!!d && (
         <View style={[rc.card, { padding: 10, flexDirection: 'row-reverse', alignItems: 'center', gap: 10, flexWrap: 'wrap' }]}>
           <select style={sel} value={course} onChange={(e) => setCourse(e.target.value)} data-testid="rc-es-course-filter">
@@ -174,7 +176,7 @@ export const RcEntrySheet = ({ departmentId, departmentName, level, semesterId, 
               <thead>
                 <tr>
                   <th style={{ ...T.g, background: '#fff', right: 0, zIndex: 4 }} colSpan={3}></th>
-                  {courses.map((c) => <th key={c.key} colSpan={5} style={T.g} data-testid={`rc-es-course-${c.key}`}>{c.name}{c.locked ? ' 🔒' : ''}</th>)}
+                  {courses.map((c) => <th key={c.key} colSpan={5} style={T.g} data-testid={`rc-es-course-${c.key}`}>{c.name}{c.locked ? ' 🔒' : ''}{c.stages?.first ? ' · أول✓' : ''}{c.stages?.second ? ' · ثانٍ✓' : ''}{c.stages?.exc ? ' · تصفية✓' : ''}</th>)}
                 </tr>
                 <tr>
                   <th style={{ ...T.h, width: 30 }}>#</th>

@@ -260,6 +260,7 @@ from routes.video_production import router as video_production_router
 from routes.hr_contracts import router as hr_contracts_router
 from routes.hr_contracts_work import router as hr_contracts_work_router
 from routes.rc_level_entry import router as rc_level_entry_router
+from routes.rc_workflow import router as rc_workflow_router
 from routes.hr_letters import router as hr_letters_router, public_router as hr_letters_public_router
 from routes.hr_profile_requests import router as hr_profile_requests_router
 from routes.hr_locations import router as hr_locations_router
@@ -13303,6 +13304,8 @@ async def absence_summary_report(
         if guests:
             mine = in_sec
         profs = await course_profiles(db, c, mine, limits=limits) if mine else {}
+        from services.absence_freeze import apply_frozen
+        profs = await apply_frozen(db, c, profs)
         hrs = [p["executed_hours"] for p in profs.values()]
         # نفس المقرر مكرر لكل شعبة (سجل مستقل لكل شعبة/أستاذ) ⇒ عمود واحد في الكشف
         key = (" ".join(str(c.get("name") or "").split()), str(c.get("code") or "").strip())
@@ -20051,6 +20054,7 @@ app.include_router(video_production_router, prefix="/api")
 app.include_router(hr_contracts_router, prefix="/api")
 app.include_router(hr_contracts_work_router, prefix="/api")
 app.include_router(rc_level_entry_router, prefix="/api")
+app.include_router(rc_workflow_router, prefix="/api")
 app.include_router(absence_excuses_router, prefix="/api")
 from routes.lecture_swaps import router as lecture_swaps_router  # noqa: E402
 app.include_router(lecture_swaps_router, prefix="/api")
@@ -21175,6 +21179,9 @@ async def sync_default_roles():
             logging.info(f"تم إنشاء دور {system_key}")
     # 📊 قسم شؤون الموظفين في لوحة القيادة: يُمنح تلقائياً لأدوار HR الجاهزة (المدير والمراقب)
     await db.roles.update_many({"preset_key": {"$in": ["hr_manager", "hr_auditor"]}}, {"$addToSet": {"permissions": Permission.DASHBOARD_HR}})
+    if not await db.migrations.find_one({"key": "rc_edit_marks_grant"}):
+        await db.roles.update_many({"permissions": {"$in": ["rc_enter_coursework", "rc_enter_exams"]}}, {"$addToSet": {"permissions": "rc_edit_marks"}})
+        await db.migrations.insert_one({"key": "rc_edit_marks_grant"})
 
 @app.on_event("shutdown")
 async def shutdown_db_client():

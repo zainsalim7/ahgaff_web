@@ -9,6 +9,7 @@ import { RcBulkBar } from './RcBulkBar';
 import { RcImportModal } from './RcImportModal';
 import { RcDecisionModal } from './RcDecisionModal';
 import { RcLogModal } from './RcLogModal';
+import { RcStageButtons } from './RcWorkflow';
 
 export type RcPerms = { cw: boolean; unlock: boolean; exams: boolean; decide: boolean };
 
@@ -123,6 +124,7 @@ export const RcSheet = ({ courseId, perms, onBack, onFaculty, onPublish }: { cou
         {onPublish && <Btn icon="checkmark-done-outline" label={locked ? 'اعتماد هذا المقرر ← النتائج' : 'اعتماد ← النتائج (أقفل السعي أولاً)'} color="#2e7d32" onPress={() => onPublish(sheet.course)} disabled={!locked || !sheet.course.department_id || !sheet.course.semester_id} testID="rc-course-publish-btn" />}
         <Btn icon="download-outline" label="تصدير الكشف Excel" color="#475569" outline onPress={exportX} testID="rc-export-btn" />
         <Btn icon="time-outline" label="سجل التعديلات" color="#475569" outline onPress={() => setModal('log')} testID="rc-log-btn" />
+        {locked && <RcStageButtons course={sheet.course} sheet={sheet.sheet} onDone={load} />}
       </View>
       <Msg m={msg} testID="rc-sheet-msg" />
       <View style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 8, backgroundColor: '#fff', borderWidth: 1, borderColor: '#e3e7ee', borderRadius: 10, paddingHorizontal: 12, height: 40, maxWidth: 420, marginBottom: 10 }}>

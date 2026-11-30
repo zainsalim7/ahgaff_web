@@ -224,6 +224,8 @@ async def _build(db, course: dict) -> dict:
     studs = {str(s["_id"]): s async for s in db.students.find({"_id": {"$in": [ObjectId(x) for x in sids if ObjectId.is_valid(x)]}, "status": {"$ne": "repeat"}},
                                                                 {"full_name": 1, "student_id": 1, "section": 1, "user_id": 1, "department_id": 1, "level": 1})}
     profiles = await course_profiles(db, course, list(studs)) if studs else {}
+    from services.absence_freeze import apply_frozen
+    profiles = await apply_frozen(db, course, profiles)
     marks = {m["student_db_id"]: m async for m in db.rc_marks.find({"course_id": cid})}
     decs = await _decisions(db, cid)
     rows = []
@@ -247,7 +249,9 @@ async def _build(db, course: dict) -> dict:
     return {"course": {"id": cid, "name": course.get("name", ""), "code": course.get("code", ""), "level": course.get("level"), "department_id": course.get("department_id"),
                        "semester_id": str(course.get("semester_id") or ""), "faculty_id": fid}, "settings": {**cfg, "final_max": 100 - cfg["coursework_max"]}, "rows": rows, "counts": counts,
             "sheet": {"coursework_locked": bool(sheet.get("coursework_locked")), "locked_by_name": sheet.get("locked_by_name", ""),
-                      "locked_at": sheet["locked_at"].isoformat() if isinstance(sheet.get("locked_at"), datetime) else None}}
+                      "locked_at": sheet["locked_at"].isoformat() if isinstance(sheet.get("locked_at"), datetime) else None,
+                      "stages": {k: bool((sheet.get("stages") or {}).get(k, {}).get("approved")) for k in ("first", "second", "exc")},
+                      "final_locked": bool(await db.rc_level_locks.find_one({"_id": f"{course.get('department_id') or ''}|{course.get('level') or ''}|{course.get('semester_id') or ''}", "locked": True}))}}
 
 
 @router.get("/rc/courses/{course_id}/sheet")
@@ -255,6 +259,18 @@ async def get_sheet(course_id: str, current_user: dict = Depends(get_current_use
     _view(current_user)
     db = get_db()
     return await _build(db, await _course_scoped(db, current_user, course_id))
+
+
+STAGE_OF = {"first_exam": ("first", "الدور الأول"), "second_exam": ("second", "الدور الثاني"), "exceptional_exam": ("exc", "التصفية")}
+
+
+def stage_block(field: str, sheet: dict) -> Optional[str]:
+    """منع الرصد بعد اعتماد المرحلة أو الإقفال النهائي"""
+    if sheet.get("final_locked"):
+        return "كشوف المستوى مقفلة نهائياً"
+    if field in STAGE_OF and (sheet.get("stages") or {}).get(STAGE_OF[field][0]):
+        return f"{STAGE_OF[field][1]} معتمد — يلزم فتحه بصلاحية"
+    return None
 
 
 def _allowed(field: str, row: dict, locked: bool) -> Optional[str]:
@@ -292,7 +308,9 @@ async def _save(db, user: dict, course: dict, field: str, items: list, via: str,
             continue
         if val == old:
             continue
-        block = _allowed(field, row, locked)
+        block = stage_block(field, data["sheet"]) or _allowed(field, row, locked)
+        if not block and old is not None and not has_permission(user, "rc_edit_marks"):
+            block = "تعديل درجة مرصودة يحتاج صلاحية «تعديل الدرجات»"
         if not block and field == "coursework" and any(row.get(k) is not None for k in ("first_exam", "second_exam", "exceptional_exam")):
             m2 = {k: row.get(k) for k in E.FIELDS}
             m2["coursework"] = val
@@ -424,13 +442,19 @@ async def lock(course_id: str, data: dict = Body(...), current_user: dict = Depe
     db = get_db()
     course = await _course_scoped(db, current_user, course_id)
     locked = bool(data.get("locked"))
-    if locked:
+    st = (await _build(db, course))["sheet"]
+    if st["final_locked"]:
+        raise HTTPException(status_code=400, detail="كشوف المستوى مقفلة نهائياً")
+    if not locked and st["stages"]["first"]:
+        raise HTTPException(status_code=400, detail="افتح اعتماد الدور الأول أولاً")
+    if locked and not (has_permission(current_user, "rc_enter_coursework") or has_permission(current_user, "rc_approve_stages")):
         _need(current_user, "rc_enter_coursework", "رصد السعي")
+    if locked:
         d = await _build(db, course)
         missing = sum(1 for r in d["rows"] if r["coursework"] is None and r["att_ok"])
         if missing:
             raise HTTPException(status_code=400, detail=f"لا يمكن الإقفال: {missing} طالب مؤهل بالحضور بلا درجة سعي")
-    else:
+    elif not has_permission(current_user, "rc_reopen_stages"):
         _need(current_user, "rc_unlock_coursework", "فتح السعي بعد إقفاله")
     now = _now()
     await db.rc_sheets.update_one({"course_id": course_id}, {"$set": {"coursework_locked": locked, "locked_at": now if locked else None,
@@ -660,6 +684,9 @@ async def publish(data: dict = Body(...), current_user: dict = Depends(get_curre
     unlocked = [s["course"]["name"] for s in sheets if not s["sheet"]["coursework_locked"]]
     if unlocked:
         raise HTTPException(status_code=400, detail="أقفل السعي أولاً في: " + "، ".join(unlocked))
+    no_first = [s["course"]["name"] for s in sheets if not s["sheet"]["stages"]["first"]]
+    if no_first:
+        raise HTTPException(status_code=400, detail="اعتمد الدور الأول أولاً في: " + "، ".join(no_first))
     dep = await db.departments.find_one({"_id": ObjectId(dep_id)}, {"faculty_id": 1}) if ObjectId.is_valid(dep_id) else None
     fid = (dep or {}).get("faculty_id")
     per: dict = {}

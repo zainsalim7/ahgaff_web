@@ -384,7 +384,15 @@ def _has_test_course(g):
     return any(c["name"] == "TEST_RC_A" for s in g["semesters"] for c in s["courses"])
 
 
+def _first_ok(env, keys=("A", "B")):
+    """النشر يتطلب اعتماد الدور الأول (مسار المركز الجديد)"""
+    for k in keys:
+        if env.get(k):
+            db.rc_sheets.update_one({"course_id": env[k]}, {"$set": {"stages.first": {"approved": True}}}, upsert=True)
+
+
 def test_partial_publish(env, admin):
+    _first_ok(env, ("A",))
     A, sem = env["A"], env["sem"]
     body = {"department_id": DEP, "level": 1, "semester_id": sem, "semester_no": 1, "academic_year": YEAR, "notify": False, "course_ids": [A]}
     r = requests.post(f"{API}/rc/publish", headers=admin, json=body)
@@ -403,6 +411,7 @@ def test_partial_publish(env, admin):
 
 
 def test_publish_flow(env, admin):
+    _first_ok(env, ("A",))
     A, B, sem = env["A"], env["B"], env["sem"]
     body = {"department_id": DEP, "level": 1, "semester_id": sem, "semester_no": 1, "academic_year": YEAR, "notify": False}
     r = requests.post(f"{API}/rc/publish", headers=admin, json=body)
@@ -412,6 +421,7 @@ def test_publish_flow(env, admin):
     marks(admin, B, "first_exam", [(k, 40) for k in S])
     r = requests.get(f"{API}/rc/publish/preview", headers=admin, params={"department_id": DEP, "level": 1, "semester_id": sem})
     assert r.status_code == 200 and len(r.json()["courses"]) == 2 and all(c["locked"] for c in r.json()["courses"])
+    _first_ok(env)
     r = requests.post(f"{API}/rc/publish", headers=admin, json=body)
     assert r.status_code == 200, r.text
     d = r.json(); env["imports"].append(d["import_id"]); env["batches"].append(d.get("results_batch_id"))
@@ -447,6 +457,7 @@ def test_publish_flow(env, admin):
 
 
 def test_republish_then_publish_drops_superseded(env, admin):
+    _first_ok(env)
     body = {"department_id": DEP, "level": 1, "semester_id": env["sem"], "semester_no": 1, "academic_year": YEAR, "notify": False}
     r = requests.post(f"{API}/rc/publish", headers=admin, json=body)
     assert r.status_code == 200

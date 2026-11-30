@@ -13,6 +13,7 @@ import { RcSettingsModal } from '../src/components/rc/RcSettingsModal';
 import { RcPublishModal } from '../src/components/rc/RcPublishModal';
 import { RcLevelSheet } from '../src/components/rc/RcLevelSheet';
 import { RcEntrySheet } from '../src/components/rc/RcEntrySheet';
+import { RcWorkflowBar } from '../src/components/rc/RcWorkflow';
 import { Badge } from '../src/components/rc/rcUi';
 import { RcStudentLookup } from '../src/components/rc/RcStudentLookup';
 
@@ -141,7 +142,7 @@ export default function ResultsCenterPage() {
           semesterId={f.semester_id} canImport={hasPermission('rc_approve')} onBack={toList} />
         : open ? <RcSheet courseId={open} perms={perms} onPublish={canApprove ? (c) => setPubCtx({ department_id: c.department_id, level: String(c.level ?? ''), semester_id: c.semester_id, preselect: c.id }) : undefined} onBack={() => { setOpenFac(''); toList(); }} onFaculty={setOpenFac} /> : (
           <>
-            <View style={st.flow} testID="rc-flow">
+            {!(f.department_id && f.level && f.semester_id) && <View style={st.flow} testID="rc-flow">
               {['كشف الأهلية (الحضور)', 'أعمال السعي', 'الدور الأول', 'الدور الثاني', 'الاستثنائي', 'الاعتماد ← النتائج'].map((x, i, a) => (
                 <View key={x} style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 6 }}>
                   <View style={st.flowDot}><Text style={{ color: '#fff', fontWeight: '800', fontSize: 12 }}>{i + 1}</Text></View>
@@ -149,7 +150,7 @@ export default function ResultsCenterPage() {
                   {i < a.length - 1 && <Ionicons name="chevron-back" size={14} color="#94a3b8" />}
                 </View>
               ))}
-            </View>
+            </View>}
             <View style={st.filterCard}>
               <View dataSet={{ responsive: 'filter-row' }} style={st.filterRow}>
                 {myFacs.length > 1 && <PickerField label="الكلية" options={myFacs} value={f.faculty_id} onChange={(v) => setF({ ...f, faculty_id: v, department_id: '', level: '' })} testID="rc-flt-faculty" allLabel="الكل" />}
@@ -158,6 +159,7 @@ export default function ResultsCenterPage() {
                 <PickerField label="الفصل الدراسي" options={sems} value={f.semester_id} onChange={(v) => setF({ ...f, semester_id: v })} testID="rc-flt-semester" noPlaceholder={sems.length > 0} maxWidth={240} />
               </View>
             </View>
+            {!!(f.department_id && f.level && f.semester_id) && <RcWorkflowBar departmentId={f.department_id} level={f.level} semesterId={f.semester_id} onChanged={load} />}
             <View style={st.toolRow}>
               <View style={st.search}>
                 <Ionicons name="search" size={16} color="#8a95a8" />

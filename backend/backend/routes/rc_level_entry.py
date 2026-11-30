@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import StreamingResponse
 
 from .deps import get_current_user, get_db, has_permission, log_activity
-from .results_center import FIELD_PERM, _allowed, _collect, _need, _save, _view
+from .results_center import FIELD_PERM, _allowed, _collect, _need, _save, _view, stage_block
 from services import rc_engine as E
 
 router = APIRouter()
@@ -29,7 +29,7 @@ def _cell(row: dict, sheet: dict) -> dict:
     locked = sheet["sheet"]["coursework_locked"]
     return {"course_id": sheet["course"]["id"], **{f: row.get(f) for f in ORDER}, "final": row.get("final"), "result": row.get("result"),
             "letter": row.get("letter"), "stage_label": row.get("stage_label"), "eligibility": row.get("eligibility"),
-            "att": (row.get("att") or {}).get("outcome_ar"), "blocks": {f: _allowed(f, row, locked) for f in ORDER},
+            "att": (row.get("att") or {}).get("outcome_ar"), "blocks": {f: stage_block(f, sheet["sheet"]) or _allowed(f, row, locked) for f in ORDER},
             "_sim": {"att": {"status": (row.get("att") or {}).get("status"), "outcome": (row.get("att") or {}).get("outcome")}, "dec": row.get("decisions") or {}, "locked": locked}}
 
 
@@ -42,6 +42,8 @@ async def _grid(db, user: dict, department_id: str, level: int, semester_id: str
                                                           "_cfg": s["settings"]})
         g["course_ids"].append(s["course"]["id"])
         g["locked"] = g["locked"] and s["sheet"]["coursework_locked"]
+        g.setdefault("stages", {"first": True, "second": True, "exc": True})
+        g["stages"] = {k: g["stages"][k] and s["sheet"]["stages"][k] for k in g["stages"]}
     students: dict = {}
     for s in sheets:
         k = _norm(s["course"]["name"])
