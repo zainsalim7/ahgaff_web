@@ -1,0 +1,48 @@
+{
+  "summary": "Tested the Results Center workflow redesign end to end: the stepper, the approval bar on the absence summary page, the approval bar in the level entry sheet, per-round exports and the single-course sheet. Backend: 37/37 pytest pass (the 25 existing tests plus 12 new round-export tests). Frontend: all requested flows checked with Playwright on the real dataset. The enabled approve -> preview -> confirm -> reopen path was checked with mocked /rc/workflow/status and /rc/workflow/stage responses, because no course in the dataset is ready (each has 71 students with no coursework mark). The real backend approve logic is covered by the existing test_rc_workflow.py.",
+  "verified": [
+    "Results center: 6 big boxes are gone. rc-stepper shows 6 steps with sub-texts (غير معتمدة / معتمد 0/3 x4 / غير مقفل). rc-next-step-btn reads 'الخطوة التالية: اعتماد محصلة الغياب'. rc-publish-open-btn has been removed. 'كشف رصد المستوى', 'كشف الدور الأول للمستوى' and 'إعدادات اللائحة' are still there, and the course grid renders.",
+    "Next step and rc-step-absence both go to /report-absence-summary with faculty, department, level and semester prefilled, and the report runs automatically. Freeze -> 'المحصلة معتمدة · مدير النظام · غير منشورة'; publish -> 'منشورة للطلاب' (unfreeze hidden while published); unpublish; unfreeze -> 'لحظية — غير معتمدة'. Confirm dialogs work and success messages show. rc-absence-back-rc returns to the results center.",
+    "rc-step-coursework opens view=entry. The entry sheet header, import, export, filters and table are unchanged. rc-ab-absence-warn shows while absence is not frozen. rc-ab-approve is disabled (aria-disabled=true) and rc-ab-hint names the first blocking course.",
+    "Tick refresh: entering coursework 15 for student 50001 and leaving the cell changed the hint from 71 to 70 missing marks. Clearing the cell set it back to 71.",
+    "Choosing the 'الدور الأول' step in the bar updates the approve label, the hint ('اعتمد السعي أولاً') and the export labels. Choosing 'الإقفال والنقل' shows rc-wf-final-btn and rc-ab-publish and hides approve and export. rc-ab-publish opens the existing publish modal.",
+    "rc-wf-final-btn: the backend correctly refuses the lock ('اعتمد السعي والدور الأول أولاً في: ...') and the message is shown.",
+    "Mocked ready state: the label shows '(1 مقرر جاهز)' and the button is enabled. The preview modal rc-wf-preview shows 'جاهز: 1 من 2'. rc-wf-confirm-btn sends the correct payload without preview, closes the modal and shows the message. rc-ab-reopen appears when approved>0 and opens the reopen preview.",
+    "Excel and PDF export buttons download 'كشف السعي - الدراسات الإسلامية م3.xlsx/.pdf'. The PDF has the faculty letterhead (Arabic and English university name plus the faculty), the title, the table split across 3 pages with a repeated header, and 3 signature lines on the last page.",
+    "Single course sheet (view=course) is unchanged. RcStageButtons only render when coursework is locked, as before (RcSheet.tsx was not modified)."
+  ],
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/rc/entry-sheet/export?round=..&fmt=..", "issue": "An unknown fmt value (e.g. fmt=csv) silently returns xlsx instead of a 400."},
+      {"endpoint": "GET /api/rc/entry-sheet/export?round=..&fmt=pdf", "issue": "The PDF subtitle shows the academic year twice, and the second copy is reversed by bidi shaping: 'الفصل الصيفي 2024-2025 · 2025-2024'. The semester name already includes the year, so the academic_year part should be dropped (or only added when the name does not contain it)."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [
+      {"flow": "Absence page -> back to results center", "issue": "rc-absence-back-rc uses router.push, so each round trip adds another results-center screen to the stack (2 rc-stepper nodes in the DOM, one hidden). The browser back button then shows a stale RcStepper that does not reload. Suggest router.back() when possible, or refetching on focus.", "affected_selectors": ["rc-absence-back-rc", "rc-stepper"]}
+    ],
+    "design_issues": [
+      {"screen": "Results center stepper / approval bar", "issues": ["Sub-text on pending steps is #94a3b8 at 10.5px on white, which is low contrast and hard to read."]},
+      {"screen": "Publish modal (rc-ab-publish)", "issues": ["The 'الفصل' select is empty and the year defaults to 2026-2027 while the sheet is for 2024-2025. This existed before the change but is confusing."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_rc_round_export.py", "/app/backend/tests/test_rc_workflow.py", "/app/backend/tests/test_rc_entry_sheet.py", "/app/test_reports/pytest/rc_round_export.xml"],
+  "action_items": [
+    "Optional: remove the duplicated or reversed academic year in the round export subtitle (rc_level_entry._round_export, the `sub` variable).",
+    "Optional: return 400 for an unknown fmt.",
+    "Optional: in rc-absence-back-rc use router.back() (or refresh RcStepper on focus) so the stack does not grow and the stepper does not go stale.",
+    "Optional: darken the stepper sub-text colour for pending steps."
+  ],
+  "critical_code_review_comments": [
+    "RcWorkflow `ready()` is named 'ready' but counts courses whose stages[k].ready is falsy, because the backend's `ready` field is a blocking-reason string. The logic is correct but confusing; consider renaming the field to `blocker`.",
+    "RcStepper and RcApprovalBar each call useWorkflow and fetch /rc/workflow/status independently. That is fine, but the stepper never refetches after it mounts (no focus listener)."
+  ],
+  "updated_files": ["/app/backend/tests/test_rc_round_export.py"],
+  "success_rate": {"backend": "100% (37/37)", "frontend": "100% of requested flows (the enabled approve/confirm path was verified with mocked responses)"},
+  "seed_data_creation": "None. Absence was frozen, published, unpublished and unfrozen, ending unfrozen and unpublished. The final lock was refused by the backend, so nothing changed. One coursework mark (student 50001, دراسات حضرموت) was set to 15 and then cleared to null. This left an rc_marks doc with coursework=null and 2 rc_log audit rows. Final workflow status matches the baseline: frozen=false, published=false, final_locked=false, summary 0/0/0/0.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Login in Playwright: POST /api/auth/login and set localStorage token and user (pressing Enter on the login form does not log in). Use :visible selectors because the expo-router stack keeps hidden duplicate screens. No course in the dataset is ready for approval (71 missing coursework marks each), so mock /api/rc/workflow/status to test the enabled approve state."
+}

@@ -104,7 +104,7 @@ export default function AbsenceSummaryReport() {
         </ReportFilters>
         {!!err && <Text style={{ color: '#c62828', textAlign: 'right', marginBottom: 8 }} testID="as-error">{err}</Text>}
         {data && !!f.semester_id && !!f.department_id && !!f.level && <RcAbsenceBar key={`${f.department_id}-${f.level}-${f.semester_id}`} departmentId={f.department_id} level={f.level} semesterId={f.semester_id}
-          onBack={fromRc ? () => router.push({ pathname: '/results-center', params: { department_id: f.department_id, level: f.level, semester_id: f.semester_id } } as any) : undefined} />}
+          onBack={fromRc ? () => router.canGoBack() ? router.back() : router.push({ pathname: '/results-center', params: { department_id: f.department_id, level: f.level, semester_id: f.semester_id } } as any) : undefined} />}
         {data && c && (
           <>
             <ReportKpis testID="as-kpis" items={[

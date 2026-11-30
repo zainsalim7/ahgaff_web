@@ -105,7 +105,10 @@ async def _round_export(db, d: dict, rnd: str, fmt: str, department_id: str, lev
     sem = await db.semesters.find_one({"_id": ObjectId(semester_id)}, {"name": 1, "academic_year": 1}) if ObjectId.is_valid(semester_id) else None
     lv = LEVELS[level] if 0 < level < len(LEVELS) else str(level)
     title = f"كشف درجات {R.ROUNDS[rnd][0]} — المستوى {lv} · {((dep or {}).get('name') or '').strip()}"
-    sub = " · ".join(str(x).strip() for x in [(fac or {}).get("name"), (sem or {}).get("name"), (sem or {}).get("academic_year")] if x)
+    sn, yr = ((sem or {}).get("name") or "").strip(), str((sem or {}).get("academic_year") or "").strip()
+    sub = " · ".join(x for x in [((fac or {}).get("name") or "").strip(), sn, "" if yr and yr in sn else yr] if x)
+    if fmt not in ("xlsx", "pdf"):
+        raise HTTPException(status_code=400, detail="صيغة غير معروفة")
     if fmt == "pdf":
         lh = (fid and await db.letterheads.find_one({"unit_faculty_ids": fid, "is_active": {"$ne": False}})) or await db.letterheads.find_one({"is_default": True}) or {}
         if not lh.get("header_image_base64") and not lh.get("office_name"):

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { View, Text, ActivityIndicator, TouchableOpacity } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { useFocusEffect } from 'expo-router';
 import api from '../../services/api';
 import { useAuth } from '../../contexts/AuthContext';
 import { ModalShell } from '../results/resultsUi';
@@ -51,7 +52,7 @@ const useWorkflow = (departmentId: string, level: string, semesterId: string, on
     try { const r = await api.post(url, { ...base, ...body }); setMsg({ ok: true, text: r.data.message }); after(); } catch (e: any) { setMsg({ ok: false, text: e?.response?.data?.detail || 'تعذر التنفيذ' }); }
   };
   const stage = useStage(base, after, setMsg);
-  return { d, msg, call, ...stage };
+  return { d, msg, call, load, ...stage };
 };
 
 const ready = (d: any, k: Stage) => d.courses.filter((c: any) => !c.stages[k].approved && !c.stages[k].ready).length;
@@ -63,7 +64,7 @@ const stepsOf = (d: any) => [
 ];
 
 const Step = ({ i, s, cur, onPress }: { i: number; s: any; cur: boolean; onPress: () => void }) => {
-  const color = s.done ? '#2e7d32' : cur ? '#1565c0' : '#94a3b8';
+  const color = s.done ? '#2e7d32' : cur ? '#1565c0' : '#64748b';
   return (
     <TouchableOpacity onPress={onPress} style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 6, paddingVertical: 4, paddingHorizontal: 6, borderRadius: 8, backgroundColor: cur ? '#eff6ff' : 'transparent' }} testID={`rc-step-${s.k}`}>
       <View style={{ width: 22, height: 22, borderRadius: 11, backgroundColor: s.done || cur ? color : '#fff', borderWidth: 1.5, borderColor: color, alignItems: 'center', justifyContent: 'center' }}>
@@ -79,7 +80,8 @@ const Step = ({ i, s, cur, onPress }: { i: number; s: any; cur: boolean; onPress
 
 /** مركز النتائج: خط سير رفيع — كل خطوة تفتح صفحتها، وزر «الخطوة التالية» */
 export const RcStepper = ({ departmentId, level, semesterId, onOpen }: { departmentId: string; level: string; semesterId: string; onOpen: (step: string) => void }) => {
-  const { d } = useWorkflow(departmentId, level, semesterId);
+  const { d, load } = useWorkflow(departmentId, level, semesterId);
+  useFocusEffect(useCallback(() => { load(); }, [load]));
   if (d === false) return null;
   if (!d) return <View style={[rc.card, { padding: 10 }]}><ActivityIndicator /></View>;
   const steps = stepsOf(d);
