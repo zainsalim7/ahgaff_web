@@ -71,7 +71,7 @@ const Step = ({ i, s, cur, next, onPress }: { i: number; s: any; cur: boolean; n
   return (
     <TouchableOpacity onPress={onPress} style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 6, paddingVertical: 6, paddingHorizontal: 10, borderRadius: 10, backgroundColor: cur ? '#1a2540' : 'transparent' }} testID={`rc-step-${s.k}`}>
       <View style={{ width: 22, height: 22, borderRadius: 11, backgroundColor: s.done || next ? color : '#fff', borderWidth: 1.5, borderColor: cur && !s.done && !next ? '#fff' : color, alignItems: 'center', justifyContent: 'center' }}>
-        {s.done ? <Ionicons name="checkmark" size={14} color="#fff" /> : <Text style={{ color: next ? '#fff' : cur ? '#fff' : color, fontWeight: '800', fontSize: 11 }}>{i + 1}</Text>}
+        {s.done ? <Ionicons name="checkmark" size={14} color="#fff" /> : <Text style={{ color: next ? '#fff' : cur ? '#1a2540' : color, fontWeight: '800', fontSize: 11 }}>{i + 1}</Text>}
       </View>
       <View>
         <Text style={{ fontSize: 12.5, fontWeight: '800', color: cur ? '#fff' : '#1a2540', textAlign: 'right' }}>{s.label}</Text>

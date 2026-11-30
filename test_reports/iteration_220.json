@@ -1,0 +1,46 @@
+{
+  "summary": "Tested the single-page Results Center restructure (6 sequential tabs) end to end on dept 698e501d97fef774e66e93a9 / level 3 / semester 6a21bee0ddb8d04530cf65f4. Backend: the 58 existing RC tests pass, plus 16 new tests in test_rc_level_rounds.py (level-sheet per round, invalid round returns 400, xlsx/pdf export for each round, the default round equals first, second/exc are subsets of first, unit tests of _lcell/_llabel). Frontend: every requested flow passed with Playwright. The enabled approve -> preview -> confirm path was checked with mocked /rc/workflow/status and /rc/workflow/stage responses, because no course in the dataset is ready. One visual bug found: the active step's number circle shows as a blank white dot.",
+  "verified": [
+    "rc-stepper shows rc-step-courses (المقررات) and 6 steps with sub texts: غير معتمدة / السعي معتمد 0/3 / معتمد 0/3 x3 / غير مقفل. rc-entry-open-btn and rc-level-open-btn are gone. The course grid renders below. Clicking a card opens view=course with the stepper hidden, and the single-course sheet is unchanged.",
+    "Clicking a step uses setParams, so ?view=<k> changes with no new history entry (history.length stayed 3). The active step background is rgb(26,37,64). rc-next-step-btn opens view=elig and rc-next-step-here then shows. Legacy view=level maps to the first tab.",
+    "elig tab: rc-absence-bar, rc-wf-freeze, count badges (مؤهل 72 / تكميلي 0 / إعادة 0 / فصل 0), as-table with 72 rows, and the xlsx/pdf exports download. rc-elig-open-full opens /report-absence-summary with faculty, department, level and semester prefilled, and that page has its own bar and back button. Freeze -> rc-step-elig-sub becomes معتمدة and the next step moves to 'رصد واعتماد السعي'. Publish -> 'معتمدة · منشورة' and unfreeze is hidden. Unpublish and unfreeze then restored the original state.",
+    "entry tab: the entry sheet is unchanged. rc-approval-bar-entry has only coursework approval: rc-ab-approve is aria-disabled with rc-ab-hint (71 missing marks). Marks export buttons are present. rc-ab-absence-warn switches to the elig tab and is hidden while absence is frozen. With mocked data: label 'اعتماد السعي (1 مقرر جاهز)', the button is enabled, the preview reads 'جاهز: 1 من 2', confirm sends the correct payload and the message shows.",
+    "first/second/exc tabs: rc-level-sheet titles read كشف نتيجة الدور الأول/الدور الثاني/التصفية, and rc-approval-bar-first/second/exc sit inside the sheet. rc-level-export-btn and rc-level-export-pdf-btn call /rc/level-sheet/export with the right round and download. rc-ab-export-* call /rc/entry-sheet/export with the right round. second and exc show rc-level-empty. rc-prev-open-btn appears only on first. The first tab shows all 72 home students, labelled غير مكتمل (the dataset has only 2 passing cells).",
+    "final tab: rc-approval-bar-final shows rc-wf-final-btn. The backend refuses the lock with 'اعتمد السعي والدور الأول أولاً في: ...' and the message is shown. rc-ab-publish opens rc-publish-modal.",
+    "rc-step-courses and rc-level-back-btn both return to the course grid with the stepper still shown."
+  ],
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "_llabel (GET /api/rc/level-sheet)", "issue": "'pending' is checked before 'blocked'. A student dismissed or repeating on attendance who also has any course not yet entered is labelled 'غير مكتمل' instead of 'فصل'/'إعادة'. Unit test: _llabel([blocked فصل, pending]) returns 'غير مكتمل'. Attendance blocking is final, so 'blocked' should probably win. Product decision for the main agent."},
+      {"endpoint": "GET /api/rc/level-sheet/export", "issue": "The subtitle repeats the academic year: 'كلية البنات · الفصل الصيفي 2024-2025 · 2024-2025'. The semester name already contains it (results_center.py line 870, sub). This was already reported in iteration 219 for the entry-sheet export."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "RcStepper Step (RcWorkflow.tsx lines 73-74)", "issue": "When the selected tab is a step that is neither done nor next (for example entry/first/second/exc/final while elig is the next step), the number circle has a #fff background, a #fff border and #fff text. The step number is invisible and shows as a plain white dot. Fix: use a dark text colour (#1a2540) when the background is #fff.", "selector": "[data-testid=rc-step-entry]", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Level sheet deep link (?view=first/level)", "issues": ["On first render the title briefly reads 'كشف نتيجة الدور الأول ·  · المستوى 3' because the department list has not loaded yet. It fills in afterwards.", "Export file names contain a double space ('الدراسات الإسلامية  م3') because the department name has a trailing space. Trim the name."]},
+      {"screen": "Publish modal", "issues": ["The 'الفصل' select is still empty and the year defaults to 2026-2027 for a 2024-2025 sheet (this predates the change)."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_rc_level_rounds.py", "/app/backend/tests/test_rc_round_export.py", "/app/backend/tests/test_rc_workflow.py", "/app/backend/tests/test_rc_entry_sheet.py", "/app/backend/tests/test_results_center_iter210.py", "/app/test_reports/pytest/rc_level_rounds.xml"],
+  "action_items": [
+    "Fix the invisible step number on the selected, non-next, non-done step in RcStepper (text colour on the white circle).",
+    "Decide the _llabel priority: blocked (فصل/إعادة) should probably come before pending (غير مكتمل).",
+    "Optional: remove the duplicated academic year in the level-sheet/entry-sheet export subtitle; trim the department name in export file names and titles."
+  ],
+  "critical_code_review_comments": [
+    "RcLevelSheet.load does not reset err before refetching, so a previous 'تعذر جلب الكشف' error stays visible after a later successful load (the component is keyed by tab, so this only matters on prop changes within a tab).",
+    "level_sheet/level_sheet_export use a query param named `round` that shadows the builtin round() inside those functions. It is safe today because they do not call round(), but it is fragile.",
+    "RcApprovalBar on the first/second/exc tabs and RcStepper each fetch /rc/workflow/status separately (two calls per tab switch). This is acceptable."
+  ],
+  "updated_files": ["/app/backend/tests/test_rc_level_rounds.py"],
+  "success_rate": {"backend": "100% (74/74 = 58 existing + 16 new)", "frontend": "100% of requested flows (approve-enabled path verified with mocks); 1 low-priority visual bug"},
+  "seed_data_creation": "None. Absence was frozen, published, unpublished and unfrozen. It ended frozen=false and published=false; the absence at/by fields now hold the unfreeze timestamp. The final lock was refused by the backend, so nothing changed. No marks were edited.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Login in Playwright: POST /api/auth/login, then set localStorage 'token' and 'user'. Use :visible selectors. Run the backend tests with: set -a; . /app/backend/.env; set +a; export REACT_APP_BACKEND_URL=...; pytest tests/test_rc_level_rounds.py. The dataset has 72 home students and 3 courses, every row is labelled غير مكتمل, and no second/exc students exist, so mock /rc/workflow/status to test approve-enabled states."
+}

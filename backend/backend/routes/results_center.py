@@ -793,10 +793,10 @@ def _lcell(r: dict, u: float, rnd: str) -> dict:
 
 def _llabel(cells: list):
     sts = {c["state"] for c in cells}
-    if "pending" in sts:
-        return "غير مكتمل"
     if "blocked" in sts:
         return "فصل" if any(c["letter"] == "فصل" for c in cells) else "إعادة"
+    if "pending" in sts:
+        return "غير مكتمل"
     for k, lb in (("second", "دور ثان"), ("exc", "تصفية"), ("failed", "راسب")):
         if k in sts:
             return lb
@@ -867,7 +867,8 @@ async def level_sheet_export(department_id: str, level: int, semester_id: str, f
     fac = await db.faculties.find_one({"_id": ObjectId(dep["faculty_id"])}, {"name": 1}) if dep and ObjectId.is_valid(str(dep.get("faculty_id") or "")) else None
     sem = await db.semesters.find_one({"_id": ObjectId(semester_id)}, {"name": 1, "academic_year": 1}) if ObjectId.is_valid(semester_id) else None
     title = X.title_of(level, ((dep or {}).get("name") or "").strip(), round)
-    sub = " · ".join(str(x).strip() for x in [(fac or {}).get("name"), (sem or {}).get("name"), (sem or {}).get("academic_year")] if x)
+    sn, yr = ((sem or {}).get("name") or "").strip(), str((sem or {}).get("academic_year") or "").strip()
+    sub = " · ".join(x for x in [((fac or {}).get("name") or "").strip(), sn, "" if yr and yr in sn else yr] if x)
     if fmt == "pdf":
         return StreamingResponse(X.to_pdf(d, title, sub), media_type="application/pdf", headers={"Content-Disposition": f"attachment; filename=rc_level_{round}_round.pdf"})
     return StreamingResponse(X.to_xlsx(d, title, sub), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",

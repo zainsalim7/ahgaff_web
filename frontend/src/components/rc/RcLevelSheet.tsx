@@ -82,17 +82,17 @@ export const RcLevelSheet = ({ departmentId, departmentName, level, semesterId, 
   const params = { department_id: departmentId, level, semester_id: semesterId };
   const rp = { ...params, round };
   const load = useCallback(async () => {
-    setD(null); try { setD((await api.get('/rc/level-sheet', { params: rp })).data); } catch (e: any) { setErr(e?.response?.data?.detail || 'تعذر جلب الكشف'); }
+    setD(null); setErr(''); try { setD((await api.get('/rc/level-sheet', { params: rp })).data); } catch (e: any) { setErr(e?.response?.data?.detail || 'تعذر جلب الكشف'); }
   }, [departmentId, level, semesterId, round]);
   useEffect(() => { load(); }, [load]);
   const exportX = async (fmt: 'xlsx' | 'pdf') => {
-    try { downloadBlob((await api.get('/rc/level-sheet/export', { params: { ...rp, fmt }, responseType: 'blob' })).data, `كشف ${ROUND_AR[round]} - ${departmentName} م${level}.${fmt}`); } catch { setErr('فشل التصدير'); }
+    try { downloadBlob((await api.get('/rc/level-sheet/export', { params: { ...rp, fmt }, responseType: 'blob' })).data, `كشف ${ROUND_AR[round]} - ${departmentName.trim()} م${level}.${fmt}`); } catch { setErr('فشل التصدير'); }
   };
   return (
     <View testID="rc-level-sheet">
       <View style={[rc.card, { padding: 14, flexDirection: 'row-reverse', alignItems: 'center', gap: 10, flexWrap: 'wrap' }]}>
         <TouchableOpacity onPress={onBack} testID="rc-level-back-btn"><Ionicons name="arrow-forward" size={22} color="#2962ff" /></TouchableOpacity>
-        <Text style={{ fontSize: 18, fontWeight: '800', color: '#1a2540' }}>كشف نتيجة {ROUND_AR[round]} · {departmentName} · المستوى {level}</Text>
+        <Text style={{ fontSize: 18, fontWeight: '800', color: '#1a2540' }}>كشف نتيجة {ROUND_AR[round]}{departmentName.trim() ? ` · ${departmentName.trim()}` : ''} · المستوى {level}</Text>
         <View style={{ flex: 1 }} />
         {canImport && round === 'first' && <Btn icon="cloud-upload-outline" label="رفع التراكمي السابق" color="#0f766e" onPress={() => setImp(true)} testID="rc-prev-open-btn" />}
         <Btn icon="download-outline" label="تصدير النتيجة Excel" color="#475569" outline onPress={() => exportX('xlsx')} testID="rc-level-export-btn" />
