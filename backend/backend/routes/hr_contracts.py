@@ -16,12 +16,15 @@ P_CONTRACTS = "hr_manage_contracts"
 STATUS = {"draft": "مسودة", "sent": "بانتظار موافقة الموظف", "returned": "أعاده الموظف بملاحظة", "employee_accepted": "وافق الموظف — بانتظار التعميد",
           "issued": "معمّد / ساري", "ended": "منتهٍ"}
 KINDS = {"accrual": ("استحقاق راتب", "credit"), "bonus": ("مكافأة / بدل / عمل إضافي", "credit"), "deduction": ("خصم", "debit"),
-         "advance": ("سلفة", "debit"), "payment": ("دفعة مصروفة", "debit")}
+         "advance": ("سلفة", "debit"), "payment": ("دفعة مصروفة", "debit"), "hours": ("ساعات عمل معتمدة", "credit"), "milestone": ("إنجاز مرحلة", "credit")}
+AUTO_KINDS = ("hours", "milestone")
+PAY_TYPES = {"monthly": "راتب شهري", "hourly": "بالساعة", "piece": "عمل مقطوع"}
 CASH = ("advance", "payment")
 DEFAULT_SETTINGS = {"first_party_org": "جامعة الأحقاف – كلية التعليم عن بُعد", "first_party_name": "", "first_party_title": "", "currency": "ريال يمني",
                     "letterhead_id": "", "default_pay_method": "التحويل البنكي"}
 FIELD_KEYS = ("job_title", "unit_name", "manager_name", "work_place", "start_date", "duration_type", "end_date", "probation", "work_days", "work_start",
-              "work_end", "salary", "pay_day", "pay_method", "first_party_name", "first_party_title")
+              "work_end", "salary", "pay_day", "pay_method", "first_party_name", "first_party_title", "pay_type", "hourly_rate", "max_hours_month",
+              "max_hours_total", "piece_total", "work_description", "delivery_date")
 
 
 def _now() -> str:
@@ -48,6 +51,7 @@ class TextIn(BaseModel):
 
 class TemplateIn(TextIn):
     name: str
+    pay_type: str = "monthly"
 
 
 class ContractIn(BaseModel):
@@ -56,6 +60,7 @@ class ContractIn(BaseModel):
     contract_date: str = ""
     fields: dict = {}
     text: Optional[TextIn] = None
+    milestones: List[dict] = []
 
 
 class LedgerIn(BaseModel):
@@ -138,6 +143,13 @@ def _out(c: dict) -> dict:
     d["ledger"] = [{**x, "kind_ar": KINDS[x["kind"]][0], "side": KINDS[x["kind"]][1]} for x in c.get("ledger") or []]
     d["balance"] = {k: b[k] for k in ("credit", "debit", "balance", "pending")}
     d["ledger_rows"] = b["rows"]
+    d["pay_type_ar"] = PAY_TYPES.get((c.get("fields") or {}).get("pay_type") or "monthly", "")
+    hrs = c.get("hours") or []
+    d["hours"] = sorted(hrs, key=lambda h: h["date"], reverse=True)
+    d["hours_sum"] = {s: round(sum(h["hours"] for h in hrs if h["status"] == s), 2) for s in ("approved", "pending")}
+    ms = c.get("milestones") or []
+    d["milestones"] = [{k: v for k, v in m.items() if k != "file_path"} | {"has_file": bool(m.get("file_path"))} for m in ms]
+    d["milestones_done"] = round(sum(m["amount"] for m in ms if m.get("status") == "approved"), 2)
     return d
 
 
@@ -203,7 +215,7 @@ async def get_settings(u: dict = Depends(get_current_user)):
     from services.hr_contract_pdf import HC_VARS
     db = get_db()
     lhs = [{"id": str(x["_id"]), "name": x.get("name", "")} for x in await db.letterheads.find({"is_active": {"$ne": False}}, {"name": 1}).to_list(200)]
-    return {"settings": await _settings(db), "vars": HC_VARS, "letterheads": lhs, "kinds": {k: v[0] for k, v in KINDS.items()}, "statuses": STATUS}
+    return {"settings": await _settings(db), "vars": HC_VARS, "letterheads": lhs, "kinds": {k: v[0] for k, v in KINDS.items() if k not in AUTO_KINDS}, "statuses": STATUS, "pay_types": PAY_TYPES}
 
 
 @router.put("/settings")
@@ -217,9 +229,16 @@ async def put_settings(body: SettingsIn, u: dict = Depends(get_current_user)):
 async def list_templates(u: dict = Depends(get_current_user)):
     _guard(u)
     db = get_db()
-    if not await db.hr_contract_templates.count_documents({}):
-        from services.hr_contract_pdf import HC_TEMPLATE
-        await db.hr_contract_templates.insert_one({**HC_TEMPLATE, "is_active": True, "created_at": _now()})
+    from services.hr_contract_pdf import SEED_TEMPLATES
+    for key, t in SEED_TEMPLATES.items():
+        flag = f"hc_seed_{key}"
+        if await db.migrations.find_one({"key": flag}):
+            continue
+        if key == "monthly" and await db.hr_contract_templates.count_documents({}):
+            await db.hr_contract_templates.update_many({"pay_type": {"$exists": False}}, {"$set": {"pay_type": "monthly"}})
+        else:
+            await db.hr_contract_templates.insert_one({**t, "pay_type": key, "is_active": True, "created_at": _now()})
+        await db.migrations.insert_one({"key": flag, "at": _now()})
     return [{**{k: v for k, v in t.items() if k != "_id"}, "id": str(t["_id"])} for t in await db.hr_contract_templates.find().sort("created_at", 1).to_list(200)]
 
 
@@ -320,12 +339,41 @@ async def list_contracts(status: str = "", q: str = "", employee_id: str = "", u
 async def _apply(db, d: dict, body: ContractIn, u) -> dict:
     e = await _emp(db, body.employee_id)
     fields = {k: (body.fields or {}).get(k, "") for k in FIELD_KEYS}
-    try:
-        fields["salary"] = float(fields["salary"] or 0)
-    except (TypeError, ValueError):
-        raise HTTPException(status_code=400, detail="الراتب غير صحيح")
-    if fields["salary"] < 0:
-        raise HTTPException(status_code=400, detail="الراتب غير صحيح")
+    for k, label in (("salary", "الراتب"), ("hourly_rate", "سعر الساعة"), ("max_hours_month", "الحد الشهري للساعات"), ("max_hours_total", "الحد الكلي للساعات"), ("piece_total", "مبلغ العمل المقطوع")):
+        try:
+            fields[k] = float(fields[k] or 0)
+        except (TypeError, ValueError):
+            raise HTTPException(status_code=400, detail=f"{label} غير صحيح")
+        if fields[k] < 0:
+            raise HTTPException(status_code=400, detail=f"{label} غير صحيح")
+    if fields["pay_type"] not in PAY_TYPES:
+        fields["pay_type"] = "monthly"
+    pt = fields["pay_type"]
+    if pt == "hourly" and fields["hourly_rate"] <= 0:
+        raise HTTPException(status_code=400, detail="حدّد سعر الساعة")
+    if pt == "monthly" and fields["salary"] <= 0 and fields["hourly_rate"] <= 0:
+        raise HTTPException(status_code=400, detail="حدّد الراتب الشهري")
+    ms_old = {m["id"]: m for m in d.get("milestones") or []}
+    milestones = []
+    if pt == "piece":
+        if fields["piece_total"] <= 0:
+            raise HTTPException(status_code=400, detail="حدّد المبلغ الإجمالي للعمل المقطوع")
+        for i, m in enumerate(body.milestones or []):
+            name = str(m.get("name") or "").strip()
+            try:
+                amt = round(float(m.get("amount") or 0), 2)
+            except (TypeError, ValueError):
+                amt = 0
+            if not name or amt <= 0:
+                raise HTTPException(status_code=400, detail=f"المرحلة {i + 1}: اكتب اسمها ومبلغها")
+            old = ms_old.get(m.get("id") or "") or {}
+            milestones.append({**old, "id": old.get("id") or str(ObjectId()), "name": name, "amount": amt, "due_date": str(m.get("due_date") or "")[:10],
+                               "status": old.get("status") or "open"})
+        if not milestones:
+            raise HTTPException(status_code=400, detail="أضف مرحلة تسليم واحدة على الأقل")
+        if abs(sum(m["amount"] for m in milestones) - fields["piece_total"]) > 0.01:
+            raise HTTPException(status_code=400, detail=f"مجموع مبالغ المراحل ({sum(m['amount'] for m in milestones):,.0f}) يجب أن يساوي إجمالي العقد ({fields['piece_total']:,.0f})")
+    d["milestones"] = milestones
     if fields["duration_type"] not in ("open", "fixed"):
         fields["duration_type"] = "open"
     if fields["duration_type"] == "fixed" and (not fields["start_date"] or not fields["end_date"] or fields["end_date"] < fields["start_date"]):
@@ -391,7 +439,7 @@ async def update_contract(cid: str, body: ContractIn, u: dict = Depends(get_curr
         raise HTTPException(status_code=400, detail="لا يُعدّل العقد إلا وهو مسودة أو معاد من الموظف (استرجعه أولاً)")
     if body.employee_id != c["employee_id"]:
         await assert_in_scope(db, u, employee_id=body.employee_id)
-    d = await _apply(db, {}, body, u)
+    d = await _apply(db, {"milestones": c.get("milestones") or []}, body, u)
     await db.hr_contracts.update_one({"_id": c["_id"]}, {"$set": d, "$push": {"history": _hist(u, "تعديل العقد")}})
     return {"ok": True}
 
@@ -480,7 +528,7 @@ async def add_ledger(cid: str, body: LedgerIn, u: dict = Depends(get_current_use
     c = await _admin_get(db, u, cid)
     if c["status"] not in ("issued", "ended"):
         raise HTTPException(status_code=400, detail="لا تُسجَّل المستحقات والدفعات إلا بعد تعميد العقد")
-    if body.kind not in KINDS:
+    if body.kind not in KINDS or body.kind in AUTO_KINDS:
         raise HTTPException(status_code=400, detail="نوع الحركة غير صحيح")
     if body.amount <= 0:
         raise HTTPException(status_code=400, detail="المبلغ يجب أن يكون أكبر من صفر")
@@ -518,6 +566,8 @@ async def delete_ledger(cid: str, lid: str, u: dict = Depends(get_current_user))
         raise HTTPException(status_code=404, detail="الحركة غير موجودة")
     if x.get("status") == "received":
         raise HTTPException(status_code=400, detail="لا تُحذف دفعة أكّد الموظف استلامها")
+    if x["kind"] in AUTO_KINDS:
+        raise HTTPException(status_code=400, detail="هذه الحركة من سجل الساعات/المراحل — ألغِها من هناك")
     if KINDS[x["kind"]][1] == "credit":
         b = _balance({**c, "ledger": [y for y in c["ledger"] if y["id"] != lid]})
         if b["balance"] - b["pending"] < -0.001:

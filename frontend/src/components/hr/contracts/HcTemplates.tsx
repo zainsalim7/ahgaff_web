@@ -16,7 +16,11 @@ export const HcTemplates = ({ vars }: { vars: Record<string, string> }) => {
   const copy = (t: any) => { const { id, created_at, updated_at, ...rest } = t; setEdit({ ...JSON.parse(JSON.stringify(rest)), name: `${t.name} (نسخة)` }); };
   if (edit) return (
     <div style={card} data-testid="hc-tpl-form">
-      <span style={lbl}>اسم النموذج</span><input style={inp} value={edit.name} onChange={(e) => setEdit({ ...edit, name: e.target.value })} data-testid="hc-tpl-name" />
+      <div style={{ display: 'flex', gap: 10 }}>
+        <div style={{ flex: 2 }}><span style={lbl}>اسم النموذج</span><input style={inp} value={edit.name} onChange={(e) => setEdit({ ...edit, name: e.target.value })} data-testid="hc-tpl-name" /></div>
+        <div style={{ flex: 1 }}><span style={lbl}>نوع التعاقد الافتراضي</span><select style={inp} value={edit.pay_type || 'monthly'} onChange={(e) => setEdit({ ...edit, pay_type: e.target.value })} data-testid="hc-tpl-pay_type">
+          <option value="monthly">راتب شهري</option><option value="hourly">بالساعة</option><option value="piece">عمل مقطوع</option></select></div>
+      </div>
       <div style={{ marginTop: 8 }}><HcTextEditor value={edit} onChange={(v) => setEdit({ ...edit, ...v })} vars={vars} /></div>
       <div style={{ display: 'flex', gap: 8, marginTop: 12, alignItems: 'center' }}>
         <button onClick={save} style={btn('#0f2440')} data-testid="hc-tpl-save">حفظ النموذج</button>
@@ -34,7 +38,7 @@ export const HcTemplates = ({ vars }: { vars: Record<string, string> }) => {
       {!!msg && <div style={{ fontWeight: 700, marginBottom: 6 }} data-testid="hc-tpl-list-msg">{msg}</div>}
       {list.length === 0 ? <Empty text="لا توجد نماذج" /> : list.map((t) => (
         <div key={t.id} style={{ display: 'flex', gap: 8, alignItems: 'center', padding: '8px 0', borderTop: '1px solid #eef0f3' }} data-testid={`hc-tpl-${t.id}`}>
-          <div style={{ flex: 1 }}><b>{t.name}</b><div style={{ fontSize: 11.5, color: '#64748b' }}>{t.title} · {t.clauses?.length || 0} مادة · {t.signatures?.length || 0} خانة توقيع</div></div>
+          <div style={{ flex: 1 }}><b>{t.name}</b><div style={{ fontSize: 11.5, color: '#64748b' }}>{({ monthly: 'راتب شهري', hourly: 'بالساعة', piece: 'عمل مقطوع' } as any)[t.pay_type || 'monthly']} · {t.title} · {t.clauses?.length || 0} مادة · {t.signatures?.length || 0} خانة توقيع</div></div>
           <button onClick={() => hcPdf(`/templates/${t.id}/preview`, `نموذج-${t.name}.pdf`)} style={btn('#e0f2fe', { color: '#075985' })} data-testid={`hc-tpl-preview-${t.id}`}>معاينة PDF</button>
           <button onClick={() => setEdit(JSON.parse(JSON.stringify(t)))} style={btn('#f1f5f9', { color: '#0f2440' })} data-testid={`hc-tpl-edit-${t.id}`}>تعديل</button>
           <button onClick={() => copy(t)} style={btn('#f1f5f9', { color: '#0f2440' })} data-testid={`hc-tpl-copy-${t.id}`}>نسخ</button>
