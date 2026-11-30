@@ -1,0 +1,43 @@
+{
+  "summary": "Tested hourly (بالساعة) and piece-work (عمل مقطوع) contracts in HR employee contracts, backend and UI. Backend: 18/18 pytest pass (13 existing in test_hr_contracts*.py + 5 new edge tests in test_hr_contracts_work_edge.py). New tests cover: template seeding does not duplicate; settings.kinds leaves out hours/milestone; create validation; hours limits (0, over 24, empty date, total cap); employee deletes own pending hours; payment limited by hours balance; deleting hours blocked after payment; auto ledger rows cannot be deleted; attendance pull on inserted test rows (added 2, skipped 1 with no check-out, capped 1, 10.5h, re-pull adds 0, bad range 400, employee 403); piece permissions (admin cannot submit, .txt file rejected, reject only when submitted, double approve 400, reopen when unpaid removes credit); contract PDF prints the milestones; statement PDF shows نوع التعاقد: بالساعة. UI (admin and EMP-100): templates tab shows the 3 seeded templates with pay type labels, and hc-tpl-pay_type is present. Create form: picking the piece template sets the pay type; fields change per type; the hc-f-ms-sum indicator is red when the sum differs and green when equal; errors show for no milestones, sum mismatch and hourly without a rate; the piece contract was created. Hourly flow: admin adds 4h → credit 6,000 at rate 1500. Employee adds 3h → pending; same date rejected; employee sees no approve button. Admin approves → 10,500. Monthly cap of 10 blocks approving 5h, with a clear error. Reject via prompt shows the reason. Attendance pull message shows. Deleting hours removes the ledger credit. Piece flow: employee empty submit shows an error; submit with note and PDF; admin opens the file; admin requests changes via prompt; employee sees the note and resubmits; admin approves (confirm) → إنجاز مرحلة credit; admin approves an unsubmitted milestone directly → 100%; payment over balance blocked; reopen blocked after payment with a clear error; employee confirms receipt → HR-RC number; receipt and contract PDFs return 200. Monthly regression covered by existing pytest (pass). No critical bugs; 3 minor UI issues.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/hr/contracts/{cid}/hours/{hid}/approve", "issue": "_need_hours requires status 'issued'. After the contract is ended, pending employee hours can no longer be approved, only rejected or deleted. Check this is intended."},
+      {"endpoint": "POST /api/hr/contracts/{cid}/hours", "issue": "The duplicate-date check (_dup) runs before $push and is not atomic. Two requests at the same moment can create two entries for the same date. Low risk."},
+      {"endpoint": "POST /api/hr/contracts/{cid}/milestones/{mid}/reopen", "issue": "Reopen sets status back to 'open' but keeps submit_note, file_path and approved_at. The employee then sees the old note and file on an open milestone."},
+      {"endpoint": "POST /api/hr/contracts/{cid}/hours/from-attendance", "issue": "Hours are check_out minus check_in, so a shift past midnight gives a negative value and is silently counted under 'skipped'."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "HcLedger", "issue": "The admin sees a 'حذف' button on auto rows (kind hours/milestone). The backend always rejects it ('ألغِها من هناك'). Hide it when x.kind is 'hours' or 'milestone'.", "selector": "[data-testid^='hc-l-del-']", "priority": "LOW"},
+      {"component": "HcContractForm", "issue": "hc-f-error keeps showing the last error (e.g. the sum mismatch) after the user fixes the milestones, until the next save.", "selector": "[data-testid='hc-f-error']", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Contract detail Info (hourly/piece)", "issues": ["Shows 'الدوام: —', a monthly-only row, on hourly and piece contracts", "The manual ledger kind list still offers 'استحقاق راتب' on hourly and piece contracts. Consider hiding it when pay_type is not monthly"]},
+      {"screen": "Create form", "issue_note": "", "issues": ["Switching pay type keeps values from the other type's hidden fields (e.g. salary or piece_total) in fields and saves them. Consider clearing them on save"]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_hr_contracts_work_edge.py", "/app/backend/tests/test_hr_contracts_work.py", "/app/backend/tests/test_hr_contracts.py", "/app/backend/tests/test_hr_contracts_extended.py", "/app/test_reports/pytest/hr_contracts_work_edge.xml"],
+  "action_items": [
+    "Hide the ledger delete button for kind hours/milestone in HcLedger.tsx",
+    "Clear hc-f-error when the form changes (optional)",
+    "On milestone reopen, also clear approved_at (and maybe the old submit data). Decide whether approving pending hours on an ended contract should be allowed",
+    "Hide the 'الدوام' row and the 'استحقاق راتب' kind on non-monthly contracts (optional)"
+  ],
+  "critical_code_review_comments": [
+    "hr_contracts.py is 637 lines, close to the 700-line limit. The work endpoints are already split out to hr_contracts_work.py, which is good",
+    "test_hr_contracts_work.py teardown deletes by regex prefix (^TEST_HW). Better to track created ids, as the new edge test does",
+    "add_hours: the owner check calls find_my_employee, then _admin_get or _mine_get, so the contract is fetched twice. Fine, but redundant",
+    "submit_milestone uses the sync upload_file inside an async route, which blocks the event loop for up to 20MB. Consider run_in_threadpool"
+  ],
+  "updated_files": ["/app/backend/tests/test_hr_contracts_work_edge.py"],
+  "success_rate": {"backend": "100%", "frontend": "100% of tested flows (3 minor UI issues)"},
+  "seed_data_creation": "None kept. Test contracts (TEST_UI*, TEST_HE*) were deleted by id. Temporary hr_attendance rows for EMP-100 (dates 2030-01-05..08) were inserted and deleted by id. Seeded templates were not touched (count is still 3). Notifications were sent to EMP-100/admins during the tests, and one test PDF (draft.pdf) was uploaded to storage.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "To log in, call POST /api/auth/login, then set localStorage 'token' and 'user'. EMP-100 employee id is 6ab41cd4bee9a1cf08bef181. Admin opens a contract via hc-row-{id}; the employee via hc-my-{id} on /hr-my-contracts. EMP-100 attendance in 2026 has no usable check-in/check-out pairs, so pulling from attendance adds 0 unless you insert test rows. Run: set -a; . /app/backend/.env; set +a; export $(grep REACT_APP_BACKEND_URL /app/frontend/.env); pytest tests/test_hr_contracts*.py -p no:xdist",
+  "test_credentials": "admin/admin123, EMP-100/EMP-100"
+}

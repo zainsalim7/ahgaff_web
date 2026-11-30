@@ -45,9 +45,12 @@ export const HcContractForm = ({ initial, meta, onDone }: { initial?: any; meta:
   const pickEmp = async (v: string) => { setEid(v); if (!v || initial) return; try { const r = await api.get(hc(`/prefill/${v}`)); setF((p: any) => ({ ...p, ...r.data.fields })); } catch (e) { setErr(errOf(e)); } };
   const pickTpl = (v: string) => { setTid(v); setText(null); const t = tpls.find((x) => x.id === v); if (t?.pay_type) setF((p: any) => ({ ...p, pay_type: t.pay_type })); };
   const editText = () => { if (!text) { const t = tpls.find((x) => x.id === tid); if (t) setText({ title: t.title, intro: t.intro, clauses: t.clauses, closing: t.closing, signatures: t.signatures }); } setShowText(!showText); };
+  useEffect(() => { setErr(''); }, [f, ms]);
   const save = async () => {
     setErr(''); setBusy(true);
-    const body = { employee_id: eid, template_id: tid, contract_date: date, fields: f, text: text || undefined, milestones: pt === 'piece' ? ms : [] };
+    const clean = { ...f, salary: pt === 'monthly' ? f.salary : 0, piece_total: pt === 'piece' ? f.piece_total : 0, hourly_rate: pt === 'piece' ? 0 : f.hourly_rate,
+      max_hours_total: pt === 'hourly' ? f.max_hours_total : 0, max_hours_month: pt === 'piece' ? 0 : f.max_hours_month };
+    const body = { employee_id: eid, template_id: tid, contract_date: date, fields: clean, text: text || undefined, milestones: pt === 'piece' ? ms : [] };
     try { if (initial) await api.put(hc(`/${initial.id}`), body); else await api.post(hc(''), body); onDone(); } catch (e) { setErr(errOf(e)); } finally { setBusy(false); }
   };
   const fld = ([k, l, type]: [string, string, string?]) => <div key={k} style={{ flex: 1, minWidth: 200 }}><span style={lbl}>{l}</span><input type={type || 'text'} style={inp} value={f[k] ?? ''} onChange={(e) => setF({ ...f, [k]: e.target.value })} data-testid={`hc-f-${k}`} /></div>;

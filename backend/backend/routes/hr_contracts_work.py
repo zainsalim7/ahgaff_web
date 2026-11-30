@@ -41,8 +41,8 @@ def _rate(c: dict) -> float:
     return float((c.get("fields") or {}).get("hourly_rate") or 0)
 
 
-def _need_hours(c: dict):
-    if c["status"] not in ("issued",):
+def _need_hours(c: dict, ended_ok: bool = False):
+    if c["status"] not in (("issued", "ended") if ended_ok else ("issued",)):
         raise HTTPException(status_code=400, detail="تُسجَّل الساعات بعد تعميد العقد وأثناء سريانه")
     if _rate(c) <= 0:
         raise HTTPException(status_code=400, detail="هذا العقد ليس فيه سعر ساعة")
@@ -127,6 +127,8 @@ async def hours_from_attendance(cid: str, body: RangeIn, u: dict = Depends(get_c
             continue
         try:
             mins = _hm(r["check_out"]) - _hm(r["check_in"])
+            if mins < 0:
+                mins += 24 * 60
         except (ValueError, TypeError):
             skipped += 1
             continue
@@ -154,7 +156,7 @@ async def hours_from_attendance(cid: str, body: RangeIn, u: dict = Depends(get_c
 async def approve_hours(cid: str, hid: str, u: dict = Depends(get_current_user)):
     db = get_db()
     c = await _admin_get(db, u, cid)
-    _need_hours(c)
+    _need_hours(c, ended_ok=True)
     h = next((h for h in c.get("hours") or [] if h["id"] == hid), None)
     if not h or h["status"] != "pending":
         raise HTTPException(status_code=400, detail="لا يوجد قيد بانتظار الاعتماد")
@@ -306,6 +308,7 @@ async def reopen_milestone(cid: str, mid: str, u: dict = Depends(get_current_use
     b = _balance({**c, "ledger": [x for x in c.get("ledger") or [] if x.get("ref_id") != mid]})
     if b["balance"] - b["pending"] < -0.001:
         raise HTTPException(status_code=400, detail="لا يمكن: صُرفت مبالغ مقابل هذه المرحلة وسيصبح الرصيد سالباً")
-    await db.hr_contracts.update_one({"_id": c["_id"], "milestones.id": mid}, {"$set": {"milestones.$.status": "open"}, "$pull": {"ledger": {"ref_id": mid}},
+    await db.hr_contracts.update_one({"_id": c["_id"], "milestones.id": mid}, {"$set": {"milestones.$.status": "submitted" if m.get("submitted_at") else "open"},
+                                                                             "$unset": {"milestones.$.approved_at": "", "milestones.$.approved_by": ""}, "$pull": {"ledger": {"ref_id": mid}},
                                                                              "$push": {"history": _hist(u, f"إلغاء اعتماد «{m['name']}»")}})
     return {"ok": True}

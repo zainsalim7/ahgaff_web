@@ -27,3 +27,18 @@
 
 ## الإشعارات
 نوع الإشعار `hr_contract` مع `data.contract_id` — افتح شاشة العقد عند الضغط.
+
+## أنواع التعاقد (إضافة)
+`fields.pay_type`: `monthly` راتب شهري (ويمكن معه `hourly_rate` لساعات إضافية) · `hourly` بالساعة · `piece` عمل مقطوع. الاسم العربي في `pay_type_ar`.
+
+### الساعات (عندما `fields.hourly_rate > 0` والعقد `issued`)
+- القائمة: `hours[]` = `{id, date, hours, note, source: admin|employee|attendance, status: pending|approved|rejected, reject_note}` و`hours_sum{approved, pending}`؛ الحدود `fields.max_hours_month` و`fields.max_hours_total`.
+- رفع ساعات: `POST /hr/contracts/{id}/hours` body `{"date":"YYYY-MM-DD","hours":3.5,"note":"..."}` → `status: pending` (يعتمدها المسؤول). لا يُقبل يوم مكرر.
+- حذف قيد بانتظار الاعتماد: `DELETE /hr/contracts/{id}/hours/{hid}`.
+- الساعات المعتمدة تظهر تلقائياً في كشف الحساب بنوع `hours` (له).
+
+### مراحل العمل المقطوع (`pay_type == "piece"`)
+- `milestones[]` = `{id, name, amount, due_date, status: open|submitted|approved|rejected, submit_note, reject_note, has_file, file_name}`، و`milestones_done` مجموع المعتمد، و`fields.piece_total`.
+- تسليم مرحلة (عندما `open` أو `rejected`): `POST /hr/contracts/{id}/milestones/{mid}/submit` multipart: `note` و/أو `file` (PDF/صورة/Word/Excel/ZIP حتى 20MB).
+- تنزيل الملف: `GET /hr/contracts/{id}/milestones/{mid}/file`.
+- اعتماد المرحلة من الإدارة يضيف مبلغها لكشف الحساب بنوع `milestone` (له).

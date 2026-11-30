@@ -6,11 +6,11 @@ import { PAY_AR, PAY_COLOR, errOf, hc, hcPdf, money, today } from './hcUi';
 const KIND_HINT: Record<string, string> = { accrual: 'له', bonus: 'له', deduction: 'عليه', advance: 'عليه — يؤكد الموظف الاستلام', payment: 'عليه — يؤكد الموظف الاستلام' };
 
 const AddEntry = ({ c, meta, onDone }: any) => {
-  const [f, setF] = useState<any>({ kind: 'accrual', amount: c.fields?.salary || '', date: today(), note: '', period: today().slice(0, 7) }); const [err, setErr] = useState('');
+  const [f, setF] = useState<any>({ kind: +c.fields?.salary > 0 ? 'accrual' : 'bonus', amount: c.fields?.salary || '', date: today(), note: '', period: today().slice(0, 7) }); const [err, setErr] = useState('');
   const add = async () => { setErr(''); try { await api.post(hc(`/${c.id}/ledger`), { ...f, amount: +f.amount || 0, period: f.kind === 'accrual' ? f.period : '' }); setF({ ...f, note: '' }); onDone(); } catch (e) { setErr(errOf(e)); } };
   return (
     <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'flex-end', background: '#f8fafc', padding: 8, borderRadius: 8 }} data-testid="hc-ledger-add">
-      <div style={{ minWidth: 180 }}><span style={lbl}>النوع</span><select style={inp} value={f.kind} onChange={(e) => setF({ ...f, kind: e.target.value })} data-testid="hc-l-kind">{Object.entries(meta.kinds).map(([k, l]: any) => <option key={k} value={k}>{l} ({KIND_HINT[k]})</option>)}</select></div>
+      <div style={{ minWidth: 180 }}><span style={lbl}>النوع</span><select style={inp} value={f.kind} onChange={(e) => setF({ ...f, kind: e.target.value })} data-testid="hc-l-kind">{Object.entries(meta.kinds).filter(([k]) => k !== 'accrual' || +c.fields?.salary > 0).map(([k, l]: any) => <option key={k} value={k}>{l} ({KIND_HINT[k]})</option>)}</select></div>
       {f.kind === 'accrual' && <div style={{ width: 140 }}><span style={lbl}>عن شهر</span><input type="month" style={inp} value={f.period} onChange={(e) => setF({ ...f, period: e.target.value })} data-testid="hc-l-period" /></div>}
       <div style={{ width: 130 }}><span style={lbl}>المبلغ</span><input type="number" style={inp} value={f.amount} onChange={(e) => setF({ ...f, amount: e.target.value })} data-testid="hc-l-amount" /></div>
       <div style={{ width: 150 }}><span style={lbl}>التاريخ</span><input type="date" style={inp} value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} data-testid="hc-l-date" /></div>
@@ -53,7 +53,7 @@ export const HcLedger = ({ c, meta, admin, onChanged }: { c: any; meta?: any; ad
                 {x.receipt_no && <button onClick={() => hcPdf(`/${c.id}/ledger/${x.id}/receipt`, `سند-${x.receipt_no}.pdf`)} style={btn('#ecfdf5', { color: '#166534', padding: '3px 8px' })} data-testid={`hc-l-receipt-${x.id}`}>🧾 {x.receipt_no}</button>}
                 {!admin && ['pending', 'disputed'].includes(x.status) && <button onClick={() => act(() => api.post(hc(`/${c.id}/ledger/${x.id}/confirm`)))} style={btn('#16a34a', { padding: '3px 8px' })} data-testid={`hc-l-confirm-${x.id}`}>تأكيد الاستلام</button>}
                 {!admin && x.status === 'pending' && <button onClick={() => dispute(x)} style={btn('#fee2e2', { color: '#b91c1c', padding: '3px 8px', marginInlineStart: 4 })} data-testid={`hc-l-dispute-${x.id}`}>لم أستلم</button>}
-                {admin && x.status !== 'received' && <button onClick={() => window.confirm('حذف هذه الحركة؟') && act(() => api.delete(hc(`/${c.id}/ledger/${x.id}`)))} style={btn('#fee2e2', { color: '#b91c1c', padding: '3px 8px' })} data-testid={`hc-l-del-${x.id}`}>حذف</button>}
+                {admin && x.status !== 'received' && !['hours', 'milestone'].includes(x.kind) && <button onClick={() => window.confirm('حذف هذه الحركة؟') && act(() => api.delete(hc(`/${c.id}/ledger/${x.id}`)))} style={btn('#fee2e2', { color: '#b91c1c', padding: '3px 8px' })} data-testid={`hc-l-del-${x.id}`}>حذف</button>}
               </td>
             </tr>))}</tbody>
         </table></div>)}
