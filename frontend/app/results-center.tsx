@@ -13,7 +13,7 @@ import { RcSettingsModal } from '../src/components/rc/RcSettingsModal';
 import { RcPublishModal } from '../src/components/rc/RcPublishModal';
 import { RcLevelSheet } from '../src/components/rc/RcLevelSheet';
 import { RcEntrySheet } from '../src/components/rc/RcEntrySheet';
-import { RcWorkflowBar } from '../src/components/rc/RcWorkflow';
+import { RcStepper } from '../src/components/rc/RcWorkflow';
 import { Badge } from '../src/components/rc/rcUi';
 import { RcStudentLookup } from '../src/components/rc/RcStudentLookup';
 
@@ -67,6 +67,7 @@ export default function ResultsCenterPage() {
   const [size, setSize] = useState(12);
   const [page, setPage] = useState(1);
   const [modal, setModal] = useState<'' | 'settings' | 'publish'>('');
+  const openAbsence = () => router.push({ pathname: '/report-absence-summary', params: { faculty: f.faculty_id || departments.find((d) => d.id === f.department_id)?.faculty_id || '', department_id: f.department_id, level: f.level, semester_id: f.semester_id } } as any);
 
   useEffect(() => {
     api.get('/faculties').then((r) => setFaculties((r.data || []).map((x: any) => ({ id: x.id, name: x.name, levels_count: x.levels_count, sections: x.sections })))).catch(() => {});
@@ -127,23 +128,18 @@ export default function ResultsCenterPage() {
                 <Ionicons name="grid-outline" size={16} color="#fff" /><Text style={st.hBtnTxt}>كشف الدور الأول للمستوى</Text>
               </TouchableOpacity>
             )}
-            {canApprove && !open && !levelView && !entryView && (
-              <TouchableOpacity style={[st.hBtn, { backgroundColor: f.department_id && f.level && f.semester_id ? '#2e7d32' : '#94a3b8' }]} testID="rc-publish-open-btn"
-                onPress={() => (f.department_id && f.level && f.semester_id ? setPubCtx({ department_id: f.department_id, level: f.level, semester_id: f.semester_id }) : setErr('اختر القسم والمستوى والفصل أولاً لاعتماد نتائجهم'))}>
-                <Ionicons name="checkmark-done-outline" size={16} color="#fff" /><Text style={st.hBtnTxt}>اعتماد ونقل إلى النتائج</Text>
-              </TouchableOpacity>
-            )}
           </View>
         </View>
 
         {entryView ? <RcEntrySheet departmentId={f.department_id} departmentName={departments.find((d) => d.id === f.department_id)?.name || ''} level={f.level}
-          semesterId={f.semester_id} perms={perms} onBack={toList} />
+          semesterId={f.semester_id} perms={perms} onBack={toList} onAbsence={openAbsence}
+          onPublish={canApprove ? () => setPubCtx({ department_id: f.department_id, level: f.level, semester_id: f.semester_id }) : undefined} />
         : levelView ? <RcLevelSheet departmentId={f.department_id} departmentName={departments.find((d) => d.id === f.department_id)?.name || ''} level={f.level}
           semesterId={f.semester_id} canImport={hasPermission('rc_approve')} onBack={toList} />
         : open ? <RcSheet courseId={open} perms={perms} onPublish={canApprove ? (c) => setPubCtx({ department_id: c.department_id, level: String(c.level ?? ''), semester_id: c.semester_id, preselect: c.id }) : undefined} onBack={() => { setOpenFac(''); toList(); }} onFaculty={setOpenFac} /> : (
           <>
             {!(f.department_id && f.level && f.semester_id) && <View style={st.flow} testID="rc-flow">
-              {['كشف الأهلية (الحضور)', 'أعمال السعي', 'الدور الأول', 'الدور الثاني', 'الاستثنائي', 'الاعتماد ← النتائج'].map((x, i, a) => (
+              {['محصلة الغياب', 'السعي', 'الدور الأول', 'الدور الثاني', 'التصفية', 'الإقفال والنقل'].map((x, i, a) => (
                 <View key={x} style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 6 }}>
                   <View style={st.flowDot}><Text style={{ color: '#fff', fontWeight: '800', fontSize: 12 }}>{i + 1}</Text></View>
                   <Text style={{ color: '#1a2540', fontWeight: '700', fontSize: 12.5 }}>{x}</Text>
@@ -159,7 +155,8 @@ export default function ResultsCenterPage() {
                 <PickerField label="الفصل الدراسي" options={sems} value={f.semester_id} onChange={(v) => setF({ ...f, semester_id: v })} testID="rc-flt-semester" noPlaceholder={sems.length > 0} maxWidth={240} />
               </View>
             </View>
-            {!!(f.department_id && f.level && f.semester_id) && <RcWorkflowBar departmentId={f.department_id} level={f.level} semesterId={f.semester_id} onChanged={load} />}
+            {!!(f.department_id && f.level && f.semester_id) && <RcStepper departmentId={f.department_id} level={f.level} semesterId={f.semester_id}
+              onOpen={(k) => (k === 'absence' ? openAbsence() : openView({ view: 'entry' }))} />}
             <View style={st.toolRow}>
               <View style={st.search}>
                 <Ionicons name="search" size={16} color="#8a95a8" />

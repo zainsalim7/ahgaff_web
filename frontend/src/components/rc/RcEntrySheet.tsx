@@ -5,7 +5,7 @@ import api from '../../services/api';
 import { ModalShell, downloadBlob } from '../results/resultsUi';
 import { Btn, Msg, Badge, rc, resultColor } from './rcUi';
 import { ScrollBox } from '../ScrollBox';
-import { RcWorkflowBar } from './RcWorkflow';
+import { RcApprovalBar } from './RcWorkflow';
 
 type F = 'coursework' | 'first_exam' | 'second_exam' | 'exceptional_exam';
 const FIELDS: F[] = ['coursework', 'first_exam', 'second_exam', 'exceptional_exam'];
@@ -99,9 +99,13 @@ const ImportModal = ({ params, onClose, onDone }: { params: any; onClose: () => 
   );
 };
 
-export const RcEntrySheet = ({ departmentId, departmentName, level, semesterId, perms, onBack }: {
+const ROUND_AR: Record<string, string> = { coursework: 'السعي', first: 'الدور الأول', second: 'الدور الثاني', exc: 'التصفية' };
+
+export const RcEntrySheet = ({ departmentId, departmentName, level, semesterId, perms, onBack, onPublish, onAbsence }: {
   departmentId: string; departmentName: string; level: string; semesterId: string; perms: { cw: boolean; exams: boolean }; onBack: () => void;
+  onPublish?: () => void; onAbsence: () => void;
 }) => {
+  const [tick, setTick] = useState(0);
   const [d, setD] = useState<Data | null>(null);
   const [err, setErr] = useState('');
   const [section, setSection] = useState('');
@@ -124,6 +128,7 @@ export const RcEntrySheet = ({ departmentId, departmentName, level, semesterId, 
     try {
       const r = await api.put(`/rc/courses/${cid}/marks`, { field: f, marks: [{ student_db_id: sid, value: v }] });
       await refreshCourse(cid);
+      if (!r.data.errors?.length) setTick((x) => x + 1);
       return r.data.errors?.length ? r.data.errors[0].error : null;
     } catch (e: any) { return e?.response?.data?.detail || 'تعذر الحفظ'; }
   };
@@ -141,6 +146,9 @@ export const RcEntrySheet = ({ departmentId, departmentName, level, semesterId, 
   const exportX = async () => {
     try { downloadBlob((await api.get('/rc/entry-sheet/export', { params: { ...params, section, course_key: course, guests: withGuests }, responseType: 'blob' })).data, `كشف رصد السعي والأدوار - ${departmentName.trim()} م${level}.xlsx`); } catch { setErr('فشل التصدير'); }
   };
+  const exportRound = async (round: string, fmt: 'xlsx' | 'pdf') => {
+    try { downloadBlob((await api.get('/rc/entry-sheet/export', { params: { ...params, section, course_key: course, guests: withGuests, round, fmt }, responseType: 'blob' })).data, `كشف ${ROUND_AR[round]} - ${departmentName.trim()} م${level}.${fmt}`); } catch { setErr('فشل التصدير'); }
+  };
   const sel = { padding: '7px 10px', borderRadius: 8, border: '1px solid #dbe2ea', fontFamily: 'inherit', fontSize: 13, background: '#fff', direction: 'rtl' } as any;
   return (
     <View testID="rc-entry-sheet">
@@ -151,7 +159,7 @@ export const RcEntrySheet = ({ departmentId, departmentName, level, semesterId, 
         {(perms.cw || perms.exams) && <Btn icon="cloud-upload-outline" label="استيراد من Excel" color="#0f766e" onPress={() => setImp(true)} testID="rc-es-import-open-btn" />}
         <Btn icon="download-outline" label="تصدير Excel" color="#475569" outline onPress={exportX} testID="rc-es-export-btn" />
       </View>
-      <RcWorkflowBar departmentId={departmentId} level={level} semesterId={semesterId} onChanged={load} testID="rc-es-workflow" />
+      <RcApprovalBar departmentId={departmentId} level={level} semesterId={semesterId} tick={tick} onChanged={load} onPublish={onPublish} onExport={exportRound} onAbsence={onAbsence} />
       {!!d && (
         <View style={[rc.card, { padding: 10, flexDirection: 'row-reverse', alignItems: 'center', gap: 10, flexWrap: 'wrap' }]}>
           <select style={sel} value={course} onChange={(e) => setCourse(e.target.value)} data-testid="rc-es-course-filter">
@@ -218,7 +226,7 @@ export const RcEntrySheet = ({ departmentId, departmentName, level, semesterId, 
           </ScrollBox>
         </View>
       )}
-      {imp && <ImportModal params={params} onClose={() => setImp(false)} onDone={load} />}
+      {imp && <ImportModal params={params} onClose={() => setImp(false)} onDone={() => { load(); setTick((x) => x + 1); }} />}
     </View>
   );
 };

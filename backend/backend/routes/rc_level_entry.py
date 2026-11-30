@@ -31,6 +31,8 @@ def _cell(row: dict, sheet: dict) -> dict:
             "letter": row.get("letter"), "stage_label": row.get("stage_label"), "eligibility": row.get("eligibility"),
             "att": (row.get("att") or {}).get("outcome_ar"), "blocks": {f: stage_block(f, sheet["sheet"]) or _allowed(f, row, locked) for f in ORDER},
             "hard": {f: bool(stage_block(f, sheet["sheet"]) or (f == "coursework" and locked)) for f in ORDER},
+            "in": {"first": bool(row.get("eligible")), "second": bool(row.get("in_second")), "exc": bool(row.get("in_exc"))},
+            "t": {"first": row.get("total1"), "second": row.get("final2"), "exc": row.get("final3")},
             "_sim": {"att": {"status": (row.get("att") or {}).get("status"), "outcome": (row.get("att") or {}).get("outcome")}, "dec": row.get("decisions") or {}, "locked": locked}}
 
 
@@ -94,14 +96,38 @@ async def entry_course_cells(course_id: str, current_user: dict = Depends(get_cu
     return {"key": _norm(s["course"]["name"]), "cells": {r["student_db_id"]: _cell({**r, "stage_label": r.get("stage_label")}, s) for r in s["rows"]}}
 
 
+async def _round_export(db, d: dict, rnd: str, fmt: str, department_id: str, level: int, semester_id: str):
+    from services import rc_round_export as R
+    from services.level_sheet_export import LEVELS
+    dep = await db.departments.find_one({"_id": ObjectId(department_id)}, {"name": 1, "faculty_id": 1}) if ObjectId.is_valid(department_id) else None
+    fid = str((dep or {}).get("faculty_id") or "")
+    fac = await db.faculties.find_one({"_id": ObjectId(fid)}, {"name": 1}) if ObjectId.is_valid(fid) else None
+    sem = await db.semesters.find_one({"_id": ObjectId(semester_id)}, {"name": 1, "academic_year": 1}) if ObjectId.is_valid(semester_id) else None
+    lv = LEVELS[level] if 0 < level < len(LEVELS) else str(level)
+    title = f"كشف درجات {R.ROUNDS[rnd][0]} — المستوى {lv} · {((dep or {}).get('name') or '').strip()}"
+    sub = " · ".join(str(x).strip() for x in [(fac or {}).get("name"), (sem or {}).get("name"), (sem or {}).get("academic_year")] if x)
+    if fmt == "pdf":
+        lh = (fid and await db.letterheads.find_one({"unit_faculty_ids": fid, "is_active": {"$ne": False}})) or await db.letterheads.find_one({"is_default": True}) or {}
+        if not lh.get("header_image_base64") and not lh.get("office_name"):
+            lh = {**lh, "office_name": ((fac or {}).get("name") or "").strip()}
+        return StreamingResponse(R.to_pdf(d, rnd, title, sub, lh), media_type="application/pdf", headers={"Content-Disposition": f"attachment; filename=rc_{rnd}.pdf"})
+    return StreamingResponse(R.to_xlsx(d, rnd, title, sub), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                             headers={"Content-Disposition": f"attachment; filename=rc_{rnd}.xlsx"})
+
+
 @router.get("/rc/entry-sheet/export")
 async def entry_export(department_id: str, level: int, semester_id: str, section: str = "", course_key: str = "", guests: bool = False,
-                       current_user: dict = Depends(get_current_user)):
+                       round: str = "", fmt: str = "xlsx", current_user: dict = Depends(get_current_user)):
     import openpyxl
     from openpyxl.styles import Alignment, Font, PatternFill
+    from services.rc_round_export import ROUNDS
     _view(current_user)
     db = get_db()
     d = _filter(await _grid(db, current_user, department_id, level, semester_id), section, course_key, guests)
+    if round:
+        if round not in ROUNDS:
+            raise HTTPException(status_code=400, detail="دور غير معروف")
+        return await _round_export(db, d, round, fmt, department_id, level, semester_id)
     wb = openpyxl.Workbook()
     ws = wb.active
     ws.title = "السعي والأدوار"

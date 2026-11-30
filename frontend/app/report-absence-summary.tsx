@@ -1,5 +1,7 @@
 import { goBack } from '../src/utils/navigation';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { router, useLocalSearchParams } from 'expo-router';
+import { RcAbsenceBar } from '../src/components/rc/RcWorkflow';
 import { View, Text, ScrollView, TouchableOpacity, ActivityIndicator, TextInput } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -28,10 +30,13 @@ const OUT_AR: Record<string, string> = { first: 'دور أول', takmili: 'تك�
 
 export default function AbsenceSummaryReport() {
   const { hasPermission } = useAuth();
+  const qp = useLocalSearchParams<{ faculty?: string; department_id?: string; level?: string; semester_id?: string }>();
+  const fromRc = !!(qp.department_id && qp.level && qp.semester_id);
+  const autoRan = useRef(false);
   const [faculties, setFaculties] = useState<any[]>([]);
   const [departments, setDepartments] = useState<any[]>([]);
   const [semesters, setSemesters] = useState<any[]>([]);
-  const [f, setF] = useState({ faculty: '', department_id: '', level: '', section: '', semester_id: '' });
+  const [f, setF] = useState({ faculty: String(qp.faculty || ''), department_id: String(qp.department_id || ''), level: String(qp.level || ''), section: '', semester_id: String(qp.semester_id || '') });
   const [data, setData] = useState<SummaryData | null>(null);
   const [running, setRunning] = useState(false);
   const [exporting, setExporting] = useState<'' | 'pdf' | 'excel'>('');
@@ -46,11 +51,12 @@ export default function AbsenceSummaryReport() {
       const list = (r.data?.items || r.data || []) as any[];
       setSemesters(list);
       const act = list.find((s) => s.is_active || s.status === 'active');
-      if (act) setF((x) => ({ ...x, semester_id: act.id }));
+      if (act && !qp.semester_id) setF((x) => ({ ...x, semester_id: act.id }));
     }).catch(() => {});
   }, []);
 
   const meta = facultyMeta(faculties as Fac[], f.faculty || departments.find((d) => d.id === f.department_id)?.faculty_id || '');
+  useEffect(() => { const fid = departments.find((d) => d.id === f.department_id)?.faculty_id; if (!f.faculty && fid) setF((x) => ({ ...x, faculty: fid })); }, [departments]);
   const ready = !!f.department_id && !!f.level;
   const [guests, setGuests] = useState(false);
   const params = (g = guests) => ({ department_id: f.department_id, level: Number(f.level), ...(f.section ? { section: f.section } : {}), ...(f.semester_id ? { semester_id: f.semester_id } : {}), ...(g ? { guests: true } : {}) });
@@ -67,6 +73,7 @@ export default function AbsenceSummaryReport() {
     finally { setRunning(false); }
   };
   const [briefing, setBriefing] = useState('');
+  useEffect(() => { if (fromRc && !autoRan.current) { autoRan.current = true; run(); } }, []);
   const exp = async (fmt: 'pdf' | 'excel', view: 'sheet' | 'summary' = 'sheet') => {
     view === 'sheet' ? setExporting(fmt) : setBriefing(fmt);
     await downloadReport('/reports/absence-summary', { ...params(), fmt: fmt === 'pdf' ? 'pdf' : 'xlsx', view, ...(outcome ? { outcome } : {}), ...(q.trim() ? { q: q.trim() } : {}) },
@@ -96,6 +103,8 @@ export default function AbsenceSummaryReport() {
           <Pick label="الفصل الدراسي" value={f.semester_id} onChange={(v) => setF({ ...f, semester_id: v })} items={semesters.map((s) => ({ id: s.id, name: `${s.name || ''} ${s.academic_year || ''}`.trim() }))} all="كل الفصول" testID="as-semester" />
         </ReportFilters>
         {!!err && <Text style={{ color: '#c62828', textAlign: 'right', marginBottom: 8 }} testID="as-error">{err}</Text>}
+        {data && !!f.semester_id && !!f.department_id && !!f.level && <RcAbsenceBar key={`${f.department_id}-${f.level}-${f.semester_id}`} departmentId={f.department_id} level={f.level} semesterId={f.semester_id}
+          onBack={fromRc ? () => router.push({ pathname: '/results-center', params: { department_id: f.department_id, level: f.level, semester_id: f.semester_id } } as any) : undefined} />}
         {data && c && (
           <>
             <ReportKpis testID="as-kpis" items={[
