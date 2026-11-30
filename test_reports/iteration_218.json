@@ -1,0 +1,45 @@
+{
+  "summary": "Results Center level workflow (absence freeze/publish, bulk stage approve/reopen, per-course stage buttons, final lock, publish guard, rc_edit_marks, my-absence) tested end-to-end on dataset dep 698e501d97fef774e66e93a9 / L3 / sem 6a21bee0ddb8d04530cf65f4. Backend: new pytest test_rc_workflow.py 14/14 pass; regression test_results_center_iter210.py + test_rc_entry_sheet.py 32/32 pass. Frontend (Playwright, admin): workflow bar with all 6 boxes and counts, freeze -> 'معتمدة (مجمّدة) · مدير النظام', publish -> 'منشورة للطلاب' (unfreeze button hidden), bulk coursework/first preview with reasons ('72 طالب مؤهل بالحضور بلا درجة سعي', '72 طالب بلا درجة الدور الأول', 'معتمد مسبقاً', 'سيتم'), confirm disabled when 0 ready, reopen preview 'افتح الدور الأول أولاً', final lock error listing courses then success, stage buttons hidden under lock, RcSheet rc-stage-approve-first -> badge rc-stage-state-first + rc-stage-reopen-first + rc-stage-final badge, entry sheet header 'أول✓'. One requirement gap: entry-sheet inputs of an approved stage are NOT disabled when the cell already has a mark. Student-side UI for /api/rc/my-absence does not exist. Dataset cleaned afterwards.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/rc/workflow/absence action=freeze", "issue": "Re-freeze is allowed while already frozen, published and after coursework approved (returned 200 and re-snapshotted). This gets around the unfreeze guards ('أوقف نشر المحصلة أولاً' / 'افتح السعي أولاً') and quietly refreshes eligibility after approval. Fix: reject freeze if fz.frozen is already true."},
+      {"endpoint": "POST /api/rc/courses/{id}/decisions, DELETE .../decisions/{sid}/{kind}", "issue": "These are not blocked by the final level lock or by stage approval. Board decisions still change in_second/in_exc/results after 'مقفلة نهائياً'."},
+      {"endpoint": "POST /api/rc/workflow/absence (freeze/unfreeze/publish/unpublish)", "issue": "There is no final-lock guard. Unpublish returned 200 while the level was finally locked. This may be intended; confirm."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "RcEntrySheet MarkInput", "issue": "After the first round is approved (and under final lock), cells that already have a value stay ENABLED with no tooltip. The rule `off = !can || (!!block && cell[f] === null)` disables only empty cells. Since approval requires every cell to be filled, approved-stage cells are effectively never disabled. Typing triggers a server rejection and the value reverts with a red border. The requirement says these inputs should be disabled with the reason. Fix: always disable when the block is a stage/final block (e.g. return a separate hard_block flag from the backend, or detect stage_block in rc_level_entry).", "selector": "#e-0-1 (first_exam of approved course)", "priority": "MEDIUM"},
+      {"component": "RcSheet", "issue": "Exam tab inputs stay editable after a stage is approved (canEdit ignores sheet.stages/final_locked). The 'فتح السعي' button (rc-unlock-btn) is still shown while the first round is approved and under final lock (the server rejects it). 'اعتماد التصفية' is shown before the second round is approved (the preview explains it).", "selector": "rc-unlock-btn, rc-stage-approve-exc", "priority": "LOW"}
+    ],
+    "integration_issues": [
+      {"flow": "Absence publish to students", "issue": "No frontend consumes GET /api/rc/my-absence (grep found no usage in frontend/app or src). Students cannot see the published absence summary in their app, which the requirement asks for.", "affected_selectors": []}
+    ],
+    "design_issues": [
+      {"screen": "Workflow bar -> 'المحصلة' (rc-wf-absence-open)", "issues": ["It navigates to /report-absence-summary without passing department/level/semester, so the user has to pick the filters again."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_rc_workflow.py", "/app/backend/tests/rc_wf_cleanup.py", "/app/backend/tests/rc_wf_ui_setup.py", "/app/test_reports/pytest/rc_workflow.xml", "/app/test_reports/pytest/rc_regression.xml"],
+  "action_items": [
+    "RcEntrySheet: disable inputs (with the reason as the title) when the block is a stage-approved/final-lock block, even if the cell has a value",
+    "Add a student-app screen/card that calls GET /api/rc/my-absence (published frozen absence outcomes)",
+    "Reject 'freeze' when already frozen (or apply the same guards as unfreeze)",
+    "Guard board decisions add/delete with the final lock (and ideally with stage approval)",
+    "RcSheet: hide rc-unlock-btn when stages.first or final_locked; make exam inputs read-only for approved stages",
+    "Optional: pass dept/level/semester params to /report-absence-summary from rc-wf-absence-open"
+  ],
+  "critical_code_review_comments": [
+    "rc_workflow.freeze runs course_profiles per course sequentially, and _collect/_build is called repeatedly in each endpoint (status, stage, final-lock). Acceptable for 3 courses but slow for large levels.",
+    "_build builds the rc_level_locks key inline instead of using freeze_key(); keep them consistent.",
+    "results_center.py is 874 lines (>700); consider splitting.",
+    "my_absence does an N+1 courses lookup and scans all published freeze docs; fine for now."
+  ],
+  "updated_files": ["/app/backend/tests/test_rc_workflow.py", "/app/backend/tests/rc_wf_cleanup.py", "/app/backend/tests/rc_wf_ui_setup.py"],
+  "success_rate": {"backend": "100% (46/46 incl. regression)", "frontend": "~90% (all workflow flows work; entry-sheet disable requirement not met)"},
+  "seed_data_creation": "Marks were created on the test dataset only. A temporary TEST_rc_wf_user was inserted and deleted inside the test. Cleanup ran: rc_marks/rc_log removed for the 3 courses, rc_sheets reset, rc_absence_freeze and rc_level_locks docs deleted. No grade_imports were created.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run: set -a; . /app/backend/.env; set +a; export REACT_APP_BACKEND_URL=...; python3 -m pytest backend/tests/test_rc_workflow.py (ordered scenario; it needs a clean dataset first: python3 backend/tests/rc_wf_cleanup.py clean, and clean again afterwards). test_04 checks the frozen snapshot by changing the snapshot doc instead of editing attendance. my-absence is tested with a JWT forged from SECRET_KEY for a dataset student's user_id. Login UI: fill the placeholders, then click the text 'تسجيل الدخول'.",
+  "rca of the issue": "Entry-sheet inputs not disabled: in RcEntrySheet.tsx line 33, off = !can || (!!block && cell[f] === null). The null check was meant to let users clear or edit existing marks when _allowed blocks (for example, the student is no longer eligible). It also applies to stage_block and final-lock blocks, which come back as the same blocks[f] string."
+}

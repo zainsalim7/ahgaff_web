@@ -273,3 +273,11 @@
 - 2026-11-29: كشف رصد المستوى — الطلاب الضيوف (قسم/مستوى مختلف في ملفهم) مخفيون افتراضياً في «كل المقررات» مع مفتاح إظهارهم في قسم مطوي بآخر الكشف ووسم (القسم · المستوى)؛ في «مقرر واحد» يظهر كل المسجلين. خانة غير مسجّل رمادية فارغة. التصدير يتبع الفلتر (guests).
 - 2026-11-29: محصلة الغياب — مفتاح guests (افتراضي مخفي) يضيف طلاب الأقسام/المستويات الأخرى في قسم بآخر الكشف مع (القسم · المستوى)، guests_total/home_students، والتصدير يتبعه. كشف الدور الأول للمستوى كان يستبعدهم أصلاً (قائمة excluded).
 - 2026-11-30: عقود الموظفين — أنواع التعاقد: شهري (مع ساعات إضافية اختيارية) · بالساعة (إدارة/موظف→اعتماد/سحب من البصمة، حد شهري وكلي، منع تكرار اليوم) · عمل مقطوع (مراحل مجموعها = الإجمالي، تسليم الموظف بملاحظة/ملف ثم اعتماد أو اعتماد مباشر، طلب تعديل، إلغاء اعتماد). استحقاقات تلقائية hours/milestone في كشف الحساب. نماذج افتراضية مولدة للساعة والمقطوع. routes/hr_contracts_work.py، HcWork.tsx. اختبارات 18 passed، iteration_217.
+
+## 2026-11-30 — مسار مركز النتائج (Workflow)
+- routes/rc_workflow.py: status · absence (freeze/unfreeze/publish/unpublish، rc_absence_freeze بلقطة course_profiles) · stage (approve/reopen لـ coursework/first/second/exc، فردي/جماعي مع معاينة) · final-lock (rc_level_locks) · GET /rc/my-absence للطالب.
+- services/absence_freeze.py: apply_frozen في _build وفي /reports/absence-summary.
+- results_center: stage_block يمنع الرصد بعد اعتماد المرحلة/الإقفال النهائي، تعديل درجة مرصودة يتطلب rc_edit_marks (منح تلقائي لمن لديه rc_enter_*)، publish يتطلب اعتماد الدور الأول، القرارات ممنوعة بعد الإقفال النهائي.
+- صلاحيات جديدة: rc_edit_marks, rc_approve_stages, rc_reopen_stages, rc_final_lock, rc_approve_absence, rc_publish_absence.
+- الواجهة: RcWorkflow.tsx (شريط 6 خطوات في المركز وكشف الرصد + أزرار مراحل في كشف المقرر).
+- وثيقة الطالب: memory/handoffs/STUDENT_APP_ABSENCE_SUMMARY.md. اختبارات 46 passed. iteration_218.

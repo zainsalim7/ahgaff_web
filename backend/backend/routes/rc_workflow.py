@@ -77,9 +77,13 @@ async def absence(data: dict = Body(...), current_user: dict = Depends(get_curre
     dep, level, sem, courses, sheets = await _level(db, current_user, data)
     k = freeze_key(dep, level, sem)
     fz = await db.rc_absence_freeze.find_one({"_id": k}, {"profiles": 0}) or {}
+    if act in ("freeze", "unfreeze") and await db.rc_level_locks.find_one({"_id": k, "locked": True}):
+        raise HTTPException(status_code=400, detail="كشوف المستوى مقفلة نهائياً")
     if act in ("freeze", "unfreeze"):
         _need(current_user, "rc_approve_absence", "اعتماد محصلة الغياب")
         if act == "freeze":
+            if fz.get("frozen"):
+                raise HTTPException(status_code=400, detail="المحصلة معتمدة مسبقاً — فك الاعتماد أولاً لإعادة احتسابها")
             snap = {}
             for c in courses:
                 sids = [e["student_id"] async for e in db.enrollments.find({"course_id": str(c["_id"])}, {"student_id": 1}) if e.get("student_id")]

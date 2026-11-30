@@ -261,6 +261,11 @@ async def get_sheet(course_id: str, current_user: dict = Depends(get_current_use
     return await _build(db, await _course_scoped(db, current_user, course_id))
 
 
+async def _no_final_lock(db, course: dict):
+    if await db.rc_level_locks.find_one({"_id": f"{course.get('department_id') or ''}|{course.get('level') or ''}|{course.get('semester_id') or ''}", "locked": True}):
+        raise HTTPException(status_code=400, detail="كشوف المستوى مقفلة نهائياً")
+
+
 STAGE_OF = {"first_exam": ("first", "الدور الأول"), "second_exam": ("second", "الدور الثاني"), "exceptional_exam": ("exc", "التصفية")}
 
 
@@ -578,6 +583,7 @@ async def add_decision(course_id: str, data: dict = Body(...), current_user: dic
     _need(current_user, "rc_board_decisions", "قرارات المجلس في الدرجات")
     db = get_db()
     course = await _course_scoped(db, current_user, course_id)
+    await _no_final_lock(db, course)
     kind, sid, reason = data.get("kind"), data.get("student_db_id") or "", (data.get("reason") or "").strip()
     if kind not in ("second_uncapped", "exceptional"):
         raise HTTPException(status_code=400, detail="نوع القرار غير معروف")
@@ -614,7 +620,7 @@ async def add_decision(course_id: str, data: dict = Body(...), current_user: dic
 async def delete_decision(course_id: str, student_db_id: str, kind: str, current_user: dict = Depends(get_current_user)):
     _need(current_user, "rc_board_decisions", "قرارات المجلس في الدرجات")
     db = get_db()
-    await _course_scoped(db, current_user, course_id)
+    await _no_final_lock(db, await _course_scoped(db, current_user, course_id))
     if kind == "exceptional" and await db.rc_marks.find_one({"course_id": course_id, "student_db_id": student_db_id, "exceptional_exam": {"$ne": None}}):
         raise HTTPException(status_code=400, detail="احذف درجة الدور الاستثنائي أولاً")
     r = await db.rc_decisions.delete_one({"course_id": course_id, "student_db_id": student_db_id, "kind": kind})

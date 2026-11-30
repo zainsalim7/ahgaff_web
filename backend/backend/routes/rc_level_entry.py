@@ -30,6 +30,7 @@ def _cell(row: dict, sheet: dict) -> dict:
     return {"course_id": sheet["course"]["id"], **{f: row.get(f) for f in ORDER}, "final": row.get("final"), "result": row.get("result"),
             "letter": row.get("letter"), "stage_label": row.get("stage_label"), "eligibility": row.get("eligibility"),
             "att": (row.get("att") or {}).get("outcome_ar"), "blocks": {f: stage_block(f, sheet["sheet"]) or _allowed(f, row, locked) for f in ORDER},
+            "hard": {f: bool(stage_block(f, sheet["sheet"]) or (f == "coursework" and locked)) for f in ORDER},
             "_sim": {"att": {"status": (row.get("att") or {}).get("status"), "outcome": (row.get("att") or {}).get("outcome")}, "dec": row.get("decisions") or {}, "locked": locked}}
 
 

@@ -43,7 +43,9 @@ export const RcSheet = ({ courseId, perms, onBack, onFaculty, onPublish }: { cou
     setEdits({}); setErrors({}); setMsg(null); setSel(new Set()); setTab(t);
   };
   const field = TAB_FIELD[tab];
-  const canEdit = field === 'coursework' ? perms.cw : !!field && perms.exams;
+  const stg: any = (sheet as any)?.sheet || {};
+  const stageLocked = !!stg.final_locked || (field === 'first_exam' && !!stg.stages?.first) || (field === 'second_exam' && !!stg.stages?.second) || (field === 'exceptional_exam' && !!stg.stages?.exc);
+  const canEdit = !stageLocked && (field === 'coursework' ? perms.cw : !!field && perms.exams);
   const canSave = canEdit || (tab === 'coursework' && perms.exams);
 
   const save = async () => {
@@ -120,7 +122,7 @@ export const RcSheet = ({ courseId, perms, onBack, onFaculty, onPublish }: { cou
         {field && canSave && <Btn icon="save-outline" label={dirty ? `حفظ التعديلات (${dirty})` : 'حفظ التعديلات'} color="#2962ff" onPress={save} disabled={busy || !dirty} testID="rc-save-btn" />}
         {field && canEdit && <Btn icon="cloud-upload-outline" label="استيراد من Excel" color="#0f766e" onPress={() => setModal('import')} testID="rc-import-open-btn" disabled={field === 'coursework' && locked} />}
         {(tab === 'coursework' || tab === 'eligibility') && !locked && perms.cw && <Btn icon="lock-closed-outline" label="إقفال السعي واعتماد الأهلية" color="#2e7d32" onPress={() => lock(true)} testID="rc-lock-btn" />}
-        {(tab === 'coursework' || tab === 'eligibility') && locked && perms.unlock && <Btn icon="lock-open-outline" label="فتح السعي" color="#ef6c00" outline onPress={() => lock(false)} testID="rc-unlock-btn" />}
+        {(tab === 'coursework' || tab === 'eligibility') && locked && perms.unlock && !stg.final_locked && !stg.stages?.first && <Btn icon="lock-open-outline" label="فتح السعي" color="#ef6c00" outline onPress={() => lock(false)} testID="rc-unlock-btn" />}
         {onPublish && <Btn icon="checkmark-done-outline" label={locked ? 'اعتماد هذا المقرر ← النتائج' : 'اعتماد ← النتائج (أقفل السعي أولاً)'} color="#2e7d32" onPress={() => onPublish(sheet.course)} disabled={!locked || !sheet.course.department_id || !sheet.course.semester_id} testID="rc-course-publish-btn" />}
         <Btn icon="download-outline" label="تصدير الكشف Excel" color="#475569" outline onPress={exportX} testID="rc-export-btn" />
         <Btn icon="time-outline" label="سجل التعديلات" color="#475569" outline onPress={() => setModal('log')} testID="rc-log-btn" />

@@ -10,7 +10,7 @@ import { RcWorkflowBar } from './RcWorkflow';
 type F = 'coursework' | 'first_exam' | 'second_exam' | 'exceptional_exam';
 const FIELDS: F[] = ['coursework', 'first_exam', 'second_exam', 'exceptional_exam'];
 const SUB: Record<F, string> = { coursework: 'سعي', first_exam: 'دور أول', second_exam: 'دور ثان', exceptional_exam: 'تصفية' };
-type Cell = Record<F, any> & { course_id: string; final: any; result: string; eligibility: string; att: string; blocks: Record<F, string | null> };
+type Cell = Record<F, any> & { course_id: string; final: any; result: string; eligibility: string; att: string; blocks: Record<F, string | null>; hard?: Record<F, boolean> };
 type Row = { student_db_id: string; name: string; reg_no: string; section: string; guest: boolean; home: string; cells: Record<string, Cell> };
 type Course = { key: string; name: string; code: string; course_ids: string[]; sections: string[]; locked: boolean; max: Record<F, number>; stages?: Record<string, boolean> };
 type Data = { courses: Course[]; rows: Row[]; sections: string[] };
@@ -30,7 +30,7 @@ const MarkInput = ({ cell, sid, f, can, id, onSave }: { cell: Cell; sid: string;
   const [err, setErr] = useState('');
   useEffect(() => { setV(show(cell[f])); }, [cell, f]);
   const block = cell.blocks[f];
-  const off = !can || (!!block && cell[f] === null);
+  const off = !can || !!cell.hard?.[f] || (!!block && cell[f] === null);
   const commit = async () => {
     if (v.trim() === show(cell[f])) return;
     setState('saving');
