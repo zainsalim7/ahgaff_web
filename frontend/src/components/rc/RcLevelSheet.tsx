@@ -6,7 +6,7 @@ import { ModalShell, downloadBlob } from '../results/resultsUi';
 import { Btn, Msg, Badge, rc } from './rcUi';
 import { ScrollBox } from '../ScrollBox';
 
-type Cell = { points: number | null; letter: string | null; weighted: number | null; state: 'pass' | 'second' | 'pending' } | null;
+type Cell = { points: number | null; letter: string | null; weighted: number | null; state: 'pass' | 'second' | 'pending' | 'blocked' | 'exc' | 'failed' } | null;
 type Tot = { points: number | null; units: number; gpa: number | null; label?: string | null; source?: string };
 type Row = { student_db_id: string; name: string; reg_no: string; cells: Cell[]; sem: Tot; prev: Tot; cum: Tot };
 type Data = { courses: { id: string; name: string; credits: any }[]; rows: Row[]; missing_credits: string[]; excluded?: { name: string; reg_no: string; level: any; courses: string[] }[] };
@@ -70,34 +70,39 @@ const Excluded = ({ items }: { items: NonNullable<Data['excluded']> }) => {
   );
 };
 
-export const RcLevelSheet = ({ departmentId, departmentName, level, semesterId, canImport, onBack }: {
-  departmentId: string; departmentName: string; level: string; semesterId: string; canImport: boolean; onBack: () => void;
+const ROUND_AR: Record<string, string> = { first: 'الدور الأول', second: 'الدور الثاني', exc: 'التصفية' };
+const EMPTY: Record<string, string> = { first: 'لا يوجد طلاب في هذا المستوى', second: 'لا يوجد طلاب دور ثانٍ في هذا المستوى', exc: 'لا يوجد طلاب تصفية في هذا المستوى' };
+
+export const RcLevelSheet = ({ departmentId, departmentName, level, semesterId, canImport, onBack, round = 'first', children }: {
+  departmentId: string; departmentName: string; level: string; semesterId: string; canImport: boolean; onBack: () => void; round?: 'first' | 'second' | 'exc'; children?: React.ReactNode;
 }) => {
   const [d, setD] = useState<Data | null>(null);
   const [err, setErr] = useState('');
   const [imp, setImp] = useState(false);
   const params = { department_id: departmentId, level, semester_id: semesterId };
+  const rp = { ...params, round };
   const load = useCallback(async () => {
-    try { setD((await api.get('/rc/level-sheet', { params })).data); } catch (e: any) { setErr(e?.response?.data?.detail || 'تعذر جلب الكشف'); }
-  }, [departmentId, level, semesterId]);
+    setD(null); try { setD((await api.get('/rc/level-sheet', { params: rp })).data); } catch (e: any) { setErr(e?.response?.data?.detail || 'تعذر جلب الكشف'); }
+  }, [departmentId, level, semesterId, round]);
   useEffect(() => { load(); }, [load]);
   const exportX = async (fmt: 'xlsx' | 'pdf') => {
-    try { downloadBlob((await api.get('/rc/level-sheet/export', { params: { ...params, fmt }, responseType: 'blob' })).data, `كشف الدور الأول - ${departmentName} م${level}.${fmt}`); } catch { setErr('فشل التصدير'); }
+    try { downloadBlob((await api.get('/rc/level-sheet/export', { params: { ...rp, fmt }, responseType: 'blob' })).data, `كشف ${ROUND_AR[round]} - ${departmentName} م${level}.${fmt}`); } catch { setErr('فشل التصدير'); }
   };
   return (
     <View testID="rc-level-sheet">
       <View style={[rc.card, { padding: 14, flexDirection: 'row-reverse', alignItems: 'center', gap: 10, flexWrap: 'wrap' }]}>
         <TouchableOpacity onPress={onBack} testID="rc-level-back-btn"><Ionicons name="arrow-forward" size={22} color="#2962ff" /></TouchableOpacity>
-        <Text style={{ fontSize: 18, fontWeight: '800', color: '#1a2540' }}>كشف نتيجة الدور الأول · {departmentName} · المستوى {level}</Text>
+        <Text style={{ fontSize: 18, fontWeight: '800', color: '#1a2540' }}>كشف نتيجة {ROUND_AR[round]} · {departmentName} · المستوى {level}</Text>
         <View style={{ flex: 1 }} />
-        {canImport && <Btn icon="cloud-upload-outline" label="رفع التراكمي السابق" color="#0f766e" onPress={() => setImp(true)} testID="rc-prev-open-btn" />}
-        <Btn icon="download-outline" label="تصدير Excel" color="#475569" outline onPress={() => exportX('xlsx')} testID="rc-level-export-btn" />
-        <Btn icon="document-outline" label="تصدير PDF" color="#b91c1c" outline onPress={() => exportX('pdf')} testID="rc-level-export-pdf-btn" />
+        {canImport && round === 'first' && <Btn icon="cloud-upload-outline" label="رفع التراكمي السابق" color="#0f766e" onPress={() => setImp(true)} testID="rc-prev-open-btn" />}
+        <Btn icon="download-outline" label="تصدير النتيجة Excel" color="#475569" outline onPress={() => exportX('xlsx')} testID="rc-level-export-btn" />
+        <Btn icon="document-outline" label="تصدير النتيجة PDF" color="#b91c1c" outline onPress={() => exportX('pdf')} testID="rc-level-export-pdf-btn" />
       </View>
+      {children}
       {!!err && <Text style={{ color: '#c62828', textAlign: 'right', marginBottom: 8 }} testID="rc-level-error">{err}</Text>}
-      {!!d?.excluded?.length && <Excluded items={d.excluded} />}
+      {round === 'first' && !!d?.excluded?.length && <Excluded items={d.excluded} />}
       {!!d?.missing_credits.length && <Text style={{ color: '#ef6c00', textAlign: 'right', marginBottom: 8 }} testID="rc-level-credits-warn">مقررات بلا وحدات دراسية مسجلة (تُحسب 0): {d.missing_credits.join('، ')}</Text>}
-      {!d ? <ActivityIndicator style={{ marginTop: 20 }} /> : (
+      {!d ? <ActivityIndicator style={{ marginTop: 20 }} /> : !d.rows.length ? <Text style={{ textAlign: 'center', color: '#94a3b8', marginVertical: 30 }} testID="rc-level-empty">{EMPTY[round]}</Text> : (
         <View style={[rc.card, { overflow: 'hidden' }]}>
           <ScrollBox testID="rc-level-table">
             <table style={T.table}>
@@ -122,7 +127,7 @@ export const RcLevelSheet = ({ departmentId, departmentName, level, semesterId, 
                     {r.cells.map((c, j) => (
                       <React.Fragment key={j}>
                         <td style={{ ...T.c, color: '#c2410c', fontWeight: 800 }}>{!c || c.state === 'pending' ? '' : n(c.points)}</td>
-                        <td style={{ ...T.c, fontWeight: 800, color: c?.state === 'second' ? '#c62828' : '#1a2540' }}>{c?.letter || ''}</td>
+                        <td style={{ ...T.c, fontWeight: 800, color: c && c.state !== 'pass' ? '#c62828' : '#1a2540' }}>{c?.letter || ''}</td>
                         <td style={T.c}>{!c || c.state === 'pending' ? '' : n(c.weighted)}</td>
                       </React.Fragment>
                     ))}
@@ -139,7 +144,7 @@ export const RcLevelSheet = ({ departmentId, departmentName, level, semesterId, 
           </ScrollBox>
         </View>
       )}
-      <Text style={{ fontSize: 11.5, color: '#64748b', textAlign: 'right' }}>المعدل بالنقاط = المجموع ÷ 20 · أ ≥ 4.5 · ب ≥ 4 · ج ≥ 3.25 · د ≥ 2.5 · هـ أقل · من بقي له مقرر في الدور الثاني يظهر «دور ثان» مكان المعدل. التراكمي السابق من الملف المرفوع، وإلا من الفصول المعتمدة في النظام.</Text>
+      <Text style={{ fontSize: 11.5, color: '#64748b', textAlign: 'right' }}>المعدل بالنقاط = المجموع ÷ 20 · أ ≥ 4.5 · ب ≥ 4 · ج ≥ 3.25 · د ≥ 2.5 · هـ أقل · {round === 'first' ? 'من بقي له مقرر في الدور الثاني يظهر «دور ثان» مكان المعدل، ومن تجاوز حد الغياب «فصل» أو «إعادة».' : round === 'second' ? 'يظهر هنا من له مقرر في الدور الثاني فقط، مع نقاط مقرراته الناجحة من الدور الأول ونتيجة الدور الثاني. من رسب وله قرار مجلس يظهر «تصفية».' : 'يظهر هنا من له مقرر في دور التصفية فقط.'} التراكمي السابق من الملف المرفوع، وإلا من الفصول المعتمدة في النظام.</Text>
       {imp && <PrevImport params={params} onClose={() => setImp(false)} onDone={load} />}
     </View>
   );

@@ -101,9 +101,9 @@ const ImportModal = ({ params, onClose, onDone }: { params: any; onClose: () => 
 
 const ROUND_AR: Record<string, string> = { coursework: 'السعي', first: 'الدور الأول', second: 'الدور الثاني', exc: 'التصفية' };
 
-export const RcEntrySheet = ({ departmentId, departmentName, level, semesterId, perms, onBack, onPublish, onAbsence }: {
+export const RcEntrySheet = ({ departmentId, departmentName, level, semesterId, perms, onBack, onWorkflow, onAbsence }: {
   departmentId: string; departmentName: string; level: string; semesterId: string; perms: { cw: boolean; exams: boolean }; onBack: () => void;
-  onPublish?: () => void; onAbsence: () => void;
+  onWorkflow: () => void; onAbsence: () => void;
 }) => {
   const [tick, setTick] = useState(0);
   const [d, setD] = useState<Data | null>(null);
@@ -159,7 +159,7 @@ export const RcEntrySheet = ({ departmentId, departmentName, level, semesterId, 
         {(perms.cw || perms.exams) && <Btn icon="cloud-upload-outline" label="استيراد من Excel" color="#0f766e" onPress={() => setImp(true)} testID="rc-es-import-open-btn" />}
         <Btn icon="download-outline" label="تصدير Excel" color="#475569" outline onPress={exportX} testID="rc-es-export-btn" />
       </View>
-      <RcApprovalBar departmentId={departmentId} level={level} semesterId={semesterId} tick={tick} onChanged={load} onPublish={onPublish} onExport={exportRound} onAbsence={onAbsence} />
+      <RcApprovalBar tab="entry" departmentId={departmentId} level={level} semesterId={semesterId} tick={tick} onChanged={() => { load(); onWorkflow(); }} onExport={exportRound} onAbsence={onAbsence} />
       {!!d && (
         <View style={[rc.card, { padding: 10, flexDirection: 'row-reverse', alignItems: 'center', gap: 10, flexWrap: 'wrap' }]}>
           <select style={sel} value={course} onChange={(e) => setCourse(e.target.value)} data-testid="rc-es-course-filter">

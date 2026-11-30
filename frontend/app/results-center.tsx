@@ -7,13 +7,14 @@ import { ResultsNav, useResultsGo } from '../src/components/results/ResultsNav';
 import api from '../src/services/api';
 import { useAcademicScope } from '../src/hooks/useAcademicScope';
 import { useAuth } from '../src/contexts/AuthContext';
-import { PickerField, Opt, Fac, facultyMeta } from '../src/components/results/resultsUi';
+import { PickerField, Opt, Fac, facultyMeta, downloadBlob } from '../src/components/results/resultsUi';
 import { RcSheet } from '../src/components/rc/RcSheet';
 import { RcSettingsModal } from '../src/components/rc/RcSettingsModal';
 import { RcPublishModal } from '../src/components/rc/RcPublishModal';
 import { RcLevelSheet } from '../src/components/rc/RcLevelSheet';
 import { RcEntrySheet } from '../src/components/rc/RcEntrySheet';
-import { RcStepper } from '../src/components/rc/RcWorkflow';
+import { RcStepper, RcApprovalBar } from '../src/components/rc/RcWorkflow';
+import { RcEligibility } from '../src/components/rc/RcEligibility';
 import { Badge } from '../src/components/rc/rcUi';
 import { RcStudentLookup } from '../src/components/rc/RcStudentLookup';
 
@@ -56,8 +57,13 @@ export default function ResultsCenterPage() {
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState('');
   const open = qp.view === 'course' && qp.course ? String(qp.course) : null;
-  const levelView = qp.view === 'level';
-  const entryView = qp.view === 'entry';
+  const TABS = ['elig', 'entry', 'first', 'second', 'exc', 'final'];
+  const tab = qp.view === 'level' ? 'first' : TABS.includes(String(qp.view)) ? String(qp.view) : '';
+  const ready = !!(f.department_id && f.level && f.semester_id);
+  const levelView = !!tab && ready;
+  const [wfTick, setWfTick] = useState(0);
+  const bump = () => setWfTick((x) => x + 1);
+  const TAB_AR: Record<string, string> = { elig: 'الحضور والأهلية', entry: 'السعي والأدوار', first: 'الدور الأول', second: 'الدور الثاني', exc: 'التصفية', final: 'الإقفال والنقل' };
   const [openFac, setOpenFac] = useState('');
   const [lookup, setLookup] = useState(false);
   const [pubCtx, setPubCtx] = useState<{ department_id: string; level: string; semester_id: string; preselect?: string } | null>(null);
@@ -67,6 +73,7 @@ export default function ResultsCenterPage() {
   const [size, setSize] = useState(12);
   const [page, setPage] = useState(1);
   const [modal, setModal] = useState<'' | 'settings' | 'publish'>('');
+  const setTab = (k: string) => router.setParams({ view: k || undefined, course: undefined } as any);
   const openAbsence = () => router.push({ pathname: '/report-absence-summary', params: { faculty: f.faculty_id || departments.find((d) => d.id === f.department_id)?.faculty_id || '', department_id: f.department_id, level: f.level, semester_id: f.semester_id } } as any);
 
   useEffect(() => {
@@ -89,6 +96,10 @@ export default function ResultsCenterPage() {
     } catch (e: any) { setErr(e?.response?.data?.detail || 'تعذر جلب المقررات'); } finally { setLoading(false); }
   }, [f]);
   useEffect(() => { if (!open) load(); }, [f, open]);
+  const exportRound = async (round: string, fmt: 'xlsx' | 'pdf') => {
+    const RN: Record<string, string> = { coursework: 'السعي', first: 'الدور الأول', second: 'الدور الثاني', exc: 'التصفية' };
+    try { downloadBlob((await api.get('/rc/entry-sheet/export', { params: { department_id: f.department_id, level: f.level, semester_id: f.semester_id, round, fmt }, responseType: 'blob' })).data, `درجات ${RN[round]} - م${f.level}.${fmt}`); } catch { setErr('فشل التصدير'); }
+  };
 
   const myFacs = filterFaculties(faculties) as Fac[];
   const myDeps = filterDepartments(departments).filter((d) => !f.faculty_id || d.faculty_id === f.faculty_id);
@@ -108,7 +119,7 @@ export default function ResultsCenterPage() {
         <View dataSet={{ responsive: 'page-header' }} style={st.pageHeader}>
           <View style={{ alignItems: 'flex-end' }}>
             <Text dataSet={{ responsive: 'page-title' }} style={st.pageTitle}>مركز النتائج</Text>
-            <ResultsNav current="/results-center" crumbs={open || levelView || entryView ? [{ label: 'مركز النتائج', onPress: toList }, { label: entryView ? 'كشف رصد المستوى' : levelView ? 'كشف الدور الأول للمستوى' : 'كشف المقرر' }] : [{ label: 'مركز النتائج' }]} />
+            <ResultsNav current="/results-center" crumbs={open || levelView ? [{ label: 'مركز النتائج', onPress: toList }, { label: levelView ? TAB_AR[tab] : 'كشف المقرر' }] : [{ label: 'مركز النتائج' }]} />
           </View>
           <View dataSet={{ responsive: 'page-header-actions' }} style={st.actions}>
             {!!facId && (
@@ -116,30 +127,23 @@ export default function ResultsCenterPage() {
                 <Ionicons name="settings-outline" size={16} color="#1a2540" /><Text style={[st.hBtnTxt, { color: '#1a2540' }]}>إعدادات اللائحة</Text>
               </TouchableOpacity>
             )}
-            {!open && !levelView && !entryView && (
-              <TouchableOpacity style={[st.hBtn, { backgroundColor: f.department_id && f.level && f.semester_id ? '#7c3aed' : '#94a3b8' }]} testID="rc-entry-open-btn"
-                onPress={() => (f.department_id && f.level && f.semester_id ? openView({ view: 'entry' }) : setErr('اختر القسم والمستوى والفصل أولاً لفتح كشف رصد المستوى'))}>
-                <Ionicons name="create-outline" size={16} color="#fff" /><Text style={st.hBtnTxt}>كشف رصد المستوى</Text>
-              </TouchableOpacity>
-            )}
-            {!open && !levelView && !entryView && (
-              <TouchableOpacity style={[st.hBtn, { backgroundColor: f.department_id && f.level && f.semester_id ? '#1565c0' : '#94a3b8' }]} testID="rc-level-open-btn"
-                onPress={() => (f.department_id && f.level && f.semester_id ? openView({ view: 'level' }) : setErr('اختر القسم والمستوى والفصل أولاً لعرض كشف الدور الأول'))}>
-                <Ionicons name="grid-outline" size={16} color="#fff" /><Text style={st.hBtnTxt}>كشف الدور الأول للمستوى</Text>
-              </TouchableOpacity>
-            )}
           </View>
         </View>
 
-        {entryView ? <RcEntrySheet departmentId={f.department_id} departmentName={departments.find((d) => d.id === f.department_id)?.name || ''} level={f.level}
-          semesterId={f.semester_id} perms={perms} onBack={toList} onAbsence={openAbsence}
+        {!open && ready && <RcStepper departmentId={f.department_id} level={f.level} semesterId={f.semester_id} tab={levelView ? tab : ''} onOpen={setTab} tick={wfTick} />}
+        {levelView && tab === 'elig' ? <RcEligibility departmentId={f.department_id} level={f.level} semesterId={f.semester_id} onChanged={bump} onOpenFull={openAbsence} />
+        : levelView && tab === 'entry' ? <RcEntrySheet departmentId={f.department_id} departmentName={departments.find((d) => d.id === f.department_id)?.name || ''} level={f.level}
+          semesterId={f.semester_id} perms={perms} onBack={toList} onAbsence={() => setTab('elig')} onWorkflow={bump} />
+        : levelView && tab === 'final' ? <RcApprovalBar tab="final" departmentId={f.department_id} level={f.level} semesterId={f.semester_id} tick={wfTick} onChanged={bump}
           onPublish={canApprove ? () => setPubCtx({ department_id: f.department_id, level: f.level, semester_id: f.semester_id }) : undefined} />
-        : levelView ? <RcLevelSheet departmentId={f.department_id} departmentName={departments.find((d) => d.id === f.department_id)?.name || ''} level={f.level}
-          semesterId={f.semester_id} canImport={hasPermission('rc_approve')} onBack={toList} />
+        : levelView ? <RcLevelSheet key={tab} round={tab as any} departmentId={f.department_id} departmentName={departments.find((d) => d.id === f.department_id)?.name || ''} level={f.level}
+          semesterId={f.semester_id} canImport={hasPermission('rc_approve')} onBack={toList}>
+            <RcApprovalBar tab={tab as any} departmentId={f.department_id} level={f.level} semesterId={f.semester_id} tick={wfTick} onChanged={bump} onExport={(r, fmt) => exportRound(r, fmt)} />
+          </RcLevelSheet>
         : open ? <RcSheet courseId={open} perms={perms} onPublish={canApprove ? (c) => setPubCtx({ department_id: c.department_id, level: String(c.level ?? ''), semester_id: c.semester_id, preselect: c.id }) : undefined} onBack={() => { setOpenFac(''); toList(); }} onFaculty={setOpenFac} /> : (
           <>
             {!(f.department_id && f.level && f.semester_id) && <View style={st.flow} testID="rc-flow">
-              {['محصلة الغياب', 'السعي', 'الدور الأول', 'الدور الثاني', 'التصفية', 'الإقفال والنقل'].map((x, i, a) => (
+              {['الحضور والأهلية', 'السعي والأدوار', 'الدور الأول', 'الدور الثاني', 'التصفية', 'الإقفال والنقل'].map((x, i, a) => (
                 <View key={x} style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 6 }}>
                   <View style={st.flowDot}><Text style={{ color: '#fff', fontWeight: '800', fontSize: 12 }}>{i + 1}</Text></View>
                   <Text style={{ color: '#1a2540', fontWeight: '700', fontSize: 12.5 }}>{x}</Text>
@@ -155,8 +159,6 @@ export default function ResultsCenterPage() {
                 <PickerField label="الفصل الدراسي" options={sems} value={f.semester_id} onChange={(v) => setF({ ...f, semester_id: v })} testID="rc-flt-semester" noPlaceholder={sems.length > 0} maxWidth={240} />
               </View>
             </View>
-            {!!(f.department_id && f.level && f.semester_id) && <RcStepper departmentId={f.department_id} level={f.level} semesterId={f.semester_id}
-              onOpen={(k) => (k === 'absence' ? openAbsence() : openView({ view: 'entry' }))} />}
             <View style={st.toolRow}>
               <View style={st.search}>
                 <Ionicons name="search" size={16} color="#8a95a8" />

@@ -762,13 +762,57 @@ async def _prev_from_system(db, sids: list, level: int, term: Optional[int]) -> 
     return out
 
 
-async def _level_sheet(db, user: dict, department_id: str, level: int, semester_id: str) -> dict:
+LEVEL_ROUNDS = ("first", "second", "exc")
+
+
+def _lcell(r: dict, u: float, rnd: str) -> dict:
+    def ok(t):
+        pt = E.points(t)
+        return {"points": pt, "letter": E.points_letter(pt), "weighted": round(pt * u, 2), "units": u, "state": "pass"}
+    out = lambda st, lt=None: {"points": None, "letter": lt, "weighted": None, "units": u, "state": st}
+    if r.get("att_outcome") in ("repeat", "dismiss") and not r.get("att_ok"):
+        return out("blocked", "فصل" if r["att_outcome"] == "dismiss" else "إعادة")
+    if r["pass1"]:
+        return ok(r["total1"])
+    if not r["in_second"]:
+        return out("pending")
+    if rnd == "first":
+        return out("second", "هـ")
+    if r["pass2"]:
+        return ok(r["final2"])
+    if r["pass2"] is None:
+        return out("pending")
+    if not r["in_exc"]:
+        return out("failed", "راسب")
+    if rnd == "second":
+        return out("exc", "تصفية")
+    if r["pass3"]:
+        return ok(r["final3"])
+    return out("pending") if r["pass3"] is None else out("failed", "راسب")
+
+
+def _llabel(cells: list):
+    sts = {c["state"] for c in cells}
+    if "pending" in sts:
+        return "غير مكتمل"
+    if "blocked" in sts:
+        return "فصل" if any(c["letter"] == "فصل" for c in cells) else "إعادة"
+    for k, lb in (("second", "دور ثان"), ("exc", "تصفية"), ("failed", "راسب")):
+        if k in sts:
+            return lb
+    return None
+
+
+async def _level_sheet(db, user: dict, department_id: str, level: int, semester_id: str, rnd: str = "first") -> dict:
+    if rnd not in LEVEL_ROUNDS:
+        raise HTTPException(status_code=400, detail="دور غير معروف")
     _, sheets = await _collect(db, user, department_id, level, semester_id)
     sem = await db.semesters.find_one({"_id": ObjectId(semester_id)}, {"term": 1}) if ObjectId.is_valid(semester_id) else None
     term = (sem or {}).get("term")
     courses = [{"id": s["course"]["id"], "name": s["course"]["name"], "credits": s["credits"]} for s in sheets]
     per: dict = {}
     others: dict = {}
+    inr: set = set()
     for i, s in enumerate(sheets):
         try:
             u = float(s["credits"] or 0)
@@ -780,14 +824,11 @@ async def _level_sheet(db, user: dict, department_id: str, level: int, semester_
                 o["courses"].append(s["course"]["name"])
                 continue
             p = per.setdefault(r["student_db_id"], {"student_db_id": r["student_db_id"], "name": r["name"], "reg_no": r["reg_no"], "cells": [None] * len(sheets)})
-            if r["pass1"]:
-                pt = E.points(r["total1"])
-                cell = {"points": pt, "letter": E.points_letter(pt), "weighted": round(pt * u, 2), "units": u, "state": "pass"}
-            elif r["in_second"]:
-                cell = {"points": None, "letter": "هـ", "weighted": None, "units": u, "state": "second"}
-            else:
-                cell = {"points": None, "letter": None, "weighted": None, "units": u, "state": "pending"}
-            p["cells"][i] = cell
+            if (rnd == "second" and r["in_second"]) or (rnd == "exc" and r["in_exc"]):
+                inr.add(r["student_db_id"])
+            p["cells"][i] = _lcell(r, u, rnd)
+    if rnd != "first":
+        per = {k: v for k, v in per.items() if k in inr}
     sids = list(per)
     base = {b["student_db_id"]: b async for b in db.rc_prev_totals.find({"semester_id": semester_id, "student_db_id": {"$in": sids}})}
     sysprev = await _prev_from_system(db, [x for x in sids if x not in base], level, term)
@@ -795,16 +836,14 @@ async def _level_sheet(db, user: dict, department_id: str, level: int, semester_
     for sid, p in per.items():
         cells = [c for c in p["cells"] if c]
         units = round(sum(c["units"] for c in cells), 2)
-        second = any(c["state"] == "second" for c in cells)
-        pending = any(c["state"] == "pending" for c in cells)
-        spts = None if second or pending else round(sum(c["weighted"] for c in cells), 2)
+        label = _llabel(cells)
+        spts = None if label else round(sum(c["weighted"] for c in cells), 2)
         b = base.get(sid)
         prev = {"points": b["points"], "units": b["units"], "source": "excel"} if b else (
             {**{k: round(v, 2) for k, v in sysprev[sid].items()}, "source": "system"} if sid in sysprev else {"points": 0, "units": 0, "source": "none"})
         prev["gpa"] = round(prev["points"] / prev["units"], 2) if prev["units"] else None
         cu = round(prev["units"] + units, 2)
         cpts = round(prev["points"] + spts, 2) if spts is not None else None
-        label = "دور ثان" if second else ("غير مكتمل" if pending else None)
         rows.append({**p, "sem": {"points": spts, "units": units, "gpa": round(spts / units, 2) if spts is not None and units else None, "label": label},
                      "prev": prev, "cum": {"points": cpts, "units": cu, "gpa": round(cpts / cu, 2) if cpts is not None and cu else None, "label": label}})
     rows.sort(key=lambda x: x["name"])
@@ -812,26 +851,27 @@ async def _level_sheet(db, user: dict, department_id: str, level: int, semester_
 
 
 @router.get("/rc/level-sheet")
-async def level_sheet(department_id: str, level: int, semester_id: str, current_user: dict = Depends(get_current_user)):
+async def level_sheet(department_id: str, level: int, semester_id: str, round: str = "first", current_user: dict = Depends(get_current_user)):
     _view(current_user)
-    return await _level_sheet(get_db(), current_user, department_id, level, semester_id)
+    return await _level_sheet(get_db(), current_user, department_id, level, semester_id, round)
 
 
 @router.get("/rc/level-sheet/export")
-async def level_sheet_export(department_id: str, level: int, semester_id: str, fmt: str = "xlsx", current_user: dict = Depends(get_current_user)):
+async def level_sheet_export(department_id: str, level: int, semester_id: str, fmt: str = "xlsx", round: str = "first",
+                             current_user: dict = Depends(get_current_user)):
     from services import level_sheet_export as X
     _view(current_user)
     db = get_db()
-    d = await _level_sheet(db, current_user, department_id, level, semester_id)
+    d = await _level_sheet(db, current_user, department_id, level, semester_id, round)
     dep = await db.departments.find_one({"_id": ObjectId(department_id)}, {"name": 1, "faculty_id": 1}) if ObjectId.is_valid(department_id) else None
     fac = await db.faculties.find_one({"_id": ObjectId(dep["faculty_id"])}, {"name": 1}) if dep and ObjectId.is_valid(str(dep.get("faculty_id") or "")) else None
     sem = await db.semesters.find_one({"_id": ObjectId(semester_id)}, {"name": 1, "academic_year": 1}) if ObjectId.is_valid(semester_id) else None
-    title = X.title_of(level, ((dep or {}).get("name") or "").strip())
+    title = X.title_of(level, ((dep or {}).get("name") or "").strip(), round)
     sub = " · ".join(str(x).strip() for x in [(fac or {}).get("name"), (sem or {}).get("name"), (sem or {}).get("academic_year")] if x)
     if fmt == "pdf":
-        return StreamingResponse(X.to_pdf(d, title, sub), media_type="application/pdf", headers={"Content-Disposition": "attachment; filename=rc_level_first_round.pdf"})
+        return StreamingResponse(X.to_pdf(d, title, sub), media_type="application/pdf", headers={"Content-Disposition": f"attachment; filename=rc_level_{round}_round.pdf"})
     return StreamingResponse(X.to_xlsx(d, title, sub), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                             headers={"Content-Disposition": "attachment; filename=rc_level_first_round.xlsx"})
+                             headers={"Content-Disposition": f"attachment; filename=rc_level_{round}_round.xlsx"})
 
 
 @router.post("/rc/prev-totals/import")

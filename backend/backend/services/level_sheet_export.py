@@ -9,9 +9,12 @@ HEAD_ROWS = 4
 BROWN = "9C4A00"
 
 
-def title_of(level: int, dept: str) -> str:
+ROUND_AR = {"first": "الدور الأول", "second": "الدور الثاني", "exc": "دور التصفية"}
+
+
+def title_of(level: int, dept: str, rnd: str = "first") -> str:
     lv = LEVELS[level] if 0 < level < len(LEVELS) else str(level)
-    return f"المستوى {lv} تخصص ({dept}) الدور الأول"
+    return f"المستوى {lv} تخصص ({dept}) {ROUND_AR.get(rnd, ROUND_AR['first'])}"
 
 
 def _n(x):

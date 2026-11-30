@@ -57,30 +57,33 @@ const useWorkflow = (departmentId: string, level: string, semesterId: string, on
 
 const ready = (d: any, k: Stage) => d.courses.filter((c: any) => !c.stages[k].approved && !c.stages[k].ready).length;
 const firstReason = (d: any, k: Stage) => { const c = d.courses.find((x: any) => !x.stages[k].approved && x.stages[k].ready); return c ? `${c.name}: ${c.stages[k].ready}` : ''; };
+export type Tab = 'elig' | 'entry' | 'first' | 'second' | 'exc' | 'final';
+const TAB_STAGE: Record<string, Stage> = { entry: 'coursework', first: 'first', second: 'second', exc: 'exc' };
 const stepsOf = (d: any) => [
-  { k: 'absence', label: 'محصلة الغياب', done: d.absence.frozen, sub: d.absence.frozen ? (d.absence.published ? 'معتمدة · منشورة' : 'معتمدة') : 'غير معتمدة', next: 'اعتماد محصلة الغياب' },
-  ...STAGES.map(([k, label]) => ({ k, label, done: d.total > 0 && d.summary[k] === d.total, sub: `معتمد ${d.summary[k]}/${d.total}`, next: `رصد واعتماد ${label}` })),
+  { k: 'elig', label: 'الحضور والأهلية', done: d.absence.frozen, sub: d.absence.frozen ? (d.absence.published ? 'معتمدة · منشورة' : 'معتمدة') : 'غير معتمدة', next: 'اعتماد كشف الأهلية' },
+  ...([['entry', 'السعي والأدوار', 'coursework', 'رصد واعتماد السعي'], ['first', 'الدور الأول', 'first', 'اعتماد الدور الأول'], ['second', 'الدور الثاني', 'second', 'اعتماد الدور الثاني'],
+    ['exc', 'التصفية', 'exc', 'اعتماد التصفية']] as const).map(([k, label, sk, next]) => ({ k, label, done: d.total > 0 && d.summary[sk] === d.total, sub: `${k === 'entry' ? 'السعي ' : ''}معتمد ${d.summary[sk]}/${d.total}`, next })),
   { k: 'final', label: 'الإقفال والنقل', done: d.final_locked, sub: d.final_locked ? 'مقفل' : d.results_draft ? 'نُقلت النتائج' : 'غير مقفل', next: 'الإقفال النهائي ونقل النتائج' },
 ];
 
-const Step = ({ i, s, cur, onPress }: { i: number; s: any; cur: boolean; onPress: () => void }) => {
-  const color = s.done ? '#2e7d32' : cur ? '#1565c0' : '#64748b';
+const Step = ({ i, s, cur, next, onPress }: { i: number; s: any; cur: boolean; next?: boolean; onPress: () => void }) => {
+  const color = s.done ? '#2e7d32' : next ? '#1565c0' : '#64748b';
   return (
-    <TouchableOpacity onPress={onPress} style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 6, paddingVertical: 4, paddingHorizontal: 6, borderRadius: 8, backgroundColor: cur ? '#eff6ff' : 'transparent' }} testID={`rc-step-${s.k}`}>
-      <View style={{ width: 22, height: 22, borderRadius: 11, backgroundColor: s.done || cur ? color : '#fff', borderWidth: 1.5, borderColor: color, alignItems: 'center', justifyContent: 'center' }}>
-        {s.done ? <Ionicons name="checkmark" size={14} color="#fff" /> : <Text style={{ color: cur ? '#fff' : color, fontWeight: '800', fontSize: 11 }}>{i + 1}</Text>}
+    <TouchableOpacity onPress={onPress} style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 6, paddingVertical: 6, paddingHorizontal: 10, borderRadius: 10, backgroundColor: cur ? '#1a2540' : 'transparent' }} testID={`rc-step-${s.k}`}>
+      <View style={{ width: 22, height: 22, borderRadius: 11, backgroundColor: s.done || next ? color : '#fff', borderWidth: 1.5, borderColor: cur && !s.done && !next ? '#fff' : color, alignItems: 'center', justifyContent: 'center' }}>
+        {s.done ? <Ionicons name="checkmark" size={14} color="#fff" /> : <Text style={{ color: next ? '#fff' : cur ? '#fff' : color, fontWeight: '800', fontSize: 11 }}>{i + 1}</Text>}
       </View>
       <View>
-        <Text style={{ fontSize: 12.5, fontWeight: '800', color: s.done || cur ? '#1a2540' : '#64748b', textAlign: 'right' }}>{s.label}</Text>
-        <Text style={{ fontSize: 10.5, color, textAlign: 'right' }} testID={`rc-step-${s.k}-sub`}>{s.sub}</Text>
+        <Text style={{ fontSize: 12.5, fontWeight: '800', color: cur ? '#fff' : '#1a2540', textAlign: 'right' }}>{s.label}</Text>
+        <Text style={{ fontSize: 10.5, color: cur ? '#cbd5e1' : color, textAlign: 'right' }} testID={`rc-step-${s.k}-sub`}>{s.sub}</Text>
       </View>
     </TouchableOpacity>
   );
 };
 
-/** مركز النتائج: خط سير رفيع — كل خطوة تفتح صفحتها، وزر «الخطوة التالية» */
-export const RcStepper = ({ departmentId, level, semesterId, onOpen }: { departmentId: string; level: string; semesterId: string; onOpen: (step: string) => void }) => {
-  const { d, load } = useWorkflow(departmentId, level, semesterId);
+/** مركز النتائج: تبويبات المسار بالترتيب + «الخطوة التالية» */
+export const RcStepper = ({ departmentId, level, semesterId, tab, onOpen, tick = 0 }: { departmentId: string; level: string; semesterId: string; tab: string; onOpen: (k: string) => void; tick?: number }) => {
+  const { d, load } = useWorkflow(departmentId, level, semesterId, undefined, tick);
   useFocusEffect(useCallback(() => { load(); }, [load]));
   if (d === false) return null;
   if (!d) return <View style={[rc.card, { padding: 10 }]}><ActivityIndicator /></View>;
@@ -88,24 +91,29 @@ export const RcStepper = ({ departmentId, level, semesterId, onOpen }: { departm
   const ni = steps.findIndex((s) => !s.done);
   const nx = ni >= 0 ? steps[ni] : null;
   return (
-    <View style={[rc.card, { padding: 10, flexDirection: 'row-reverse', alignItems: 'center', gap: 4, flexWrap: 'wrap' }]} testID="rc-stepper">
+    <View style={[rc.card, { padding: 8, flexDirection: 'row-reverse', alignItems: 'center', gap: 2, flexWrap: 'wrap' }]} testID="rc-stepper">
+      <TouchableOpacity onPress={() => onOpen('')} style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 5, paddingVertical: 8, paddingHorizontal: 10, borderRadius: 10, backgroundColor: !tab ? '#1a2540' : '#f1f5f9' }} testID="rc-step-courses">
+        <Ionicons name="albums-outline" size={15} color={!tab ? '#fff' : '#1a2540'} /><Text style={{ fontSize: 12.5, fontWeight: '800', color: !tab ? '#fff' : '#1a2540' }}>المقررات</Text>
+      </TouchableOpacity>
+      <View style={{ width: 1, height: 26, backgroundColor: '#e2e8f0', marginHorizontal: 4 }} />
       {steps.map((s, i) => (
         <React.Fragment key={s.k}>
-          <Step i={i} s={s} cur={i === ni} onPress={() => onOpen(s.k)} />
+          <Step i={i} s={s} cur={tab === s.k} next={i === ni} onPress={() => onOpen(s.k)} />
           {i < steps.length - 1 && <Ionicons name="chevron-back" size={13} color="#cbd5e1" />}
         </React.Fragment>
       ))}
       <View style={{ flex: 1 }} />
-      {nx ? <Btn icon="arrow-back-circle" label={`الخطوة التالية: ${nx.next}`} color="#1565c0" onPress={() => onOpen(nx.k)} testID="rc-next-step-btn" />
+      {nx ? (nx.k !== tab ? <Btn icon="arrow-back-circle" label={`الخطوة التالية: ${nx.next}`} color="#1565c0" onPress={() => onOpen(nx.k)} testID="rc-next-step-btn" />
+        : <Badge text={`أنت في الخطوة التالية: ${nx.next}`} color="#1565c0" testID="rc-next-step-here" />)
         : <Badge text="اكتمل المسار" color="#2e7d32" testID="rc-next-step-done" />}
     </View>
   );
 };
 
-/** صفحة المحصلة: اعتماد/فك · نشر/إيقاف */
-export const RcAbsenceBar = ({ departmentId, level, semesterId, onBack }: { departmentId: string; level: string; semesterId: string; onBack?: () => void }) => {
+/** كشف الأهلية/المحصلة: اعتماد/فك · نشر/إيقاف */
+export const RcAbsenceBar = ({ departmentId, level, semesterId, onBack, onChanged }: { departmentId: string; level: string; semesterId: string; onBack?: () => void; onChanged?: () => void }) => {
   const { hasPermission: can } = useAuth();
-  const { d, msg, call } = useWorkflow(departmentId, level, semesterId);
+  const { d, msg, call } = useWorkflow(departmentId, level, semesterId, onChanged);
   if (!d) return null;
   const a = d.absence, fl = d.final_locked;
   return (
@@ -126,44 +134,48 @@ export const RcAbsenceBar = ({ departmentId, level, semesterId, onBack }: { depa
   );
 };
 
-/** كشف الرصد: شريط الاعتماد — زر الاعتماد يتفعّل عند وجود مقررات جاهزة غير معتمدة (بعد أي تحديث) */
-export const RcApprovalBar = ({ departmentId, level, semesterId, tick, onChanged, onPublish, onExport, onAbsence }: {
-  departmentId: string; level: string; semesterId: string; tick: number; onChanged: () => void; onPublish?: () => void;
-  onExport: (round: Stage, fmt: 'xlsx' | 'pdf') => void; onAbsence: () => void;
+const STAGE_AR: Record<Stage, string> = { coursework: 'السعي', first: 'الدور الأول', second: 'الدور الثاني', exc: 'التصفية' };
+
+/** شريط اعتماد تبويب واحد: السعي (في كشف الرصد) أو دور أو الإقفال والنقل */
+export const RcApprovalBar = ({ tab, departmentId, level, semesterId, tick = 0, onChanged, onPublish, onExport, onAbsence }: {
+  tab: Tab; departmentId: string; level: string; semesterId: string; tick?: number; onChanged: () => void; onPublish?: () => void;
+  onExport?: (round: Stage, fmt: 'xlsx' | 'pdf') => void; onAbsence?: () => void;
 }) => {
   const { hasPermission: can } = useAuth();
   const { d, msg, call, open, modal } = useWorkflow(departmentId, level, semesterId, onChanged, tick);
-  const [sel, setSel] = useState<string>('');
   if (d === false) return null;
   if (!d) return <View style={[rc.card, { padding: 10 }]}><ActivityIndicator /></View>;
-  const steps = stepsOf(d).slice(1);
-  const cur = sel || steps.find((s) => !s.done)?.k || 'final';
   const fl = d.final_locked;
-  const st = STAGES.find(([k]) => k === cur);
-  const n = st ? ready(d, st[0]) : 0;
-  const canA = st && (can('rc_approve_stages') || (st[0] === 'coursework' && can('rc_enter_coursework')));
-  const canR = st && (can('rc_reopen_stages') || (st[0] === 'coursework' && can('rc_unlock_coursework')));
+  const sk = TAB_STAGE[tab];
+  const label = sk && STAGE_AR[sk];
+  const n = sk ? ready(d, sk) : 0;
+  const canA = sk && (can('rc_approve_stages') || (sk === 'coursework' && can('rc_enter_coursework')));
+  const canR = sk && (can('rc_reopen_stages') || (sk === 'coursework' && can('rc_unlock_coursework')));
+  const all = sk && d.total > 0 && d.summary[sk] === d.total;
   return (
-    <View style={[rc.card, { padding: 10, gap: 8 }]} testID="rc-approval-bar">
-      {!d.absence.frozen && (
+    <View style={[rc.card, { padding: 10, gap: 8 }]} testID={`rc-approval-bar-${tab}`}>
+      {sk === 'coursework' && !d.absence.frozen && !!onAbsence && (
         <TouchableOpacity onPress={onAbsence} style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 6 }} testID="rc-ab-absence-warn">
           <Ionicons name="alert-circle" size={16} color="#ef6c00" />
-          <Text style={{ fontSize: 12, color: '#9a3412', fontWeight: '700', textAlign: 'right' }}>محصلة الغياب غير معتمدة — الأهلية تُحسب لحظياً. اعتمدها من صفحة المحصلة ←</Text>
+          <Text style={{ fontSize: 12, color: '#9a3412', fontWeight: '700', textAlign: 'right' }}>كشف الأهلية غير معتمد — الأهلية تُحسب لحظياً. اعتمده من تبويب «الحضور والأهلية» ←</Text>
         </TouchableOpacity>
       )}
-      <View style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
-        {steps.map((s, i) => <Step key={s.k} i={i + 1} s={s} cur={s.k === cur} onPress={() => setSel(s.k)} />)}
+      <View style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+        <Ionicons name={sk ? (all ? 'shield-checkmark' : 'shield-half-outline') : fl ? 'lock-closed' : 'lock-open-outline'} size={18} color={sk ? (all ? '#2e7d32' : '#ef6c00') : fl ? '#3730a3' : '#64748b'} />
+        <Text style={{ fontWeight: '800', color: '#1a2540' }} testID="rc-ab-state">
+          {sk ? `اعتماد ${label}: ${d.summary[sk]} من ${d.total} مقرر` : fl ? 'كشوف المستوى مقفلة نهائياً' : 'كشوف المستوى غير مقفلة'}
+        </Text>
         <View style={{ flex: 1 }} />
-        {st && !fl && canA && <Btn icon="checkmark-done-outline" label={n ? `اعتماد ${st[1]} (${n} مقرر جاهز)` : `اعتماد ${st[1]}`} color="#2e7d32" disabled={!n} onPress={() => open(st[0], st[1], 'approve')} testID="rc-ab-approve" />}
-        {st && !fl && canR && d.summary[st[0]] > 0 && <Btn icon="lock-open-outline" label="فتح" color="#ef6c00" outline onPress={() => open(st[0], st[1], 'reopen')} testID="rc-ab-reopen" />}
-        {st && <Btn icon="grid-outline" label={`Excel ${st[1]}`} color="#15803d" outline onPress={() => onExport(st[0], 'xlsx')} testID="rc-ab-export-xlsx" />}
-        {st && <Btn icon="document-outline" label={`PDF ${st[1]}`} color="#b91c1c" outline onPress={() => onExport(st[0], 'pdf')} testID="rc-ab-export-pdf" />}
-        {!st && can('rc_final_lock') && <Btn icon={fl ? 'lock-open-outline' : 'lock-closed'} label={fl ? 'فك الإقفال' : 'إقفال نهائي'} color={fl ? '#ef6c00' : '#3730a3'} outline={fl}
+        {sk && !fl && canA && <Btn icon="checkmark-done-outline" label={n ? `اعتماد ${label} (${n} مقرر جاهز)` : `اعتماد ${label}`} color="#2e7d32" disabled={!n} onPress={() => open(sk, label, 'approve')} testID="rc-ab-approve" />}
+        {sk && !fl && canR && d.summary[sk] > 0 && <Btn icon="lock-open-outline" label="فتح" color="#ef6c00" outline onPress={() => open(sk, label, 'reopen')} testID="rc-ab-reopen" />}
+        {sk && !!onExport && <Btn icon="grid-outline" label="Excel الدرجات" color="#15803d" outline onPress={() => onExport(sk, 'xlsx')} testID="rc-ab-export-xlsx" />}
+        {sk && !!onExport && <Btn icon="document-outline" label="PDF الدرجات" color="#b91c1c" outline onPress={() => onExport(sk, 'pdf')} testID="rc-ab-export-pdf" />}
+        {!sk && can('rc_final_lock') && <Btn icon={fl ? 'lock-open-outline' : 'lock-closed'} label={fl ? 'فك الإقفال' : 'إقفال نهائي'} color={fl ? '#ef6c00' : '#3730a3'} outline={fl}
           onPress={() => call('/rc/workflow/final-lock', { locked: !fl }, fl ? 'فك الإقفال النهائي؟' : 'إقفال كشوف المستوى نهائياً؟ لا رصد ولا تعديل ولا فتح مراحل بعده')} testID="rc-wf-final-btn" />}
-        {!st && !!onPublish && <Btn icon="checkmark-done-outline" label="اعتماد ونقل إلى النتائج" color="#2e7d32" onPress={onPublish} testID="rc-ab-publish" />}
+        {!sk && !!onPublish && <Btn icon="checkmark-done-outline" label="اعتماد ونقل إلى النتائج" color="#2e7d32" onPress={onPublish} testID="rc-ab-publish" />}
       </View>
-      {st && !fl && !n && d.summary[st[0]] < d.total && <Text style={{ fontSize: 11.5, color: '#64748b', textAlign: 'right' }} testID="rc-ab-hint">يتفعّل الاعتماد عند اكتمال رصد مقرر · بانتظار — {firstReason(d, st[0])}</Text>}
-      {!st && <Text style={{ fontSize: 11.5, color: '#64748b', textAlign: 'right' }}>النقل إلى «النتائج» يشترط اعتماد الدور الأول، ثم يُنشر للطلاب من سجل العمليات بعد كل دور</Text>}
+      {sk && !fl && !n && !all && <Text style={{ fontSize: 11.5, color: '#64748b', textAlign: 'right' }} testID="rc-ab-hint">يتفعّل الاعتماد عند اكتمال رصد مقرر · بانتظار — {firstReason(d, sk)}</Text>}
+      {!sk && <Text style={{ fontSize: 11.5, color: '#64748b', textAlign: 'right' }}>النقل إلى «النتائج» يشترط اعتماد الدور الأول، ثم يُنشر للطلاب من سجل العمليات بعد كل دور</Text>}
       <Msg m={msg} testID="rc-wf-msg" />
       {modal}
     </View>
