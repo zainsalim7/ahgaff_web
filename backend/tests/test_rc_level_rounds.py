@@ -95,8 +95,9 @@ def _r(**kw):
 
 def test_lcell_states():
     R = _rc()
-    assert R._lcell(_r(att_outcome="dismiss", att_ok=False), 3, "first")["letter"] == "فصل"
-    assert R._lcell(_r(att_outcome="repeat", att_ok=False), 3, "first")["letter"] == "إعادة"
+    assert R._lcell(_r(att_outcome="dismiss", att_ok=False), 3, "first")["letter"] == "هـ"
+    assert R._lcell(_r(att_outcome="dismiss", att_ok=False), 3, "first")["att"] == "dismiss"
+    assert R._lcell(_r(att_outcome="repeat", att_ok=False), 3, "first")["att"] == "repeat"
     assert R._lcell(_r(pass1=True, total1=80), 3, "first")["state"] == "pass"
     assert R._lcell(_r(), 3, "first")["state"] == "pending"
     assert R._lcell(_r(in_second=True), 3, "first")["state"] == "second"
@@ -109,13 +110,13 @@ def test_lcell_states():
 
 def test_llabel():
     R = _rc()
-    c = lambda st, lt=None: {"state": st, "letter": lt}
+    c = lambda st, att=None: {"state": st, "letter": "هـ", "att": att}
     assert R._llabel([c("pass")]) is None
     assert R._llabel([c("pass"), c("second")]) == "دور ثان"
-    assert R._llabel([c("blocked", "فصل")]) == "فصل"
-    assert R._llabel([c("blocked", "إعادة")]) == "إعادة"
+    assert R._llabel([c("blocked", "dismiss")]) == "فصل"
+    assert R._llabel([c("blocked", "repeat")]) == "إعادة"
     assert R._llabel([c("exc")]) == "تصفية"
     assert R._llabel([c("failed")]) == "راسب"
     assert R._llabel([c("pending")]) == "غير مكتمل"
     # priority observation: dismissed + pending -> what label?
-    print("dismiss+pending label:", R._llabel([c("blocked", "فصل"), c("pending")]))
+    print("dismiss+pending label:", R._llabel([c("blocked", "dismiss"), c("pending")]))

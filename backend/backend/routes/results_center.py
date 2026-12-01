@@ -776,7 +776,7 @@ def _lcell(r: dict, u: float, rnd: str) -> dict:
         return {"points": pt, "letter": E.points_letter(pt), "weighted": round(pt * u, 2), "units": u, "state": "pass"}
     out = lambda st, lt=None: {"points": None, "letter": lt, "weighted": None, "units": u, "state": st}
     if r.get("att_outcome") in ("repeat", "dismiss") and not r.get("att_ok"):
-        return out("blocked", "فصل" if r["att_outcome"] == "dismiss" else "إعادة")
+        return {**out("blocked", "هـ"), "att": r["att_outcome"]}
     if r["pass1"]:
         return ok(r["total1"])
     if not r["in_second"]:
@@ -788,18 +788,18 @@ def _lcell(r: dict, u: float, rnd: str) -> dict:
     if r["pass2"] is None:
         return out("pending")
     if not r["in_exc"]:
-        return out("failed", "راسب")
+        return out("failed", "هـ")
     if rnd == "second":
-        return out("exc", "تصفية")
+        return out("exc", "هـ")
     if r["pass3"]:
         return ok(r["final3"])
-    return out("pending") if r["pass3"] is None else out("failed", "راسب")
+    return out("pending") if r["pass3"] is None else out("failed", "هـ")
 
 
 def _llabel(cells: list):
     sts = {c["state"] for c in cells}
     if "blocked" in sts:
-        return "فصل" if any(c["letter"] == "فصل" for c in cells) else "إعادة"
+        return "فصل" if any(c.get("att") == "dismiss" for c in cells) else "إعادة"
     if "pending" in sts:
         return "غير مكتمل"
     for k, lb in (("second", "دور ثان"), ("exc", "تصفية"), ("failed", "راسب")):
