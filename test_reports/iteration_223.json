@@ -1,0 +1,34 @@
+{
+  "summary": "Tested the Summaries tab and the grace lab on the backend and frontend, using an isolated temp dataset: a TEST_ department and semester, 2 courses, 4 level-3 students and 1 level-2 guest, with rc_marks. Backend: 12/12 new API tests pass and the 6 existing unit tests pass. Covered: GET summaries (guest excluded, need/total_need/need_count/counts/note correct); simulate (validation 400s, scope filter, max_courses, overrides, only_changing, before/after counts, beneficiaries, marks_used, and no DB writes); apply (rc_marks.grace.first_exam is incremented while the raw first_exam stays unchanged, the course sheet result becomes ناجح, the batch is saved with its note, and the activity log entry rc_grace_apply is written); 400 when there is no beneficiary; 400 when the level is final-locked; undo (grace goes back to 0 and the status reverts); a second undo returns 404. Saeed and view_curr_user get 403 on GET, apply and undo. Level-sheet cells have grace:true and the UI shows the 'ر' marker. Frontend: everything requested works — the stepper chip opens the tab, the 7 status cards show correct counts and toggle the filter, maxneed/search/count/empty work, simulate shows beneficiaries 2 / used 7 / deltas pass 1←3 and second 3←1, editing an amount disables apply ('أعد المحاكاة أولاً بعد التعديل') until re-simulate, apply goes through the confirm dialog, cards refresh, the batch list appears, undo works, and there are no page errors. All temp data was deleted afterwards.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/rc/summaries/simulate and /grace", "issue": "A non-integer level (e.g. 'abc') causes int() to raise ValueError and returns 500 instead of 400."},
+      {"endpoint": "POST /api/rc/summaries/simulate and /grace (overrides)", "issue": "Override amounts have no upper bound. A 500 override was accepted: used=500, marks_used was inflated, and apply would store grace 500. The engine caps the effective mark at the field max, but the stored grace and the batch record would show 500. Clamp each override to field_max minus the raw mark, or reject it."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Summaries rows", "issues": ["When a course has grace and no remaining need, the chip reads 'TEST_مقرر أ:  · رأفة +2' (empty segment after the colon, then a leading ' · '). Drop the separator when need text is empty."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_rc_summaries_api.py", "/app/backend/tests/rc_grace_seed.py", "/app/backend/tests/test_rc_summaries.py", "/app/test_reports/pytest/rc_summaries_api.xml"],
+  "action_items": [
+    "Return 400 for an invalid level in simulate and apply_grace (wrap int() in try/except)",
+    "Clamp or validate override amounts (> 0 and <= field_max - raw mark)",
+    "Cosmetic: remove the empty ' · ' prefix in summary course chips when only grace is shown"
+  ],
+  "critical_code_review_comments": [
+    "apply_grace re-runs the simulation on the server, so a stale UI or a double submit cannot apply twice. Good.",
+    "undo uses $inc -amount, which leaves grace.{field}=0 keys behind. compute filters zeros, so this is harmless.",
+    "Activity logs from the test batches (rc_grace_apply/undo, entity_type rc_grace) remain in activity_logs. They are audit records and were left in place."
+  ],
+  "updated_files": ["/app/backend/tests/test_rc_summaries_api.py", "/app/backend/tests/rc_grace_seed.py"],
+  "success_rate": {"backend": "100% (18/18)", "frontend": "100%"},
+  "seed_data_creation": "Temp dataset created by tests/rc_grace_seed.py create and fully removed by its delete step: 10 rc_marks, 10 enrollments, 5 students, 2 courses, 3 rc_grace batches, 1 semester, 1 department. No real data was touched.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "To rerun: set -a; . /app/backend/.env; . /app/frontend/.env; set +a; python3 tests/rc_grace_seed.py create; pytest tests/test_rc_summaries_api.py -p no:xdist -o addopts=''; python3 tests/rc_grace_seed.py delete. The ids are kept in /tmp/rc_grace_seed_ids.json, and the API test skips if that file is missing. UI login: set localStorage token and user; accept dialogs with asyncio.ensure_future(d.accept())."
+}

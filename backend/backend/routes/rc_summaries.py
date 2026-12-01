@@ -59,6 +59,13 @@ async def _students(db, user, dep: str, level: int, sem: str) -> tuple:
     return sheets, sorted(per.values(), key=lambda x: x["name"])
 
 
+def _base(data: dict) -> tuple:
+    try:
+        return data.get("department_id") or "", data.get("semester_id") or "", int(data.get("level") or 0)
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="مستوى غير صالح")
+
+
 def _public(p: dict) -> dict:
     return {**{k: v for k, v in p.items() if k != "courses"}, "status_ar": STATUS_AR[p["status"]],
             "courses": [{k: v for k, v in c.items() if k != "_ctx"} for c in p["courses"]],
@@ -103,6 +110,9 @@ def _simulate(rows: list, data: dict) -> list:
                 amt = round(float(amt), 2)
             except (TypeError, ValueError):
                 amt = c["need"]["amount"]
+            cfg_c, r_c = c["_ctx"]
+            room = E.field_max(c["need"]["field"], cfg_c) - ((r_c.get(c["need"]["field"]) or 0) + (c["grace"].get(c["need"]["field"]) or 0))
+            amt = min(amt, round(room, 2))
             if amt <= 0:
                 skipped.append({"name": c["name"], "reason": "مستبعد يدوياً"})
             elif c["need"]["amount"] > grace and key not in ov:
@@ -138,8 +148,7 @@ def _simulate(rows: list, data: dict) -> list:
 async def simulate(data: dict = Body(...), current_user: dict = Depends(get_current_user)):
     """معاينة فقط — لا تغيّر أي درجة"""
     _view(current_user)
-    dep, sem = data.get("department_id") or "", data.get("semester_id") or ""
-    level = int(data.get("level") or 0)
+    dep, sem, level = _base(data)
     _, rows = await _students(get_db(), current_user, dep, level, sem)
     sim = _simulate(rows, data)
     before = _counts(rows)
@@ -161,8 +170,7 @@ async def apply_grace(data: dict = Body(...), current_user: dict = Depends(get_c
     """اعتماد درجات الرأفة: تُضاف في خانة مستقلة (grace) ولا تمس الدرجة الأصلية — قابلة للتراجع"""
     _need(current_user, "rc_grace", "اعتماد درجات الرأفة")
     db = get_db()
-    dep, sem = data.get("department_id") or "", data.get("semester_id") or ""
-    level = int(data.get("level") or 0)
+    dep, sem, level = _base(data)
     if await _locked(db, dep, level, sem):
         raise HTTPException(status_code=400, detail="كشوف المستوى مقفلة نهائياً — فك الإقفال أولاً")
     _, rows = await _students(db, current_user, dep, level, sem)

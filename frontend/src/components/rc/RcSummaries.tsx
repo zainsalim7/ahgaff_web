@@ -24,8 +24,8 @@ const Row = ({ i, r }: { i: number; r: any }) => (
     <View style={{ flex: 4, flexDirection: 'row-reverse', flexWrap: 'wrap', gap: 4 }}>
       {r.courses.filter((c: any) => c.need || c.status === 'repeat' || c.status === 'dismiss' || Object.keys(c.grace || {}).length).map((c: any) => (
         <Text key={c.course_id} style={{ fontSize: 11.5, paddingHorizontal: 6, paddingVertical: 2, borderRadius: 6, backgroundColor: c.need ? '#fff7ed' : '#fef2f2', color: '#1a2540' }}>
-          {c.name}: {c.need ? `ينقصه ${c.need.amount} (${c.need.field_ar})` : c.status === 'dismiss' || c.status === 'repeat' ? `غياب ${c.att_pct ?? '—'}%` : ''}
-          {Object.keys(c.grace || {}).length ? ` · رأفة +${Object.values(c.grace).reduce((a: number, b: any) => a + Number(b || 0), 0)}` : ''}
+          {c.name}: {[c.need ? `ينقصه ${c.need.amount} (${c.need.field_ar})` : c.status === 'dismiss' || c.status === 'repeat' ? `غياب ${c.att_pct ?? '—'}%` : '',
+            Object.keys(c.grace || {}).length ? `رأفة +${Object.values(c.grace).reduce((a: number, b: any) => a + Number(b || 0), 0)}` : ''].filter(Boolean).join(' · ')}
         </Text>
       ))}
     </View>
