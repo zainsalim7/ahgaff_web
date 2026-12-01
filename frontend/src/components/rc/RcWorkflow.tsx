@@ -63,7 +63,7 @@ const stepsOf = (d: any) => [
   { k: 'elig', label: 'الحضور والأهلية', done: d.absence.frozen, sub: d.absence.frozen ? (d.absence.published ? 'معتمدة · منشورة' : 'معتمدة') : 'غير معتمدة', next: 'اعتماد كشف الأهلية' },
   ...([['entry', 'السعي والأدوار', 'coursework', 'رصد واعتماد السعي'], ['first', 'الدور الأول', 'first', 'اعتماد الدور الأول'], ['second', 'الدور الثاني', 'second', 'اعتماد الدور الثاني'],
     ['exc', 'التصفية', 'exc', 'اعتماد التصفية']] as const).map(([k, label, sk, next]) => ({ k, label, done: d.total > 0 && d.summary[sk] === d.total, sub: `${k === 'entry' ? 'السعي ' : ''}معتمد ${d.summary[sk]}/${d.total}`, next })),
-  { k: 'final', label: 'الإقفال والنقل', done: d.final_locked, sub: d.final_locked ? 'مقفل' : d.results_draft ? 'نُقلت النتائج' : 'غير مقفل', next: 'الإقفال النهائي ونقل النتائج' },
+  { k: 'final', label: 'الإقفال والنشر', done: d.final_locked, sub: d.final_locked ? 'مقفل' : d.results_draft ? 'نُشرت النتائج' : 'غير مقفل', next: 'الإقفال النهائي والنشر' },
 ];
 
 const Step = ({ i, s, cur, next, onPress }: { i: number; s: any; cur: boolean; next?: boolean; onPress: () => void }) => {
@@ -134,11 +134,36 @@ export const RcAbsenceBar = ({ departmentId, level, semesterId, onBack, onChange
   );
 };
 
+/** إيقاف/استئناف عرض نتائج القسم للطلاب */
+const PauseBtn = ({ departmentId, facultyId }: { departmentId: string; facultyId?: string }) => {
+  const { hasPermission: can } = useAuth();
+  const [p, setP] = useState<any>(undefined);
+  const load = useCallback(async () => {
+    try {
+      const items = (await api.get('/results/pauses')).data.items || [];
+      setP(items.find((x: any) => x.scope === 'all' || (x.scope === 'department' && x.scope_id === departmentId) || (x.scope === 'faculty' && !!facultyId && x.scope_id === facultyId)) || null);
+    } catch { setP(undefined); }
+  }, [departmentId, facultyId]);
+  useEffect(() => { load(); }, [load]);
+  if (p === undefined || !can('manage_results')) return null;
+  const toggle = async () => {
+    const body = p ? { scope: p.scope, scope_id: p.scope_id, paused: false } : { scope: 'department', scope_id: departmentId, paused: true };
+    if (!window.confirm(p ? `استئناف عرض النتائج للطلاب (${p.scope_name})؟` : 'إيقاف عرض نتائج هذا القسم للطلاب؟ لا يُحذف شيء')) return;
+    try { await api.post('/results/pauses', body); load(); } catch (e: any) { window.alert(e?.response?.data?.detail || 'تعذر التنفيذ'); }
+  };
+  return (
+    <>
+      {!!p && <Badge text={`العرض موقوف: ${p.scope_name}`} color="#c62828" testID="rc-pause-state" />}
+      {(!p || p.can_resume) && <Btn icon={p ? 'play-circle-outline' : 'pause-circle-outline'} label={p ? 'استئناف العرض' : 'إيقاف العرض'} color={p ? '#2e7d32' : '#c62828'} outline onPress={toggle} testID="rc-pause-btn" />}
+    </>
+  );
+};
+
 const STAGE_AR: Record<Stage, string> = { coursework: 'السعي', first: 'الدور الأول', second: 'الدور الثاني', exc: 'التصفية' };
 
 /** شريط اعتماد تبويب واحد: السعي (في كشف الرصد) أو دور أو الإقفال والنقل */
-export const RcApprovalBar = ({ tab, departmentId, level, semesterId, tick = 0, onChanged, onPublish, onExport, onAbsence }: {
-  tab: Tab; departmentId: string; level: string; semesterId: string; tick?: number; onChanged: () => void; onPublish?: () => void;
+export const RcApprovalBar = ({ tab, departmentId, level, semesterId, tick = 0, onChanged, onPublish, onExport, onAbsence, facultyId }: {
+  tab: Tab; facultyId?: string; departmentId: string; level: string; semesterId: string; tick?: number; onChanged: () => void; onPublish?: () => void;
   onExport?: (round: Stage, fmt: 'xlsx' | 'pdf') => void; onAbsence?: () => void;
 }) => {
   const { hasPermission: can } = useAuth();
@@ -172,10 +197,11 @@ export const RcApprovalBar = ({ tab, departmentId, level, semesterId, tick = 0, 
         {sk && !!onExport && <Btn icon="document-outline" label="PDF الدرجات" color="#b91c1c" outline onPress={() => onExport(sk, 'pdf')} testID="rc-ab-export-pdf" />}
         {!sk && can('rc_final_lock') && <Btn icon={fl ? 'lock-open-outline' : 'lock-closed'} label={fl ? 'فك الإقفال' : 'إقفال نهائي'} color={fl ? '#ef6c00' : '#3730a3'} outline={fl}
           onPress={() => call('/rc/workflow/final-lock', { locked: !fl }, fl ? 'فك الإقفال النهائي؟' : 'إقفال كشوف المستوى نهائياً؟ لا رصد ولا تعديل ولا فتح مراحل بعده')} testID="rc-wf-final-btn" />}
-        {!sk && !!onPublish && <Btn icon="checkmark-done-outline" label="اعتماد ونقل إلى النتائج" color="#2e7d32" onPress={onPublish} testID="rc-ab-publish" />}
+        {!sk && !!onPublish && <Btn icon="megaphone-outline" label="نشر للطلاب" color="#6d28d9" onPress={onPublish} testID="rc-ab-publish" />}
+        {!sk && <PauseBtn departmentId={departmentId} facultyId={facultyId} />}
       </View>
       {sk && !fl && !n && !all && <Text style={{ fontSize: 11.5, color: '#64748b', textAlign: 'right' }} testID="rc-ab-hint">يتفعّل الاعتماد عند اكتمال رصد مقرر · بانتظار — {firstReason(d, sk)}</Text>}
-      {!sk && <Text style={{ fontSize: 11.5, color: '#64748b', textAlign: 'right' }}>النقل إلى «النتائج» يشترط اعتماد الدور الأول، ثم يُنشر للطلاب من «النشر للطلاب» في صفحة النتائج بتحديد الكلية أو القسم أو المستوى</Text>}
+      {!sk && <Text style={{ fontSize: 11.5, color: '#64748b', textAlign: 'right' }}>«نشر للطلاب» ينشر مباشرة ما اعتُمد (يشترط اعتماد الدور الأول) — أعد النشر بعد اعتماد كل دور ليظهر الجديد. «إيقاف العرض» يخفي نتائج القسم كله عن الطلاب حتى تستأنفه.</Text>}
       <Msg m={msg} testID="rc-wf-msg" />
       {modal}
     </View>

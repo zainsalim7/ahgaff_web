@@ -20,7 +20,7 @@ import { RcStudentLookup } from '../src/components/rc/RcStudentLookup';
 
 type Dep = Opt & { faculty_id?: string };
 type Course = { id: string; name: string; code: string; level: number; section: string; department_id: string; department_name: string; students: number; coursework_entered: number; locked: boolean };
-type Sem = { id: string; name: string; term?: number; status?: string };
+type Sem = { id: string; name: string; term?: number; status?: string; academic_year?: string };
 
 const CourseCard = ({ c, onOpen }: { c: Course; onOpen: () => void }) => {
   const pct = c.students ? Math.round((c.coursework_entered / c.students) * 100) : 0;
@@ -63,7 +63,7 @@ export default function ResultsCenterPage() {
   const levelView = !!tab && ready;
   const [wfTick, setWfTick] = useState(0);
   const bump = () => setWfTick((x) => x + 1);
-  const TAB_AR: Record<string, string> = { elig: 'الحضور والأهلية', entry: 'السعي والأدوار', first: 'الدور الأول', second: 'الدور الثاني', exc: 'التصفية', final: 'الإقفال والنقل' };
+  const TAB_AR: Record<string, string> = { elig: 'الحضور والأهلية', entry: 'السعي والأدوار', first: 'الدور الأول', second: 'الدور الثاني', exc: 'التصفية', final: 'الإقفال والنشر' };
   const [openFac, setOpenFac] = useState('');
   const [lookup, setLookup] = useState(false);
   const [pubCtx, setPubCtx] = useState<{ department_id: string; level: string; semester_id: string; preselect?: string } | null>(null);
@@ -134,7 +134,7 @@ export default function ResultsCenterPage() {
         {levelView && tab === 'elig' ? <RcEligibility departmentId={f.department_id} level={f.level} semesterId={f.semester_id} onChanged={bump} onOpenFull={openAbsence} />
         : levelView && tab === 'entry' ? <RcEntrySheet departmentId={f.department_id} departmentName={departments.find((d) => d.id === f.department_id)?.name || ''} level={f.level}
           semesterId={f.semester_id} perms={perms} onBack={toList} onAbsence={() => setTab('elig')} onWorkflow={bump} />
-        : levelView && tab === 'final' ? <RcApprovalBar tab="final" departmentId={f.department_id} level={f.level} semesterId={f.semester_id} tick={wfTick} onChanged={bump}
+        : levelView && tab === 'final' ? <RcApprovalBar tab="final" facultyId={departments.find((d) => d.id === f.department_id)?.faculty_id} departmentId={f.department_id} level={f.level} semesterId={f.semester_id} tick={wfTick} onChanged={bump}
           onPublish={canApprove ? () => setPubCtx({ department_id: f.department_id, level: f.level, semester_id: f.semester_id }) : undefined} />
         : levelView ? <RcLevelSheet key={tab} round={tab as any} departmentId={f.department_id} departmentName={departments.find((d) => d.id === f.department_id)?.name || ''} level={f.level}
           semesterId={f.semester_id} canImport={hasPermission('rc_approve')} onBack={toList}>
@@ -143,7 +143,7 @@ export default function ResultsCenterPage() {
         : open ? <RcSheet courseId={open} perms={perms} onEntry={(c) => router.setParams({ view: 'entry', course: undefined, department_id: c.department_id, level: String(c.level ?? ''), semester_id: c.semester_id } as any)} onBack={() => { setOpenFac(''); toList(); }} onFaculty={setOpenFac} /> : (
           <>
             {!(f.department_id && f.level && f.semester_id) && <View style={st.flow} testID="rc-flow">
-              {['الحضور والأهلية', 'السعي والأدوار', 'الدور الأول', 'الدور الثاني', 'التصفية', 'الإقفال والنقل'].map((x, i, a) => (
+              {['الحضور والأهلية', 'السعي والأدوار', 'الدور الأول', 'الدور الثاني', 'التصفية', 'الإقفال والنشر'].map((x, i, a) => (
                 <View key={x} style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 6 }}>
                   <View style={st.flowDot}><Text style={{ color: '#fff', fontWeight: '800', fontSize: 12 }}>{i + 1}</Text></View>
                   <Text style={{ color: '#1a2540', fontWeight: '700', fontSize: 12.5 }}>{x}</Text>
@@ -196,7 +196,7 @@ export default function ResultsCenterPage() {
       </ScrollView>
       {modal === 'settings' && !!facId && <RcSettingsModal facultyId={facId} facultyName={faculties.find((x) => x.id === facId)?.name || ''} canEdit={canSettings} onClose={() => setModal('')} onSaved={() => {}} />}
       {!!pubCtx && <RcPublishModal departmentId={pubCtx.department_id} departmentName={departments.find((d) => d.id === pubCtx.department_id)?.name || ''} level={pubCtx.level}
-        semesterId={pubCtx.semester_id} preselect={pubCtx.preselect} defaultTerm={String(sems.find((x) => x.id === pubCtx.semester_id)?.term || sem?.term || '')} years={years} onClose={() => setPubCtx(null)} />}
+        semesterId={pubCtx.semester_id} preselect={pubCtx.preselect} defaultTerm={String(sems.find((x) => x.id === pubCtx.semester_id)?.term || sem?.term || '')} years={years} semYear={sems.find((x) => x.id === pubCtx.semester_id)?.academic_year} onDone={bump} onClose={() => setPubCtx(null)} />}
     </SafeAreaView>
   );
 }
