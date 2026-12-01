@@ -773,7 +773,7 @@ LEVEL_ROUNDS = ("first", "second", "exc")
 def _lcell(r: dict, u: float, rnd: str) -> dict:
     def ok(t):
         pt = E.points(t)
-        return {"points": pt, "letter": E.points_letter(pt), "weighted": round(pt * u, 2), "units": u, "state": "pass"}
+        return {"points": pt, "letter": E.points_letter(pt), "weighted": round(pt * u, 2), "units": u, "state": "pass", "grace": bool(r.get("grace"))}
     out = lambda st, lt=None: {"points": None, "letter": lt, "weighted": None, "units": u, "state": st}
     if r.get("att_outcome") in ("repeat", "dismiss") and not r.get("att_ok"):
         return {**out("blocked", "هـ"), "att": r["att_outcome"]}

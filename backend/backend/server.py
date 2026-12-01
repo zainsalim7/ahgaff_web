@@ -261,6 +261,7 @@ from routes.hr_contracts import router as hr_contracts_router
 from routes.hr_contracts_work import router as hr_contracts_work_router
 from routes.rc_level_entry import router as rc_level_entry_router
 from routes.rc_workflow import router as rc_workflow_router
+from routes.rc_summaries import router as rc_summaries_router
 from routes.hr_letters import router as hr_letters_router, public_router as hr_letters_public_router
 from routes.hr_profile_requests import router as hr_profile_requests_router
 from routes.hr_locations import router as hr_locations_router
@@ -20055,6 +20056,7 @@ app.include_router(hr_contracts_router, prefix="/api")
 app.include_router(hr_contracts_work_router, prefix="/api")
 app.include_router(rc_level_entry_router, prefix="/api")
 app.include_router(rc_workflow_router, prefix="/api")
+app.include_router(rc_summaries_router, prefix="/api")
 app.include_router(absence_excuses_router, prefix="/api")
 from routes.lecture_swaps import router as lecture_swaps_router  # noqa: E402
 app.include_router(lecture_swaps_router, prefix="/api")

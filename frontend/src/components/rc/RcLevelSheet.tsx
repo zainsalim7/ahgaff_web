@@ -6,7 +6,7 @@ import { ModalShell, downloadBlob } from '../results/resultsUi';
 import { Btn, Msg, Badge, rc } from './rcUi';
 import { ScrollBox } from '../ScrollBox';
 
-type Cell = { points: number | null; letter: string | null; weighted: number | null; state: 'pass' | 'second' | 'pending' | 'blocked' | 'exc' | 'failed' } | null;
+type Cell = { points: number | null; letter: string | null; weighted: number | null; state: 'pass' | 'second' | 'pending' | 'blocked' | 'exc' | 'failed'; grace?: boolean } | null;
 type Tot = { points: number | null; units: number; gpa: number | null; label?: string | null; source?: string };
 type Row = { student_db_id: string; name: string; reg_no: string; cells: Cell[]; sem: Tot; prev: Tot; cum: Tot };
 type Data = { courses: { id: string; name: string; credits: any }[]; rows: Row[]; missing_credits: string[]; excluded?: { name: string; reg_no: string; level: any; courses: string[] }[] };
@@ -128,7 +128,7 @@ export const RcLevelSheet = ({ departmentId, departmentName, level, semesterId, 
                     {r.cells.map((c, j) => (
                       <React.Fragment key={j}>
                         <td style={{ ...T.c, color: '#c2410c', fontWeight: 800 }}>{!c || c.state === 'pending' ? '' : n(c.points)}</td>
-                        <td style={{ ...T.c, fontWeight: 800, color: c && c.state !== 'pass' ? '#c62828' : '#1a2540' }}>{c?.letter || ''}</td>
+                        <td style={{ ...T.c, fontWeight: 800, color: c && c.state !== 'pass' ? '#c62828' : '#1a2540' }} title={c?.grace ? 'بدرجات رأفة' : undefined}>{c?.letter || ''}{c?.grace ? <sup style={{ color: '#3730a3', fontSize: 9 }}> ر</sup> : null}</td>
                         <td style={T.c}>{!c || c.state === 'pending' ? '' : n(c.weighted)}</td>
                       </React.Fragment>
                     ))}

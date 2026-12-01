@@ -102,6 +102,7 @@ export const PERMISSIONS = {
   RC_APPROVE_STAGES: 'rc_approve_stages',
   RC_REOPEN_STAGES: 'rc_reopen_stages',
   RC_FINAL_LOCK: 'rc_final_lock',
+  RC_GRACE: 'rc_grace',
   RC_APPROVE_ABSENCE: 'rc_approve_absence',
   RC_PUBLISH_ABSENCE: 'rc_publish_absence',
   ISSUE_LETTERS: 'issue_letters',

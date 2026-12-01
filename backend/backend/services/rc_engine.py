@@ -52,6 +52,9 @@ def fmt(v) -> Optional[str]:
 def compute(m: dict, cfg: dict, att: dict, decs: dict) -> dict:
     """m: درجات الطالب · att: ملف الغياب من absence_engine · decs: {second_uncapped, exceptional}"""
     pm, cwm = cfg["pass_mark"], cfg["coursework_max"]
+    g = {k: v for k, v in (m.get("grace") or {}).items() if k in FIELDS and isinstance(v, (int, float)) and v}
+    if g:
+        m = {**m, **{k: round(min(m[k] + v, field_max(k, cfg)), 2) for k, v in g.items() if _num(m.get(k)) is not None}}
     cw, f1, s2, x3 = (m.get(k) for k in ("coursework", "first_exam", "second_exam", "exceptional_exam"))
     cw_need = round(cwm * cfg["coursework_pass_pct"] / 100, 2)
     cw_ok = _num(cw) is not None and cw >= cw_need
@@ -74,7 +77,7 @@ def compute(m: dict, cfg: dict, att: dict, decs: dict) -> dict:
          "att_outcome": outcome,
          "eligibility": "مؤهل" if eligible else ("بانتظار السعي" if cw is None and att_ok else "غير مؤهل"), "reasons": reasons,
          "need_first": None, "total1": None, "pass1": None,
-         "in_second": False, "pass2": None, "final2": None, "in_exc": False, "pass3": None, "final3": None}
+         "in_second": False, "pass2": None, "final2": None, "in_exc": False, "pass3": None, "final3": None, "grace": g}
     if eligible:
         # النجاح في الأول: نصف درجة الامتحان + تعويض ما نقص السعي عن نصف درجته
         p = cfg.get("exam_pass_pct", 50) / 100
@@ -130,3 +133,27 @@ def points_letter(p) -> Optional[str]:
     if not isinstance(p, (int, float)):
         return None
     return next((l for m, l in POINT_SCALE if p >= m), "هـ")
+
+
+def need(m: dict, cfg: dict, r: dict):
+    """ما ينقص المقرر الراسب لينجح في آخر دور رُصد: (الخانة, المقدار) أو None — الغياب لا تعالجه الدرجات"""
+    if r.get("att_outcome") in ("repeat", "dismiss") or r.get("result") == "ناجح":
+        return None
+    g = m.get("grace") or {}
+    eff = lambda k: (_num(m.get(k)) or 0) + (g.get(k) or 0) if _num(m.get(k)) is not None else None
+    cw, f1, s2, x3 = (eff(k) for k in ("coursework", "first_exam", "second_exam", "exceptional_exam"))
+    if r["in_exc"] and x3 is not None and r["pass3"] is False:
+        k, n = "exceptional_exam", cfg["pass_mark"] - x3
+    elif r["in_second"] and s2 is not None and r["pass2"] is False and not (r["in_exc"] and x3 is None):
+        k, n = "second_exam", cfg["pass_mark"] - s2
+    elif r["pass1"] is False and s2 is None and f1 is not None:
+        k, n = "first_exam", r["need_first"] - f1
+    elif r["att_ok"] and cw is not None and not r["cw_ok"] and f1 is None and s2 is None:
+        k, n = "coursework", r["cw_need"] - cw
+    else:
+        return None
+    n = round(n, 2)
+    base = eff(k) or 0
+    if n <= 0 or base + n > field_max(k, cfg):
+        return None
+    return k, n

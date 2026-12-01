@@ -102,6 +102,10 @@ export const RcStepper = ({ departmentId, level, semesterId, tab, onOpen, tick =
           {i < steps.length - 1 && <Ionicons name="chevron-back" size={13} color="#cbd5e1" />}
         </React.Fragment>
       ))}
+      <View style={{ width: 1, height: 26, backgroundColor: '#e2e8f0', marginHorizontal: 4 }} />
+      <TouchableOpacity onPress={() => onOpen('sum')} style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 5, paddingVertical: 8, paddingHorizontal: 10, borderRadius: 10, backgroundColor: tab === 'sum' ? '#1a2540' : '#eef2ff' }} testID="rc-step-sum">
+        <Ionicons name="stats-chart-outline" size={15} color={tab === 'sum' ? '#fff' : '#3730a3'} /><Text style={{ fontSize: 12.5, fontWeight: '800', color: tab === 'sum' ? '#fff' : '#3730a3' }}>الملخصات</Text>
+      </TouchableOpacity>
       <View style={{ flex: 1 }} />
       {nx ? (nx.k !== tab ? <Btn icon="arrow-back-circle" label={`الخطوة التالية: ${nx.next}`} color="#1565c0" onPress={() => onOpen(nx.k)} testID="rc-next-step-btn" />
         : <Badge text={`أنت في الخطوة التالية: ${nx.next}`} color="#1565c0" testID="rc-next-step-here" />)

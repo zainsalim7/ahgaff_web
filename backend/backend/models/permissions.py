@@ -235,6 +235,7 @@ class Permission:
     RC_APPROVE_STAGES = "rc_approve_stages"
     RC_REOPEN_STAGES = "rc_reopen_stages"
     RC_FINAL_LOCK = "rc_final_lock"
+    RC_GRACE = "rc_grace"
     RC_APPROVE_ABSENCE = "rc_approve_absence"
     RC_PUBLISH_ABSENCE = "rc_publish_absence"
 
@@ -541,6 +542,7 @@ ALL_PERMISSIONS = [
     {"key": Permission.RC_APPROVE_STAGES, "label": "اعتماد مراحل الرصد (السعي، الدور الأول، الثاني، التصفية) فردياً وجماعياً", "category": "مركز النتائج"},
     {"key": Permission.RC_REOPEN_STAGES, "label": "فتح مرحلة رصد بعد اعتمادها", "category": "مركز النتائج"},
     {"key": Permission.RC_FINAL_LOCK, "label": "الإقفال النهائي لكشوف المستوى وفكّه", "category": "مركز النتائج"},
+    {"key": Permission.RC_GRACE, "label": "اعتماد درجات الرأفة والتراجع عنها", "category": "مركز النتائج"},
     {"key": Permission.RC_APPROVE_ABSENCE, "label": "اعتماد (تجميد) محصلة الغياب وفكّ اعتمادها", "category": "مركز النتائج"},
     {"key": Permission.RC_PUBLISH_ABSENCE, "label": "نشر محصلة الغياب للطلاب وإيقاف نشرها", "category": "مركز النتائج"},
 ]

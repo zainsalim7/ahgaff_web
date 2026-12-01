@@ -15,6 +15,7 @@ import { RcLevelSheet } from '../src/components/rc/RcLevelSheet';
 import { RcEntrySheet } from '../src/components/rc/RcEntrySheet';
 import { RcStepper, RcApprovalBar } from '../src/components/rc/RcWorkflow';
 import { RcEligibility } from '../src/components/rc/RcEligibility';
+import { RcSummaries } from '../src/components/rc/RcSummaries';
 import { Badge } from '../src/components/rc/rcUi';
 import { RcStudentLookup } from '../src/components/rc/RcStudentLookup';
 
@@ -57,13 +58,13 @@ export default function ResultsCenterPage() {
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState('');
   const open = qp.view === 'course' && qp.course ? String(qp.course) : null;
-  const TABS = ['elig', 'entry', 'first', 'second', 'exc', 'final'];
+  const TABS = ['elig', 'entry', 'first', 'second', 'exc', 'final', 'sum'];
   const tab = qp.view === 'level' ? 'first' : TABS.includes(String(qp.view)) ? String(qp.view) : '';
   const ready = !!(f.department_id && f.level && f.semester_id);
   const levelView = !!tab && ready;
   const [wfTick, setWfTick] = useState(0);
   const bump = () => setWfTick((x) => x + 1);
-  const TAB_AR: Record<string, string> = { elig: 'الحضور والأهلية', entry: 'السعي والأدوار', first: 'الدور الأول', second: 'الدور الثاني', exc: 'التصفية', final: 'الإقفال والنشر' };
+  const TAB_AR: Record<string, string> = { elig: 'الحضور والأهلية', entry: 'السعي والأدوار', first: 'الدور الأول', second: 'الدور الثاني', exc: 'التصفية', final: 'الإقفال والنشر', sum: 'الملخصات' };
   const [openFac, setOpenFac] = useState('');
   const [lookup, setLookup] = useState(false);
   const [pubCtx, setPubCtx] = useState<{ department_id: string; level: string; semester_id: string; preselect?: string } | null>(null);
@@ -131,7 +132,8 @@ export default function ResultsCenterPage() {
         </View>
 
         {!open && ready && <RcStepper departmentId={f.department_id} level={f.level} semesterId={f.semester_id} tab={levelView ? tab : ''} onOpen={setTab} tick={wfTick} />}
-        {levelView && tab === 'elig' ? <RcEligibility departmentId={f.department_id} level={f.level} semesterId={f.semester_id} onChanged={bump} onOpenFull={openAbsence} />
+        {levelView && tab === 'sum' ? <RcSummaries departmentId={f.department_id} level={f.level} semesterId={f.semester_id} onChanged={bump} />
+        : levelView && tab === 'elig' ? <RcEligibility departmentId={f.department_id} level={f.level} semesterId={f.semester_id} onChanged={bump} onOpenFull={openAbsence} />
         : levelView && tab === 'entry' ? <RcEntrySheet departmentId={f.department_id} departmentName={departments.find((d) => d.id === f.department_id)?.name || ''} level={f.level}
           semesterId={f.semester_id} perms={perms} onBack={toList} onAbsence={() => setTab('elig')} onWorkflow={bump} />
         : levelView && tab === 'final' ? <RcApprovalBar tab="final" facultyId={departments.find((d) => d.id === f.department_id)?.faculty_id} departmentId={f.department_id} level={f.level} semesterId={f.semester_id} tick={wfTick} onChanged={bump}
