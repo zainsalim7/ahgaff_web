@@ -22,12 +22,13 @@ export const ResultsPublishPanel = ({ canManage, faculties, departments }: { can
   }, [s, canManage]);
   useEffect(() => { load(); }, [load]);
   const deps = departments.filter((d) => !s.faculty_id || d.faculty_id === s.faculty_id);
-  const levels = [...new Set((items || []).map((b) => b.level).filter((x) => x != null))].sort().map((x) => ({ id: String(x), name: `المستوى ${x}` }));
+  const levels = [1, 2, 3, 4, 5, 6, 7].map((x) => ({ id: String(x), name: `المستوى ${x}` }));
+  const [logKey, setLogKey] = useState(0);
   const scopeName = deps.find((d) => d.id === s.department_id)?.name || faculties.find((x) => x.id === s.faculty_id)?.name || 'كل نطاقك';
   const publish = async () => {
     if (!(await confirmBox(`نشر ${items?.length} تحديث للطلاب: ${scopeName}${s.level ? ` · المستوى ${s.level}` : ''}؟`))) return;
     setBusy(true); setMsg(null);
-    try { const r = await api.post('/results/publish-scope', s); setMsg({ ok: true, text: r.data.message }); load(); }
+    try { const r = await api.post('/results/publish-scope', s); setMsg({ ok: true, text: r.data.message }); load(); setLogKey((k) => k + 1); }
     catch (e: any) { setMsg({ ok: false, text: e?.response?.data?.detail || 'فشل النشر' }); } finally { setBusy(false); }
   };
   return (
@@ -64,7 +65,7 @@ export const ResultsPublishPanel = ({ canManage, faculties, departments }: { can
         <Ionicons name={showLog ? 'chevron-down' : 'chevron-back'} size={16} color="#475569" />
         <Text style={[rs.title, { color: '#475569' }]}>سجل العمليات (إخفاء · إظهار · تراجع)</Text>
       </TouchableOpacity>
-      {showLog && <ResultsHistory canManage={canManage} />}
+      {showLog && <ResultsHistory key={logKey} canManage={canManage} />}
     </View>
   );
 };

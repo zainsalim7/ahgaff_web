@@ -1,0 +1,40 @@
+{
+  "summary": "Tested all 6 requested items end to end. Backend: 10 of 11 new tests pass (test_results_publish_scope_iter221.py) and the 33 regression tests in test_rc_level_rounds.py and test_results_draft_publish_iter209.py pass. Publish-scope behaves as specified: preview filters by faculty, department and level; POST publishes only in-scope drafts, sets batch_hidden=False and draft=False, and leaves out-of-scope drafts alone; a second POST returns published 0 with the exact 'nothing new' message; the old /batches/{id}/publish still works and returns 400 when repeated; unauthenticated calls are rejected. Round inclusion was checked with seeded marks: coursework 30 puts a student in round 1 only, coursework 5 puts a student in round 2 only, and the exc round is empty. Frontend (Playwright, admin): the «النشر للطلاب» button, modal, pickers, pending item, confirm dialog, success message, pub-none and the log toggle all work. The single course sheet is read-only (no save, import, lock or publish buttons and no editable mark inputs), shows the rc-sheet-readonly banner, and rc-go-entry-btn goes to view=entry. The level sheets show a different pastel colour per course on both header rows, and the exc round shows its empty-state text. The «تكميلي» label is gone from the absence summary, the eligibility badge, settings hints and exports, replaced by «دور ثانٍ». The entry sheet still saves a mark on blur (PUT /marks returns 200) and clears it.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET/POST /api/results/publish-scope", "issue": "A non-numeric level (e.g. level=abc) returns 500 because _drafts_in calls int(level) without validation. Should return 400."},
+      {"endpoint": "POST /api/results/import (commit=true)", "issue": "The success message still says 'انشرها من «سجل العمليات»'. It should point to «النشر للطلاب»."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "ResultsPublishPanel level picker", "issue": "Level options come only from the pending draft items. (1) With no pending drafts the level picker has only «الكل», so the user cannot choose a level, unlike the pause panel. (2) After publishing with level 3 selected, the reload leaves options ['الكل'] while the state still holds level='3', so the select's value is no longer one of its options and later previews stay filtered by a hidden level. Build the level options from the static level list (1..N), as the pause panel does.", "selector": "[data-testid='pub-level']", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [
+      {"flow": "Publish then view log", "issue": "After a publish, ResultsHistory is not refetched if it was already open (it only loads on mount). Minor.", "affected_selectors": ["[data-testid='pub-log-toggle']"]}
+    ],
+    "design_issues": [
+      {"screen": "Read-only course sheet (view=course)", "issues": ["The hint under the table still tells users to type «غ» or «-» and «حفظ التعديلات», which makes no sense in a read-only sheet."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_results_publish_scope_iter221.py", "/app/test_reports/pytest/pytest_iter221.xml"],
+  "action_items": [
+    "Validate level in _drafts_in / publish-scope (return 400 on a non-integer level).",
+    "In ResultsPublishPanel, build pub-level options from the static levels (like the pause panel), not from pending items, and reset s.level when it is not available.",
+    "Update the import success message «سجل العمليات» to «النشر للطلاب».",
+    "Remove or adjust the editing hint text on the read-only RcSheet.",
+    "Optional: refetch ResultsHistory after a successful publish."
+  ],
+  "critical_code_review_comments": [
+    "publish_scope publishes the batches one by one through _publish_one. That is fine, but there is no transaction: a mid-loop failure leaves a partial publish. Acceptable, though the message should then report a partial result.",
+    "The faculty/department 403 scope path could not be exercised live: Saeed and Salim both get 403 from the manage_results guard itself. By code review, _scope_student_query raises 403 for an out-of-scope department.",
+    "student_results.py is about 914 lines, over the 700-line guideline. Consider splitting the publish/undo helpers into their own module."
+  ],
+  "updated_files": ["/app/backend/tests/test_results_publish_scope_iter221.py"],
+  "success_rate": {"backend": "91% (10/11 new; 33/33 regression)", "frontend": "95%"},
+  "seed_data_creation": "Temporary TEST_2099 result batches were created with notify=false and published to students, then undone, and their batch docs were deleted by id. No result_entries or batches are left. Temporary coursework marks (30 and 5) were set on 2 students in course 6ace901ad7775476ff611baf (dept 698e501d, level 3) and on 1 student through the UI, then cleared back to null. These saves are recorded in the rc mark log.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run the tests with: set -a; . /app/backend/.env; set +a; export REACT_APP_BACKEND_URL=...; pytest tests/test_results_publish_scope_iter221.py -p no:xdist. The tests create TEST_2099 drafts and clean them up (undo plus delete entries); also delete the undone batch docs by id if you want the history log clean. To see level-sheet rows, PUT coursework marks via /api/rc/courses/{cid}/marks and clear them afterwards (value ''). Saeed and Salim lack manage_results, so the scope 403 path needs a scoped user with manage_results. Course sheet URL: view=course&course=<id>. Eligibility tab is view=elig."
+}

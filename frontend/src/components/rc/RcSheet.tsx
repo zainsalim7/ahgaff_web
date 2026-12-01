@@ -148,7 +148,7 @@ export const RcSheet = ({ courseId, perms, onBack, onFaculty, onEntry }: { cours
           onSelAll={(ids) => { const all = ids.every((i) => sel.has(i)); const n = new Set(sel); ids.forEach((i) => (all ? n.delete(i) : n.add(i))); setSel(n); }} tab={tab} sheet={sheet} q={q} edits={edits} errors={errors} canEdit={canEdit} canDecide={perms.decide} canExams={perms.exams}
           setEdit={(id, v) => setEdits({ ...edits, [id]: v })} onDecision={(row, kind) => setDec({ row, kind })} />
       </View>
-      <Text style={{ fontSize: 11.5, color: '#64748b', textAlign: 'right' }}>اكتب «غ» لمن غاب عن امتحان الدور، واكتب «-» لإلغاء الرصد (تعود الخانة «لم يُرصد») ثم «حفظ التعديلات». للتحديد المتعدد استخدم المربعات بجانب الأسماء. حدود الغياب: بلا عذر أكبر من الحد · بعذر أكبر من الحد · الإجمالي يبلغ الحد = غير مؤهل (ما لم يستثنه مجلس الكلية).</Text>
+      <Text style={{ fontSize: 11.5, color: '#64748b', textAlign: 'right' }}>حدود الغياب: بلا عذر أكبر من الحد · بعذر أكبر من الحد · الإجمالي يبلغ الحد = غير مؤهل (ما لم يستثنه مجلس الكلية).</Text>
 
       {modal === 'import' && field && <RcImportModal courseId={courseId} courseName={sheet.course.name} field={field} onClose={() => setModal('')} onDone={load} />}
       {modal === 'log' && <RcLogModal courseId={courseId} onClose={() => setModal('')} onChanged={load} canUndo={false} />}

@@ -458,7 +458,10 @@ async def _drafts_in(db, user: dict, faculty_id: str, department_id: str, level)
         allowed = [deps] if isinstance(deps, str) else deps["$in"]
         q["department_ids"] = {"$not": {"$elemMatch": {"$nin": allowed}}}
     if level not in (None, ""):
-        q["level"] = int(level)
+        try:
+            q["level"] = int(level)
+        except (TypeError, ValueError):
+            raise HTTPException(status_code=400, detail="مستوى غير صالح")
     return [b async for b in db.result_batches.find(q, {"changes": 0}).sort("created_at", 1)]
 
 
@@ -762,7 +765,7 @@ async def import_results(file: UploadFile = File(...), academic_year: str = Form
     rejected = counts["invalid"] + counts["out_of_scope"]
     if rejected:
         msg += f" · رُفض {rejected} صف"
-    msg += " · حُفظت كمسودة مخفية عن الطلاب — انشرها من «سجل العمليات»"
+    msg += " · حُفظت كمسودة مخفية عن الطلاب — انشرها من «النشر للطلاب»"
     return {"preview": False, "counts": counts, "notified": 0, "draft": True, "batch_id": bid, "message": msg}
 
 

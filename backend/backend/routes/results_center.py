@@ -669,7 +669,7 @@ async def _approved_ids(db, dep_id: str, level: int, sem_id: str) -> set:
 
 @router.post("/rc/publish")
 async def publish(data: dict = Body(...), current_user: dict = Depends(get_current_user)):
-    """يبني بيان درجات الفصل لكل طالب من كشوف المقررات ← «النتائج» كمسودة (تُنشر من سجل العمليات)"""
+    """يبني بيان درجات الفصل لكل طالب من كشوف المقررات ← «النتائج» كمسودة (تُنشر من «النشر للطلاب»)"""
     from .student_results import link_grades_import, _text
     _need(current_user, "rc_approve", "اعتماد الكشوف")
     _need(current_user, "manage_results", "إدارة النتائج")
@@ -739,7 +739,7 @@ async def publish(data: dict = Body(...), current_user: dict = Depends(get_curre
     linked = await link_grades_import(db, current_user, iid, imp, students, by_id, bool(data.get("notify", True)))
     await log_activity(current_user, "rc_publish", "grade_imports", iid, f"م{level} ف{sem_no} {year}", {"students": len(docs), "courses": len(sheets), "partial": bool(rest)})
     return {"import_id": iid, "students": len(docs), "courses": len(sheets), "partial": bool(rest), **linked,
-            "message": f"تم الاعتماد: {len(docs)} طالب و{len(sheets)} من {len(all_sheets)} مقرر" + (" (اعتماد جزئي — بقية المقررات «لم تصدر بعد»)" if rest else "") + " · حُفظت في «النتائج» كمسودة مخفية — انشرها من «سجل العمليات»"}
+            "message": f"تم الاعتماد: {len(docs)} طالب و{len(sheets)} من {len(all_sheets)} مقرر" + (" (اعتماد جزئي — بقية المقررات «لم تصدر بعد»)" if rest else "") + " · حُفظت في «النتائج» كمسودة مخفية — انشرها من «النشر للطلاب»"}
 
 
 # ==================== 📊 كشف الدور الأول للمستوى (نقاط · فصلي · تراكمي) ====================
