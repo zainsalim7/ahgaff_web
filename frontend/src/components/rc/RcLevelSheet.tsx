@@ -70,8 +70,9 @@ const Excluded = ({ items }: { items: NonNullable<Data['excluded']> }) => {
   );
 };
 
+const FILLS = ['#FCE4D6', '#DDEBF7', '#E4DFEC', '#E2EFDA', '#FBE2E6', '#D9F2F2', '#FFF2CC', '#EDEDED'];
 const ROUND_AR: Record<string, string> = { first: 'الدور الأول', second: 'الدور الثاني', exc: 'التصفية' };
-const EMPTY: Record<string, string> = { first: 'لا يوجد طلاب في هذا المستوى', second: 'لا يوجد طلاب دور ثانٍ في هذا المستوى', exc: 'لا يوجد طلاب تصفية في هذا المستوى' };
+const EMPTY: Record<string, string> = { first: 'لا يوجد مؤهلون للدور الأول في هذا المستوى', second: 'لا يوجد طلاب دور ثانٍ في هذا المستوى', exc: 'لا يوجد طلاب تصفية في هذا المستوى' };
 
 export const RcLevelSheet = ({ departmentId, departmentName, level, semesterId, canImport, onBack, round = 'first', children }: {
   departmentId: string; departmentName: string; level: string; semesterId: string; canImport: boolean; onBack: () => void; round?: 'first' | 'second' | 'exc'; children?: React.ReactNode;
@@ -109,13 +110,13 @@ export const RcLevelSheet = ({ departmentId, departmentName, level, semesterId, 
               <thead>
                 <tr>
                   <th style={{ ...T.g, ...T.stick0, background: '#fff' }} colSpan={2} rowSpan={1}></th>
-                  {d.courses.map((c) => <th key={c.id} colSpan={3} style={{ ...T.g, ...T.stick0, background: '#eef4ff' }}>{c.name} · {c.credits || '-'} و</th>)}
+                  {d.courses.map((c, i) => <th key={c.id} colSpan={3} style={{ ...T.g, ...T.stick0, background: FILLS[i % FILLS.length] }}>{c.name} · {c.credits || '-'} و</th>)}
                   {['التحصيل الفصلي الحالي', 'التحصيل التراكمي السابق', 'التحصيل التراكمي الحالي'].map((x) => <th key={x} colSpan={3} style={{ ...T.g, ...T.stick0, background: '#fff7e0' }}>{x}</th>)}
                 </tr>
                 <tr>
                   <th style={{ ...T.h, ...T.stick1, width: 36 }}>الرقم</th>
                   <th style={{ ...T.h, ...T.stick1, minWidth: 200, right: 0 }}>الاسم</th>
-                  {d.courses.map((c) => <React.Fragment key={c.id}><th style={{ ...T.h, ...T.stick1 }}>المعدل بالنقاط</th><th style={{ ...T.h, ...T.stick1 }}>التقدير</th><th style={{ ...T.h, ...T.stick1 }}>النقاط المرجحة</th></React.Fragment>)}
+                  {d.courses.map((c, i) => { const bg = { background: FILLS[i % FILLS.length] }; return <React.Fragment key={c.id}><th style={{ ...T.h, ...T.stick1, ...bg }}>المعدل بالنقاط</th><th style={{ ...T.h, ...T.stick1, ...bg }}>التقدير</th><th style={{ ...T.h, ...T.stick1, ...bg }}>النقاط المرجحة</th></React.Fragment>; })}
                   {['المعدل الفصلي', 'المعدل السابق', 'المعدل التراكمي'].map((x) => <React.Fragment key={x}><th style={{ ...T.h, ...T.stick1 }}>مجموع النقاط المرجحة</th><th style={{ ...T.h, ...T.stick1 }}>مجموع الوحدات</th><th style={{ ...T.h, ...T.stick1 }}>{x}</th></React.Fragment>)}
                 </tr>
               </thead>
@@ -144,7 +145,7 @@ export const RcLevelSheet = ({ departmentId, departmentName, level, semesterId, 
           </ScrollBox>
         </View>
       )}
-      <Text style={{ fontSize: 11.5, color: '#64748b', textAlign: 'right' }}>المعدل بالنقاط = المجموع ÷ 20 · أ ≥ 4.5 · ب ≥ 4 · ج ≥ 3.25 · د ≥ 2.5 · هـ أقل · {round === 'first' ? 'من بقي له مقرر في الدور الثاني يظهر «دور ثان» مكان المعدل، ومن تجاوز حد الغياب «فصل» أو «إعادة».' : round === 'second' ? 'يظهر هنا من له مقرر في الدور الثاني فقط، مع نقاط مقرراته الناجحة من الدور الأول ونتيجة الدور الثاني. من رسب وله قرار مجلس يظهر «تصفية».' : 'يظهر هنا من له مقرر في دور التصفية فقط.'} التراكمي السابق من الملف المرفوع، وإلا من الفصول المعتمدة في النظام.</Text>
+      <Text style={{ fontSize: 11.5, color: '#64748b', textAlign: 'right' }}>المعدل بالنقاط = المجموع ÷ 20 · أ ≥ 4.5 · ب ≥ 4 · ج ≥ 3.25 · د ≥ 2.5 · هـ أقل · {round === 'first' ? 'يظهر هنا المؤهلون للدور الأول (بالغياب والسعي). من بقي له مقرر في الدور الثاني يظهر «دور ثان» مكان المعدل ويظهر أيضاً في تبويب الدور الثاني.' : round === 'second' ? 'يظهر هنا من له مقرر في الدور الثاني فقط، مع نقاط مقرراته الناجحة من الدور الأول ونتيجة الدور الثاني. من رسب وله قرار مجلس يظهر «تصفية».' : 'يظهر هنا من له مقرر في دور التصفية فقط.'} التراكمي السابق من الملف المرفوع، وإلا من الفصول المعتمدة في النظام.</Text>
       {imp && <PrevImport params={params} onClose={() => setImp(false)} onDone={load} />}
     </View>
   );

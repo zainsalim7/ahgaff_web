@@ -824,11 +824,10 @@ async def _level_sheet(db, user: dict, department_id: str, level: int, semester_
                 o["courses"].append(s["course"]["name"])
                 continue
             p = per.setdefault(r["student_db_id"], {"student_db_id": r["student_db_id"], "name": r["name"], "reg_no": r["reg_no"], "cells": [None] * len(sheets)})
-            if (rnd == "second" and r["in_second"]) or (rnd == "exc" and r["in_exc"]):
+            if r[{"first": "eligible", "second": "in_second", "exc": "in_exc"}[rnd]]:
                 inr.add(r["student_db_id"])
             p["cells"][i] = _lcell(r, u, rnd)
-    if rnd != "first":
-        per = {k: v for k, v in per.items() if k in inr}
+    per = {k: v for k, v in per.items() if k in inr}
     sids = list(per)
     base = {b["student_db_id"]: b async for b in db.rc_prev_totals.find({"semester_id": semester_id, "student_db_id": {"$in": sids}})}
     sysprev = await _prev_from_system(db, [x for x in sids if x not in base], level, term)

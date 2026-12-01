@@ -6,7 +6,7 @@
 - غياب بلا عذر > 10.9%  أو  بعذر > 15.9%  أو  الإجمالي (بعذر + بلا عذر) يبلغ 25.9% ⇒ مرشَّح للحرمان (قرار مجلس الكلية). الحدود من إعدادات الكلية.
 - الحدّان الفرديان: أكبر من · الإجمالي: يبلغ أو يتجاوز. لا حالة «متأخر» (تُعامل حضوراً). السجل المفقود في محاضرة منفَّذة = غياب بلا عذر (إلا إن سبقت المحاضرة تاريخ تسجيل الطالب).
 - قبل تنفيذ MIN_EXECUTED محاضرات تُعرض النسب بعلامة «مؤشر مبكر».
-- المحصلة النهائية (لائحة الجامعة): دور أول · تكميلي (تجاوز حد بلا عذر/بعذر/الإجمالي = دور ثانٍ) · إعادة (تجاوز حد الإعادة) · فصل (تجاوز حد الفصل).
+- المحصلة النهائية (لائحة الجامعة): دور أول · دور ثانٍ (تجاوز حد بلا عذر/بعذر/الإجمالي = دور ثانٍ) · إعادة (تجاوز حد الإعادة) · فصل (تجاوز حد الفصل).
 """
 from datetime import datetime, timedelta
 from typing import Dict, List, Optional
@@ -89,7 +89,7 @@ def classify(unexcused_h: float, excused_h: float, executed_h: float, executed_c
     }
 
 
-OUTCOME_AR = {"first": "دور أول", "takmili": "تكميلي", "repeat": "إعادة", "dismiss": "فصل"}
+OUTCOME_AR = {"first": "دور أول", "takmili": "دور ثانٍ", "repeat": "إعادة", "dismiss": "فصل"}
 
 
 def outcome_of(unexcused_h, excused_h, executed_h, ex_u, ex_e, ex_t, pct_t, limits) -> dict:
@@ -113,7 +113,7 @@ def outcome_of(unexcused_h, excused_h, executed_h, ex_u, ex_e, ex_t, pct_t, limi
 
 
 def apply_decision_outcome(prof: dict) -> None:
-    """قرار المجلس: الاستثناء ⇒ دور أول · الحرمان ⇒ تكميلي على الأقل"""
+    """قرار المجلس: الاستثناء ⇒ دور أول · الحرمان ⇒ دور ثانٍ على الأقل"""
     if prof.get("status") == "exempted":
         prof["outcome"] = "first"
     elif prof.get("status") == "deprived" and prof.get("outcome") == "first":

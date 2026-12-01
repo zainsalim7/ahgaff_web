@@ -150,14 +150,14 @@ def summary_rows(d: dict, outcome=None):
         worst = next((k for k in order if by[k]), "first")
         if outcome and outcome != "first":
             worst = outcome
-        out.append([r["name"], r["reg_no"], r["section"], {"first": "دور أول", "takmili": "تكميلي", "repeat": "إعادة", "dismiss": "فصل"}[worst],
+        out.append([r["name"], r["reg_no"], r["section"], {"first": "دور أول", "takmili": "دور ثانٍ", "repeat": "إعادة", "dismiss": "فصل"}[worst],
                     "، ".join(by["takmili"]) or "-", "، ".join(by["repeat"]) or "-", "، ".join(by["dismiss"]) or "-"])
-    return ["م", "الاسم", "رقم القيد", "الشعبة", "النتيجة", "مقررات التكميلي", "مقررات الإعادة", "مقررات الفصل"], out
+    return ["م", "الاسم", "رقم القيد", "الشعبة", "النتيجة", "مقررات الدور الثاني", "مقررات الإعادة", "مقررات الفصل"], out
 
 
 def _counts_line(d):
     c = d["counts"]
-    return f"عدد الطلاب: {d['students']} · دور أول (كل المقررات): {c['first']} · تكميلي: {c['takmili']} · إعادة: {c['repeat']} · فصل: {c['dismiss']}"
+    return f"عدد الطلاب: {d['students']} · دور أول (كل المقررات): {c['first']} · دور ثانٍ: {c['takmili']} · إعادة: {c['repeat']} · فصل: {c['dismiss']}"
 
 
 def summary_xlsx(d, title, subtitle, outcome=None) -> io.BytesIO:
@@ -182,8 +182,8 @@ def summary_xlsx(d, title, subtitle, outcome=None) -> io.BytesIO:
             c = ws.cell(5 + i, j, v)
             c.border = box
             c.alignment = Alignment(horizontal="right" if j in (2, 6, 7, 8) else "center", vertical="center", wrap_text=True)
-            if j == 5 and v in ("تكميلي", "إعادة", "فصل"):
-                c.fill = PatternFill("solid", fgColor={"تكميلي": "FDE7C8", "إعادة": "F8C9C9", "فصل": "E6A3A3"}[v])
+            if j == 5 and v in ("دور ثانٍ", "إعادة", "فصل"):
+                c.fill = PatternFill("solid", fgColor={"دور ثانٍ": "FDE7C8", "إعادة": "F8C9C9", "فصل": "E6A3A3"}[v])
     for col, w in zip("ABCDEFGH", [5, 32, 13, 8, 10, 34, 34, 34]):
         ws.column_dimensions[col].width = w
     ws.freeze_panes = "C6"
@@ -221,7 +221,7 @@ def summary_pdf(d, title, subtitle, outcome=None) -> io.BytesIO:
     data = [[_ar(h) for h in head][::-1]]
     st = [("FONTNAME", (0, 0), (-1, -1), "Amiri-Bold"), ("FONTSIZE", (0, 0), (-1, -1), 8.5), ("ALIGN", (0, 0), (-1, -1), "CENTER"),
           ("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("LEADING", (0, 0), (-1, -1), 11), ("GRID", (0, 0), (-1, -1), 0.4, colors.black), ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#F1F5F9"))]
-    fills = {"تكميلي": "#FDE7C8", "إعادة": "#F8C9C9", "فصل": "#E6A3A3"}
+    fills = {"دور ثانٍ": "#FDE7C8", "إعادة": "#F8C9C9", "فصل": "#E6A3A3"}
     for i, line in enumerate(rows, 1):
         vals = [str(i), _ar(line[0]), line[1], _ar(line[2]), _ar(line[3])] + [_wrap(x, 34, _ar) for x in line[4:]]
         data.append(vals[::-1])
@@ -233,7 +233,7 @@ def summary_pdf(d, title, subtitle, outcome=None) -> io.BytesIO:
     doc = SimpleDocTemplate(buf, pagesize=landscape(A4), leftMargin=cm, rightMargin=cm, topMargin=cm, bottomMargin=cm, title=title)
     ps = lambda size: ParagraphStyle("p", fontName="Amiri-Bold", fontSize=size, leading=size * 1.35, alignment=1)
     c = d["counts"]
-    kp = Table([[_ar(x) for x in [f"عدد الطلاب: {d['students']}", f"دور أول في كل المقررات: {c['first']}", f"تكميلي: {c['takmili']}", f"إعادة: {c['repeat']}", f"فصل: {c['dismiss']}"]][::-1]],
+    kp = Table([[_ar(x) for x in [f"عدد الطلاب: {d['students']}", f"دور أول في كل المقررات: {c['first']}", f"دور ثانٍ: {c['takmili']}", f"إعادة: {c['repeat']}", f"فصل: {c['dismiss']}"]][::-1]],
                colWidths=[5 * cm] * 5)
     kp.setStyle(TableStyle([("FONTNAME", (0, 0), (-1, -1), "Amiri-Bold"), ("FONTSIZE", (0, 0), (-1, -1), 10), ("ALIGN", (0, 0), (-1, -1), "CENTER"),
                             ("BOX", (0, 0), (-1, -1), 0.4, colors.grey), ("INNERGRID", (0, 0), (-1, -1), 0.4, colors.grey)]))

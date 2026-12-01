@@ -49,7 +49,7 @@ const Note = ({ r }: { r: RcRow }) => {
   const t = r.in_second ? `دور ثان${r.pass2 === true ? ` · ناجح (المعتمد ${fmt(r.final2)})` : r.pass2 === false ? ' · راسب (المعتمد 0)' : ''}`
     : r.pass1 ? 'ناجح دور أول' : r.eligible && r.need_first !== null && r.first_exam === null ? `يحتاج ${r.need_first} في الدور الأول` : '';
   const c = r.in_second ? (r.pass2 ? '#2e7d32' : r.pass2 === false ? '#c62828' : '#ef6c00') : r.pass1 ? '#2e7d32' : '#64748b';
-  const why = r.in_second ? (!r.att_ok ? 'تكميلي بسبب الغياب' : r.pass1 === false ? 'رسب في الدور الأول' : !r.cw_ok ? 'لم يبلغ حد السعي' : '') : '';
+  const why = r.in_second ? (!r.att_ok ? 'دور ثانٍ بسبب الغياب' : r.pass1 === false ? 'رسب في الدور الأول' : !r.cw_ok ? 'لم يبلغ حد السعي' : '') : '';
   return t ? <View><Text style={{ color: c, fontWeight: '800', fontSize: 13, textAlign: 'right' }} testID={`cw-note-${r.student_db_id}`}>{t}</Text>
     {!!why && <Text style={{ fontSize: 10.5, color: '#64748b', textAlign: 'right' }}>{why}</Text>}</View> : <Text style={rc.td}> </Text>;
 };

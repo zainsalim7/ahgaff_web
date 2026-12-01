@@ -40,7 +40,7 @@ export const RcPublishModal = ({ departmentId, departmentName, level, semesterId
   };
   return (
     <ModalShell title={`اعتماد ونقل إلى النتائج · ${departmentName} · المستوى ${level}`} icon="checkmark-done-outline" onClose={onClose} testID="rc-publish-modal">
-      <Text style={[rc.td, { color: '#475569', marginBottom: 10 }]}>يُبنى لكل طالب بيان درجات الفصل (الدرجة النهائية والتقدير وشارة الدور لكل مقرر) ونتيجة الفصل، ويُحفظ في صفحة «النتائج» كمسودة مخفية. لا يراه الطلاب حتى تضغط «نشر للطلاب» من «سجل العمليات».</Text>
+      <Text style={[rc.td, { color: '#475569', marginBottom: 10 }]}>يُبنى لكل طالب بيان درجات الفصل (الدرجة النهائية والتقدير وشارة الدور لكل مقرر) ونتيجة الفصل، ويُحفظ في صفحة «النتائج» كمسودة مخفية. لا يراه الطلاب حتى يُنشر من «النشر للطلاب» في صفحة النتائج بتحديد الكلية أو القسم أو المستوى.</Text>
       <Msg m={msg} testID="rc-publish-msg" />
       <Text style={[rc.td, { color: '#1565c0', fontWeight: '700', marginBottom: 6 }]}>اختر المقررات الجاهزة للاعتماد (اعتماد جزئي مسموح):</Text>
       {courses && courses.map((c) => {

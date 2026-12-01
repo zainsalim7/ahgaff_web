@@ -175,14 +175,14 @@ export const RcApprovalBar = ({ tab, departmentId, level, semesterId, tick = 0, 
         {!sk && !!onPublish && <Btn icon="checkmark-done-outline" label="اعتماد ونقل إلى النتائج" color="#2e7d32" onPress={onPublish} testID="rc-ab-publish" />}
       </View>
       {sk && !fl && !n && !all && <Text style={{ fontSize: 11.5, color: '#64748b', textAlign: 'right' }} testID="rc-ab-hint">يتفعّل الاعتماد عند اكتمال رصد مقرر · بانتظار — {firstReason(d, sk)}</Text>}
-      {!sk && <Text style={{ fontSize: 11.5, color: '#64748b', textAlign: 'right' }}>النقل إلى «النتائج» يشترط اعتماد الدور الأول، ثم يُنشر للطلاب من سجل العمليات بعد كل دور</Text>}
+      {!sk && <Text style={{ fontSize: 11.5, color: '#64748b', textAlign: 'right' }}>النقل إلى «النتائج» يشترط اعتماد الدور الأول، ثم يُنشر للطلاب من «النشر للطلاب» في صفحة النتائج بتحديد الكلية أو القسم أو المستوى</Text>}
       <Msg m={msg} testID="rc-wf-msg" />
       {modal}
     </View>
   );
 };
 
-export const RcStageButtons = ({ course, sheet, onDone }: { course: any; sheet: any; onDone: () => void }) => {
+export const RcStageButtons = ({ course, sheet, onDone, readOnly }: { course: any; sheet: any; onDone: () => void; readOnly?: boolean }) => {
   const { hasPermission: can } = useAuth();
   const base = { department_id: course.department_id, level: Number(course.level), semester_id: course.semester_id };
   const [msg, setMsg] = useState<M>(null);
@@ -192,7 +192,7 @@ export const RcStageButtons = ({ course, sheet, onDone }: { course: any; sheet: 
     <>
       {STAGES.slice(1).map(([k, label]) => stages[k] && <Badge key={`b-${k}`} text={`🔒 ${label} معتمد`} color="#2e7d32" testID={`rc-stage-state-${k}`} />)}
       {sheet.final_locked && <Badge text="مقفل نهائياً" color="#3730a3" testID="rc-stage-final" />}
-      {!sheet.final_locked && STAGES.slice(1).map(([k, label]) => stages[k]
+      {!readOnly && !sheet.final_locked && STAGES.slice(1).map(([k, label]) => stages[k]
         ? (can('rc_reopen_stages') ? <Btn key={k} icon="lock-open-outline" label={`فتح ${label}`} color="#ef6c00" outline onPress={() => open(k, label, 'reopen', [course.id])} testID={`rc-stage-reopen-${k}`} /> : null)
         : (can('rc_approve_stages') ? <Btn key={k} icon="checkmark-done-outline" label={`اعتماد ${label}`} color="#2e7d32" outline onPress={() => open(k, label, 'approve', [course.id])} testID={`rc-stage-approve-${k}`} /> : null))}
       {!!msg && <View style={{ width: '100%' }}><Msg m={msg} testID="rc-stage-msg" /></View>}

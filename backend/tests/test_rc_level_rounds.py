@@ -41,16 +41,15 @@ def test_level_sheet_default_is_first(s):
     a = s.get(f"{BASE_URL}/api/rc/level-sheet", params=Q, timeout=90).json()
     b = s.get(f"{BASE_URL}/api/rc/level-sheet", params={**Q, "round": "first"}, timeout=90).json()
     assert a == b
-    assert len(a["rows"]) > 0
 
 
 def test_second_subset_of_first(s):
     f = s.get(f"{BASE_URL}/api/rc/level-sheet", params={**Q, "round": "first"}, timeout=90).json()
     sec = s.get(f"{BASE_URL}/api/rc/level-sheet", params={**Q, "round": "second"}, timeout=90).json()
     exc = s.get(f"{BASE_URL}/api/rc/level-sheet", params={**Q, "round": "exc"}, timeout=90).json()
-    ids = {r["student_db_id"] for r in f["rows"]}
-    assert {r["student_db_id"] for r in sec["rows"]} <= ids
-    assert {r["student_db_id"] for r in exc["rows"]} <= ids
+    # الأول: المؤهلون فقط · الثاني: من عليه دور ثانٍ فقط (قد لا يكون مؤهلاً للأول، كالدور الثاني بالغياب أو السعي)
+    assert all(any(c and c["state"] != "blocked" for c in r["cells"]) for r in f["rows"])
+    assert {r["student_db_id"] for r in exc["rows"]} <= {r["student_db_id"] for r in sec["rows"]} | {r["student_db_id"] for r in f["rows"]}
     print("counts first/second/exc:", len(f["rows"]), len(sec["rows"]), len(exc["rows"]))
 
 

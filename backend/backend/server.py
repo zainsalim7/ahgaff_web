@@ -13273,7 +13273,7 @@ async def absence_summary_report(
     guests: bool = False,
     current_user: dict = Depends(get_current_user)
 ):
-    """كشف «المحصلة النهائية للغياب» لمستوى/شعبة — نفس النموذج الرسمي (دور أول · تكميلي · إعادة · فصل)"""
+    """كشف «المحصلة النهائية للغياب» لمستوى/شعبة — نفس النموذج الرسمي (دور أول · دور ثانٍ · إعادة · فصل)"""
     if not has_permission(current_user, Permission.VIEW_REPORTS):
         raise HTTPException(status_code=403, detail="غير مصرح لك")
     if fmt != "json" and not has_permission(current_user, Permission.EXPORT_REPORTS):

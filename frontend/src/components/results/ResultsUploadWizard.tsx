@@ -122,7 +122,7 @@ export const ResultsUploadWizard = ({ years, faculties, departments, restrictedF
             <Ionicons name={notify ? 'checkbox' : 'square-outline'} size={20} color="#1565c0" />
             <Text style={{ marginRight: 6, color: '#1a2540' }}>عند النشر: إرسال إشعار «صدرت نتيجتك» للطلاب الذين أُضيفت أو تغيّرت نتيجتهم</Text>
           </TouchableOpacity>
-          <Text style={[rs.hint, { color: '#6d28d9', marginBottom: 6 }]} testID="up-draft-note">تُحفظ النتائج مخفية عن الطلاب، ولا تظهر في التطبيق إلا بعد الضغط على «نشر للطلاب» من «سجل العمليات»</Text>
+          <Text style={[rs.hint, { color: '#6d28d9', marginBottom: 6 }]} testID="up-draft-note">تُحفظ النتائج مخفية عن الطلاب، ولا تظهر في التطبيق إلا بعد النشر من «النشر للطلاب» بتحديد الكلية أو القسم أو المستوى</Text>
           <View style={{ flexDirection: 'row-reverse', gap: 8, marginBottom: 8 }}>
             <TouchableOpacity style={[rs.btn, { flex: 1, backgroundColor: '#2e7d32', opacity: busy || !saveable ? 0.5 : 1 }]} onPress={() => send(true)} disabled={busy || !saveable} testID="up-commit-btn">
               {busy ? <ActivityIndicator color="#fff" /> : <Text style={rs.btnTxt}>{saveable ? `حفظ كمسودة (${saveable} صف)` : 'لا يوجد ما يُحفظ'}</Text>}

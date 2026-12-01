@@ -20,7 +20,7 @@ const Count = ({ label, value, color }: { label: string; value: number; color: s
   </View>
 );
 
-export const RcSheet = ({ courseId, perms, onBack, onFaculty, onPublish }: { courseId: string; perms: RcPerms; onBack: () => void; onFaculty?: (id: string) => void; onPublish?: (c: Sheet['course']) => void }) => {
+export const RcSheet = ({ courseId, perms, onBack, onFaculty, onEntry }: { courseId: string; perms: RcPerms; onBack: () => void; onFaculty?: (id: string) => void; onEntry?: (c: Sheet['course']) => void }) => {
   const [sheet, setSheet] = useState<Sheet | null>(null);
   const [tab, setTab] = useState<TabId>('eligibility');
   const [edits, setEdits] = useState<Record<string, string>>({});
@@ -45,8 +45,8 @@ export const RcSheet = ({ courseId, perms, onBack, onFaculty, onPublish }: { cou
   const field = TAB_FIELD[tab];
   const stg: any = (sheet as any)?.sheet || {};
   const stageLocked = !!stg.final_locked || (field === 'first_exam' && !!stg.stages?.first) || (field === 'second_exam' && !!stg.stages?.second) || (field === 'exceptional_exam' && !!stg.stages?.exc);
-  const canEdit = !stageLocked && (field === 'coursework' ? perms.cw : !!field && perms.exams);
-  const canSave = canEdit || (tab === 'coursework' && perms.exams);
+  const canEdit = false;
+  const canSave = false;
 
   const save = async () => {
     setBusy(true); setMsg(null);
@@ -119,14 +119,13 @@ export const RcSheet = ({ courseId, perms, onBack, onFaculty, onPublish }: { cou
       </ScrollView>
 
       <View style={{ flexDirection: 'row-reverse', gap: 8, flexWrap: 'wrap', marginBottom: 10 }}>
-        {field && canSave && <Btn icon="save-outline" label={dirty ? `حفظ التعديلات (${dirty})` : 'حفظ التعديلات'} color="#2962ff" onPress={save} disabled={busy || !dirty} testID="rc-save-btn" />}
-        {field && canEdit && <Btn icon="cloud-upload-outline" label="استيراد من Excel" color="#0f766e" onPress={() => setModal('import')} testID="rc-import-open-btn" disabled={field === 'coursework' && locked} />}
-        {(tab === 'coursework' || tab === 'eligibility') && !locked && perms.cw && <Btn icon="lock-closed-outline" label="إقفال السعي واعتماد الأهلية" color="#2e7d32" onPress={() => lock(true)} testID="rc-lock-btn" />}
-        {(tab === 'coursework' || tab === 'eligibility') && locked && perms.unlock && !stg.final_locked && !stg.stages?.first && <Btn icon="lock-open-outline" label="فتح السعي" color="#ef6c00" outline onPress={() => lock(false)} testID="rc-unlock-btn" />}
-        {onPublish && <Btn icon="checkmark-done-outline" label={locked ? 'اعتماد هذا المقرر ← النتائج' : 'اعتماد ← النتائج (أقفل السعي أولاً)'} color="#2e7d32" onPress={() => onPublish(sheet.course)} disabled={!locked || !sheet.course.department_id || !sheet.course.semester_id} testID="rc-course-publish-btn" />}
+        {!!onEntry && <Btn icon="create-outline" label="الرصد من «السعي والأدوار»" color="#2962ff" onPress={() => onEntry(sheet.course)} testID="rc-go-entry-btn" />}
         <Btn icon="download-outline" label="تصدير الكشف Excel" color="#475569" outline onPress={exportX} testID="rc-export-btn" />
         <Btn icon="time-outline" label="سجل التعديلات" color="#475569" outline onPress={() => setModal('log')} testID="rc-log-btn" />
-        {locked && <RcStageButtons course={sheet.course} sheet={sheet.sheet} onDone={load} />}
+        {locked && <RcStageButtons course={sheet.course} sheet={sheet.sheet} onDone={load} readOnly />}
+      </View>
+      <View style={{ backgroundColor: '#eff6ff', borderWidth: 1, borderColor: '#bfdbfe', borderRadius: 10, padding: 10, marginBottom: 10 }} testID="rc-sheet-readonly">
+        <Text style={{ color: '#1e3a8a', fontWeight: '700', fontSize: 12.5, textAlign: 'right' }}>هذا الكشف للاطلاع فقط — رصد الدرجات من تبويب «السعي والأدوار»، والاعتماد من تبويب كل دور.</Text>
       </View>
       <Msg m={msg} testID="rc-sheet-msg" />
       <View style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 8, backgroundColor: '#fff', borderWidth: 1, borderColor: '#e3e7ee', borderRadius: 10, paddingHorizontal: 12, height: 40, maxWidth: 420, marginBottom: 10 }}>
@@ -135,7 +134,7 @@ export const RcSheet = ({ courseId, perms, onBack, onFaculty, onPublish }: { cou
           placeholder="ابحث عن طالب بالاسم أو رقم القيد" placeholderTextColor="#94a3b8" testID="rc-student-search" />
         {!!q && <TouchableOpacity onPress={() => setQ('')} testID="rc-student-search-clear"><Ionicons name="close-circle" size={16} color="#94a3b8" /></TouchableOpacity>}
       </View>
-      {sel.size > 0 && field && (
+      {canEdit && sel.size > 0 && field && (
         <RcBulkBar count={sel.size} onClear={() => setSel(new Set())}
           fields={(tab === 'coursework' ? ['coursework', 'first_exam', 'second_exam'] : [field]).filter((x) => (x === 'coursework' ? perms.cw && !locked : perms.exams)) as Field[]}
           onApply={(fl, val) => {

@@ -549,7 +549,7 @@ export default function ReportsScreen() {
                 <Ionicons name="grid" size={28} color="#c62828" />
               </View>
               <Text style={styles.reportTypeTitle}>المحصلة النهائية للغياب</Text>
-              <Text style={styles.reportTypeDesc}>دور أول · تكميلي · إعادة · فصل</Text>
+              <Text style={styles.reportTypeDesc}>دور أول · دور ثانٍ · إعادة · فصل</Text>
             </TouchableOpacity>
             )}
 

@@ -10,7 +10,7 @@ import { useAuth } from '../src/contexts/AuthContext';
 import { PickerField, ModalShell, Opt, Fac, facultyMeta, downloadBlob } from '../src/components/results/resultsUi';
 import { StudentResultsCard } from '../src/components/results/StudentResultsCard';
 import { ResultsUploadWizard } from '../src/components/results/ResultsUploadWizard';
-import { ResultsHistory } from '../src/components/results/ResultsHistory';
+import { ResultsPublishPanel } from '../src/components/results/ResultsPublishPanel';
 import { ResultsTable, SRow } from '../src/components/results/ResultsTable';
 import { ResultsPausePanel, usePauses } from '../src/components/results/ResultsPausePanel';
 
@@ -106,7 +106,7 @@ export default function ResultsPage() {
               </TouchableOpacity>
             )}
             <TouchableOpacity style={[st.hBtn, st.ghost]} onPress={() => setModal('history')} testID="results-history-open-btn">
-              <Ionicons name="time-outline" size={16} color="#1a2540" /><Text style={[st.hBtnTxt, { color: '#1a2540' }]}>سجل العمليات</Text>
+              <Ionicons name="megaphone-outline" size={16} color="#6d28d9" /><Text style={[st.hBtnTxt, { color: '#6d28d9' }]}>النشر للطلاب</Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -176,8 +176,8 @@ export default function ResultsPage() {
         </ModalShell>
       )}
       {modal === 'history' && (
-        <ModalShell title="سجل العمليات" icon="time-outline" onClose={() => { setModal(''); load(page); }} testID="results-history-modal">
-          <ResultsHistory canManage={canManage} />
+        <ModalShell title="النشر للطلاب" icon="megaphone-outline" onClose={() => { setModal(''); load(page); }} testID="results-history-modal">
+          <ResultsPublishPanel canManage={canManage} faculties={myFacs} departments={filterDepartments(departments)} />
         </ModalShell>
       )}
       {openId && <StudentResultsCard studentId={openId} years={years} canManage={canManage} onClose={() => { setOpenId(null); load(page); }} />}

@@ -140,7 +140,7 @@ export default function ResultsCenterPage() {
           semesterId={f.semester_id} canImport={hasPermission('rc_approve')} onBack={toList}>
             <RcApprovalBar tab={tab as any} departmentId={f.department_id} level={f.level} semesterId={f.semester_id} tick={wfTick} onChanged={bump} onExport={(r, fmt) => exportRound(r, fmt)} />
           </RcLevelSheet>
-        : open ? <RcSheet courseId={open} perms={perms} onPublish={canApprove ? (c) => setPubCtx({ department_id: c.department_id, level: String(c.level ?? ''), semester_id: c.semester_id, preselect: c.id }) : undefined} onBack={() => { setOpenFac(''); toList(); }} onFaculty={setOpenFac} /> : (
+        : open ? <RcSheet courseId={open} perms={perms} onEntry={(c) => router.setParams({ view: 'entry', course: undefined, department_id: c.department_id, level: String(c.level ?? ''), semester_id: c.semester_id } as any)} onBack={() => { setOpenFac(''); toList(); }} onFaculty={setOpenFac} /> : (
           <>
             {!(f.department_id && f.level && f.semester_id) && <View style={st.flow} testID="rc-flow">
               {['الحضور والأهلية', 'السعي والأدوار', 'الدور الأول', 'الدور الثاني', 'التصفية', 'الإقفال والنقل'].map((x, i, a) => (

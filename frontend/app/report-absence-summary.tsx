@@ -26,7 +26,7 @@ const Pick = ({ label, value, onChange, items, all, width, enabled = true, testI
   </View>
 );
 
-const OUT_AR: Record<string, string> = { first: 'دور أول', takmili: 'تكميلي', repeat: 'إعادة', dismiss: 'فصل' };
+const OUT_AR: Record<string, string> = { first: 'دور أول', takmili: 'دور ثانٍ', repeat: 'إعادة', dismiss: 'فصل' };
 
 export default function AbsenceSummaryReport() {
   const { hasPermission } = useAuth();
@@ -91,7 +91,7 @@ export default function AbsenceSummaryReport() {
   return (
     <SafeAreaView style={reportPage.container} edges={['bottom']}>
       <ScrollView contentContainerStyle={reportPage.content}>
-        <ReportHero title="المحصلة النهائية للغياب" subtitle="كشف الغياب الرسمي لمستوى وشعبة: دور أول · تكميلي · إعادة · فصل — بحدود إعدادات الكلية"
+        <ReportHero title="المحصلة النهائية للغياب" subtitle="كشف الغياب الرسمي لمستوى وشعبة: دور أول · دور ثانٍ · إعادة · فصل — بحدود إعدادات الكلية"
           onBack={() => goBack()} canExport={!!data?.rows.length && hasPermission('export_reports')} onPdf={() => exp('pdf')} onExcel={() => exp('excel')}
           exporting={exporting} testID="absence-summary-hero" />
         <ReportFilters onRun={run} running={running} hasRun={!!data}>
@@ -110,7 +110,7 @@ export default function AbsenceSummaryReport() {
             <ReportKpis testID="as-kpis" items={[
               { label: 'الطلاب', value: data.students, color: '#1a2540', icon: 'people', sub: guests && data.guests_total ? `${data.home_students ?? 0} من القسم + ${data.students - (data.home_students ?? 0)} ضيف` : 'من القسم والمستوى', active: !outcome && false, onPress: () => setOutcome(''), testID: 'as-kpi-all' },
               kpi('first', 'دور أول', '#2e7d32', 'checkmark-circle', 'في كل مقرراته'),
-              kpi('takmili', 'تكميلي', '#ef6c00', 'alert-circle', `في ${cc?.takmili ?? 0} مقرر`),
+              kpi('takmili', 'دور ثانٍ', '#ef6c00', 'alert-circle', `في ${cc?.takmili ?? 0} مقرر`),
               kpi('repeat', 'إعادة', '#c62828', 'refresh-circle', `في ${cc?.repeat ?? 0} مقرر`),
               kpi('dismiss', 'فصل', '#6b0f0f', 'close-circle', `في ${cc?.dismiss ?? 0} مقرر`),
             ]} />

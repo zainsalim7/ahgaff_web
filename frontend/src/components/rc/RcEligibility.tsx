@@ -25,7 +25,7 @@ export const RcEligibility = ({ departmentId, level, semesterId, onChanged, onOp
       <View style={[rc.card, { padding: 10, flexDirection: 'row-reverse', alignItems: 'center', gap: 8, flexWrap: 'wrap' }]}>
         <Text style={{ fontSize: 16, fontWeight: '800', color: '#1a2540' }}>كشف الحضور والأهلية</Text>
         {!!d && <Badge text={`مؤهل ${d.counts.first}`} color="#2e7d32" testID="rc-elig-first" />}
-        {!!d && <Badge text={`تكميلي ${d.counts.takmili}`} color="#ef6c00" testID="rc-elig-takmili" />}
+        {!!d && <Badge text={`دور ثانٍ ${d.counts.takmili}`} color="#ef6c00" testID="rc-elig-takmili" />}
         {!!d && <Badge text={`إعادة ${d.counts.repeat}`} color="#c62828" testID="rc-elig-repeat" />}
         {!!d && <Badge text={`فصل ${d.counts.dismiss}`} color="#7f1d1d" testID="rc-elig-dismiss" />}
         <View style={{ flex: 1 }} />

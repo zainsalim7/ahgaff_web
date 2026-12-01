@@ -424,6 +424,11 @@ async def publish_batch(batch_id: str, data: dict = Body(default={}), current_us
         raise HTTPException(status_code=400, detail="تم التراجع عن هذه الرفعة")
     if not b.get("draft"):
         raise HTTPException(status_code=400, detail="هذه الرفعة منشورة مسبقاً")
+    return await _publish_one(db, current_user, b)
+
+
+async def _publish_one(db, current_user: dict, b: dict) -> dict:
+    batch_id = str(b["_id"])
     r = await db.result_entries.update_many({"$or": [{"batch_id": batch_id}, {"draft_batch_id": batch_id}]},
                                             {"$set": {"batch_hidden": False, "draft_batch_id": None, "prev_visible": None}})
     send = bool(b.get("notify_on_publish"))
@@ -443,6 +448,46 @@ async def publish_batch(batch_id: str, data: dict = Body(default={}), current_us
     if uids:
         msg += f" · أُرسل إشعار «صدرت نتيجتك» إلى {len(uids)} طالب"
     return {"published": r.matched_count, "notified": len(uids), "message": msg}
+
+
+async def _drafts_in(db, user: dict, faculty_id: str, department_id: str, level) -> list:
+    """مسودات الرفعات غير المنشورة ضمن نطاق المستخدم ∩ الكلية/القسم/المستوى المختار"""
+    deps = (await _scope_student_query(db, user, faculty_id, department_id)).get("department_id")
+    q: dict = {"kind": "import", "draft": True, "undone": {"$ne": True}, "event_only": {"$ne": True}, "department_ids.0": {"$exists": True}}
+    if deps is not None:
+        allowed = [deps] if isinstance(deps, str) else deps["$in"]
+        q["department_ids"] = {"$not": {"$elemMatch": {"$nin": allowed}}}
+    if level not in (None, ""):
+        q["level"] = int(level)
+    return [b async for b in db.result_batches.find(q, {"changes": 0}).sort("created_at", 1)]
+
+
+@router.get("/results/publish-scope")
+async def publish_scope_preview(faculty_id: str = "", department_id: str = "", level: str = "", current_user: dict = Depends(get_current_user)):
+    """📢 النشر للطلاب: ما الجديد غير المنشور في النطاق المختار"""
+    _guard(current_user)
+    items = await _drafts_in(get_db(), current_user, faculty_id, department_id, level)
+    return {"items": [{"id": str(b["_id"]), "scope_name": b.get("scope_name", ""), "level": b.get("level"), "semester": b.get("semester"),
+                       "academic_year": b.get("academic_year"), "file_name": b.get("file_name", ""), "counts": b.get("counts") or {},
+                       "created_by_name": b.get("created_by_name", ""),
+                       "created_at": b["created_at"].isoformat() if isinstance(b.get("created_at"), datetime) else b.get("created_at")} for b in items]}
+
+
+@router.post("/results/publish-scope")
+async def publish_scope(data: dict = Body(...), current_user: dict = Depends(get_current_user)):
+    """📢 نشر كل التحديثات المعتمدة غير المنشورة لكلية/قسم/مستوى دفعة واحدة — المنشور سابقاً لا يتغير"""
+    _guard(current_user)
+    db = get_db()
+    items = await _drafts_in(db, current_user, data.get("faculty_id") or "", data.get("department_id") or "", data.get("level"))
+    if not items:
+        return {"published": 0, "batches": 0, "notified": 0, "message": "لا توجد تحديثات جديدة للنشر — المنشور للطلاب كما هو"}
+    pub = notified = 0
+    for b in items:
+        r = await _publish_one(db, current_user, b)
+        pub += r["published"]
+        notified += r["notified"]
+    msg = f"تم نشر {len(items)} تحديث: أصبحت {pub} نتيجة ظاهرة للطلاب"
+    return {"published": pub, "batches": len(items), "notified": notified, "message": msg + (f" · أُرسل إشعار إلى {notified} طالب" if notified else "")}
 
 
 async def _drop_superseded(db, b: dict) -> None:

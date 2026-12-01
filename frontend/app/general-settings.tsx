@@ -1358,7 +1358,7 @@ export default function GeneralSettingsScreen() {
                 ))}
               </View>
 
-              <Text style={styles.label}>حد الإعادة (%) — تجاوز الإجمالي هذا الحد في مقرر = «إعادة»، وما بين الحد الإجمالي وهذا الحد = «تكميلي»</Text>
+              <Text style={styles.label}>حد الإعادة (%) — تجاوز الإجمالي هذا الحد في مقرر = «إعادة»، وما بين الحد الإجمالي وهذا الحد = «دور ثانٍ»</Text>
               <View style={styles.optionsRow}>
                 {[40, 50, 50.9, 60].map(percent => (
                   <TouchableOpacity key={percent} style={[styles.optionBtn, facultySettings.repeat_absence_percent === percent && styles.optionBtnActive]}
@@ -1377,7 +1377,7 @@ export default function GeneralSettingsScreen() {
                   </TouchableOpacity>
                 ))}
               </View>
-              <Text style={{ fontSize: 12, color: '#64748b', marginBottom: 6, textAlign: 'right' }}>المحصلة النهائية: تجاوز حد بلا عذر أو بعذر أو الإجمالي = تكميلي (دور ثانٍ) · تجاوز حد الإعادة = إعادة المقرر · تجاوز حد الفصل = فصل</Text>
+              <Text style={{ fontSize: 12, color: '#64748b', marginBottom: 6, textAlign: 'right' }}>المحصلة النهائية: تجاوز حد بلا عذر أو بعذر أو الإجمالي = دور ثانٍ · تجاوز حد الإعادة = إعادة المقرر · تجاوز حد الفصل = فصل</Text>
 
               <Text style={[styles.label, { marginTop: 20, color: '#1565c0' }]}>مدة التحضير (دقيقة)</Text>
               <Text style={{ fontSize: 12, color: '#888', marginBottom: 8 }}>المدة المتاحة للأستاذ لتسجيل الحضور بعد فتح التحضير</Text>

@@ -50,7 +50,7 @@ export const RcDecisionModal = ({ courseId, row, kind, cap, onClose, onDone }: {
           {kind === 'second_uncapped' && (
             <TouchableOpacity style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 6, marginTop: 12 }} onPress={() => setF({ ...f, deduct: !f.deduct })} testID="rc-decision-deduct-toggle">
               <Ionicons name={f.deduct ? 'checkbox' : 'square-outline'} size={20} color="#6d28d9" />
-              <Text style={rc.td}>خصم 10% من الدرجة (للتكميلي بقرار المجلس) — أزل العلامة لاحتسابها كاملة دون خصم</Text>
+              <Text style={rc.td}>خصم 10% من الدرجة (للدور الثاني بقرار المجلس) — أزل العلامة لاحتسابها كاملة دون خصم</Text>
             </TouchableOpacity>
           )}
           {kind === 'exceptional' && (

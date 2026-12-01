@@ -76,7 +76,7 @@ export const StudentResultsCard = ({ studentId, years, canManage, onClose }: { s
   };
 
   const hide = async (e: Entry) => {
-    if (e.hidden_by_batch) { setErr('هذه النتيجة مخفية بإخفاء الرفعة كاملة — أظهِرها من «سجل العمليات»'); return; }
+    if (e.hidden_by_batch) { setErr('هذه النتيجة مخفية بإخفاء الرفعة كاملة — أظهِرها من «النشر للطلاب» ← سجل العمليات'); return; }
     try { await api.post(`/results/entries/${e.id}/visibility`, { hidden: !e.hidden }); await load(); }
     catch (x: any) { setErr(x?.response?.data?.detail || 'فشلت العملية'); }
   };
