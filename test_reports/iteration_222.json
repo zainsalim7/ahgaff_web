@@ -1,0 +1,36 @@
+{
+  "summary": "Frontend-only test (Playwright, admin) of the Results Center «الإقفال والنشر» bar (direct publish and pause/resume) and the «سجل العمليات» button on the results page. All requested items pass. (1) /student-results: results-history-open-btn reads «سجل العمليات». The modal (results-history-modal) shows only the history list; no pub-* publish panel elements are present. (2) results-center view=final: rc-step-final reads «الإقفال والنشر · غير مقفل». rc-approval-bar-final shows rc-wf-final-btn «إقفال نهائي», rc-ab-publish «نشر للطلاب» and rc-pause-btn «إيقاف العرض». Clicking pause showed the confirm dialog, which was accepted. Then rc-pause-state «العرض موقوف: الدراسات الإسلامية» appeared, the button became «استئناف العرض», and /api/results/pauses returned a department pause for 698e501d with can_resume=true. The pause survived a reload. Resume removed the badge, the button went back to «إيقاف العرض», and /api/results/pauses returned []. (3) Publish modal with real data: the title is «النشر للطلاب · الدراسات الإسلامية · المستوى 3». The semester's academic_year 2024-2025 is NOT in /api/settings/academic-years (which has 2026-2027 and 2025-2026), so the year falls back to years[0]=2026-2027, as the code intends. rc-pub-sem is empty for the summer term (term=3) and rc-pub-term-hint shows. All 3 courses are unlocked (rc-pub-unlocked-warn), so rc-publish-btn is disabled. A real full publish was NOT done: it needs coursework locked AND the first round approved for courses with 72 enrolled students, and seeding that would change the department's real sheets. Instead the publish chain was tested with mocked network calls: preview returns 1 locked course and 1 unlocked course; choosing semester 2 enables the button and shows the partial warning. The confirm text was correct. The calls ran in order: POST /api/rc/publish {department_id, level:3, semester_id, semester_no:2, academic_year:'2026-2027', notify:true, course_ids:['c1']}, then POST /api/results/batches/FAKEBATCH/publish. The success message rc-publish-msg read «تم النشر للطلاب: 6 طالب · 1 مقرر — تم النشر…». (4) Regression: the elig (rc-absence-bar), entry, first, second and exc (rc-approval-bar-{tab}) tabs all render with the stepper and no page errors. rc-pause-btn appears only on the final tab.",
+  "backend_issues": {"critical": [], "minor": [
+    {"endpoint": "POST /api/rc/publish", "issue": "The response message still says 'حُفظت في «النتائج» كمسودة مخفية — انشرها من «النشر للطلاب»'. The frontend replaces it, but the text is now wrong for the direct publish flow."}
+  ]},
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "RcPublishModal button label", "issue": "When no course is locked, picked=0 < total, so partial=true and the disabled button reads «نشر 0 مقرر للطلاب». It would be better to show «نشر للطلاب الآن» or a hint such as «لا مقررات جاهزة».", "selector": "[data-testid='rc-publish-btn']", "priority": "LOW"}
+    ],
+    "integration_issues": [
+      {"flow": "Publish while display paused", "issue": "If the department (or its faculty, or 'all') is paused, «نشر للطلاب» still succeeds, but students see nothing. This is exactly the user's original confusion. The modal does not warn about the active pause. Suggest a warning in RcPublishModal (e.g. 'العرض موقوف — لن تظهر النتائج حتى تستأنف') or an offer to resume.", "affected_selectors": ["[data-testid='rc-publish-modal']", "[data-testid='rc-pause-state']"]},
+      {"flow": "Two-step publish failure", "issue": "go() calls /rc/publish and then /results/batches/{id}/publish. If the second call fails, a hidden draft is left behind and the error shown is the generic 'فشل الاعتماد', with no hint that a draft exists. If /rc/publish returns link_skipped (e.g. no manage_results), grade_imports and student_grades are still inserted. Consider a single backend endpoint (publish=true flag) for atomic behaviour, or a clearer error message.", "affected_selectors": ["[data-testid='rc-publish-btn']"]}
+    ],
+    "design_issues": [
+      {"screen": "Results Center final bar", "issues": ["PauseBtn uses window.alert for errors and shows no success message (only the badge changes). Acceptable, but inconsistent with rc-wf-msg."]}
+    ]
+  },
+  "test_report_links": [],
+  "action_items": [
+    "Optional: warn in RcPublishModal when a pause is active for the department, faculty or all scope.",
+    "Optional: fix the /rc/publish response message (no longer a draft).",
+    "Optional: show a better rc-publish-btn label when 0 courses are pickable.",
+    "Optional: handle failure of the second publish call with a clear message, or make publishing atomic in the backend."
+  ],
+  "critical_code_review_comments": [
+    "RcPublishModal.go: the two sequential calls are not atomic (see the integration issue above).",
+    "PauseBtn picks the first matching pause (all, department or faculty). If both a faculty pause and a department pause exist, resuming one leaves the other active; the badge then shows the remaining one after load(). That is OK, but the user needs two clicks.",
+    "stepsOf final sub: 'نُشرت النتائج' depends on results_draft, which is true when any results_center grade import exists, so the label is not tied to the batch actually being published or undone."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "N/A (skipped as requested)", "frontend": "100% of requested checks (full real publish replaced by a mocked-network check)"},
+  "seed_data_creation": "None persisted. The pause/resume toggle on department 698e501d97fef774e66e93a9 was run once and restored (/api/results/pauses = []). Note: set_pause writes pause/resume event_only entries to result_batches (history log), so two event entries were added by this test. No publish or batch was created, because the publish chain was fully mocked through page.route.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Login: POST /api/auth/login, then set localStorage token and user. Dialogs: use page.on('dialog') with asyncio.ensure_future(d.accept()) (import asyncio). The pickers are native <select data-testid=...>. Semester 6a21bee0... is summer (term 3, 2024-2025), and that year is not in settings years. All 3 level-3 courses in dept 698e501d are unlocked, so a real publish needs coursework locked plus the first round approved."
+}

@@ -5,14 +5,16 @@ import api from '../../services/api';
 import { ModalShell, PickerField, SEMS } from '../results/resultsUi';
 import { Btn, Msg, Badge, confirmBox, rc } from './rcUi';
 
-export const RcPublishModal = ({ departmentId, departmentName, level, semesterId, defaultTerm, years, semYear, preselect, onClose, onDone }: {
-  departmentId: string; departmentName: string; level: string; semesterId: string; defaultTerm: string; years: string[]; semYear?: string; preselect?: string; onClose: () => void; onDone?: () => void;
+export const RcPublishModal = ({ departmentId, departmentName, level, semesterId, defaultTerm, years, semYear, preselect, onClose, onDone, facultyId }: {
+  departmentId: string; departmentName: string; level: string; semesterId: string; defaultTerm: string; years: string[]; semYear?: string; preselect?: string; onClose: () => void; onDone?: () => void; facultyId?: string;
 }) => {
   const [courses, setCourses] = useState<any[] | null>(null);
   const [sel, setSel] = useState<Set<string>>(new Set());
   const [p, setP] = useState({ semester_no: ['1', '2'].includes(defaultTerm) ? defaultTerm : '', academic_year: (semYear && years.includes(semYear) ? semYear : years[0]) || '', notify: true });
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [paused, setPaused] = useState('');
+  useEffect(() => { api.get('/results/pauses').then((r) => { const x = (r.data.items || []).find((i: any) => i.scope === 'all' || i.scope_id === departmentId || (i.scope === 'faculty' && i.scope_id === facultyId)); setPaused(x ? x.scope_name : ''); }).catch(() => {}); }, [departmentId]);
   useEffect(() => {
     api.get('/rc/publish/preview', { params: { department_id: departmentId, level, semester_id: semesterId } })
       .then((r) => {
@@ -34,16 +36,15 @@ export const RcPublishModal = ({ departmentId, departmentName, level, semesterId
     if (!(await confirmBox(`نشر نتائج ${picked.length} من ${courses?.length} مقرر لـ ${departmentName.trim()} · المستوى ${level} للطلاب الآن؟${partial ? '\nبقية المقررات تظهر للطالب «لم تصدر بعد» ولا يُحسب المعدل حتى تكتمل.' : ''}`))) return;
     setBusy(true); setMsg(null);
     try {
-      const r = await api.post('/rc/publish', { department_id: departmentId, level: Number(level), semester_id: semesterId, ...p, semester_no: Number(p.semester_no), course_ids: [...sel] });
-      if (!r.data.results_batch_id) { setMsg({ ok: false, text: r.data.link_skipped || r.data.message }); return; }
-      const q = await api.post(`/results/batches/${r.data.results_batch_id}/publish`);
-      setMsg({ ok: true, text: `تم النشر للطلاب: ${r.data.students} طالب · ${r.data.courses} مقرر — ${q.data.message}` });
+      const r = await api.post('/rc/publish', { department_id: departmentId, level: Number(level), semester_id: semesterId, ...p, semester_no: Number(p.semester_no), course_ids: [...sel], publish: true });
+      setMsg({ ok: r.data.draft === false, text: r.data.link_skipped || r.data.message });
       onDone?.();
     } catch (e: any) { setMsg({ ok: false, text: e?.response?.data?.detail || 'فشل الاعتماد' }); } finally { setBusy(false); }
   };
   return (
     <ModalShell title={`النشر للطلاب · ${departmentName.trim()} · المستوى ${level}`} icon="megaphone-outline" onClose={onClose} testID="rc-publish-modal">
       <Text style={[rc.td, { color: '#475569', marginBottom: 10 }]}>يُبنى لكل طالب بيان درجات الفصل (الدرجة النهائية والتقدير وشارة الدور لكل مقرر) ونتيجة الفصل، ويُنشر للطلاب مباشرة في صفحة «النتائج» والتطبيق. ما نُشر سابقاً ولم يتغير يبقى كما هو، والتعديلات الجديدة تحل محل القديمة. يمكن التراجع من «سجل العمليات» في صفحة النتائج.</Text>
+      {!!paused && <Text style={{ color: '#c62828', fontWeight: '800', textAlign: 'right', marginBottom: 8 }} testID="rc-pub-paused-warn">تنبيه: العرض موقوف ({paused}) — لن يرى الطلاب النتائج بعد النشر حتى تضغط «استئناف العرض»</Text>}
       <Msg m={msg} testID="rc-publish-msg" />
       <Text style={[rc.td, { color: '#1565c0', fontWeight: '700', marginBottom: 6 }]}>اختر المقررات الجاهزة للاعتماد (اعتماد جزئي مسموح):</Text>
       {courses && courses.map((c) => {
@@ -71,7 +72,7 @@ export const RcPublishModal = ({ departmentId, departmentName, level, semesterId
         <Text style={rc.td}>إشعار الطلاب الذين أُضيفت أو تغيّرت نتيجتهم</Text>
       </TouchableOpacity>
       <View style={{ flexDirection: 'row-reverse' }}>
-        <Btn icon="checkmark-done" label={partial ? `نشر ${picked.length} مقرر للطلاب` : 'نشر للطلاب الآن'} color="#6d28d9" onPress={go} disabled={busy || !picked.length || !p.semester_no || !p.academic_year} testID="rc-publish-btn" />
+        <Btn icon="checkmark-done" label={!picked.length ? 'لا مقررات جاهزة للنشر' : partial ? `نشر ${picked.length} مقرر للطلاب` : 'نشر للطلاب الآن'} color="#6d28d9" onPress={go} disabled={busy || !picked.length || !p.semester_no || !p.academic_year} testID="rc-publish-btn" />
       </View>
     </ModalShell>
   );

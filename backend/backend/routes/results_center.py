@@ -737,9 +737,14 @@ async def publish(data: dict = Body(...), current_user: dict = Depends(get_curre
     by_id = {str(x["_id"]): x async for x in db.students.find({"_id": {"$in": [ObjectId(k) for k in per if ObjectId.is_valid(k)]}},
                                                               {"student_id": 1, "department_id": 1, "user_id": 1, "full_name": 1})}
     linked = await link_grades_import(db, current_user, iid, imp, students, by_id, bool(data.get("notify", True)))
+    if data.get("publish") and linked.get("results_batch_id"):
+        from .student_results import _publish_one
+        b = await db.result_batches.find_one({"_id": ObjectId(linked["results_batch_id"])})
+        pr = await _publish_one(db, current_user, b)
+        linked = {**linked, "draft": False, "published": pr["published"], "notified": pr["notified"]}
     await log_activity(current_user, "rc_publish", "grade_imports", iid, f"م{level} ف{sem_no} {year}", {"students": len(docs), "courses": len(sheets), "partial": bool(rest)})
     return {"import_id": iid, "students": len(docs), "courses": len(sheets), "partial": bool(rest), **linked,
-            "message": f"تم الاعتماد: {len(docs)} طالب و{len(sheets)} من {len(all_sheets)} مقرر" + (" (اعتماد جزئي — بقية المقررات «لم تصدر بعد»)" if rest else "") + " · حُفظت في «النتائج» كمسودة مخفية — انشرها من «النشر للطلاب»"}
+            "message": f"تم الاعتماد: {len(docs)} طالب و{len(sheets)} من {len(all_sheets)} مقرر" + (" (اعتماد جزئي — بقية المقررات «لم تصدر بعد»)" if rest else "") + (f" · نُشرت للطلاب ({linked.get('published', 0)} نتيجة)" if linked.get("draft") is False else " · حُفظت في «النتائج» كمسودة مخفية — انشرها من «سجل العمليات»")}
 
 
 # ==================== 📊 كشف الدور الأول للمستوى (نقاط · فصلي · تراكمي) ====================

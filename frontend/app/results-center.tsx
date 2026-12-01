@@ -196,7 +196,7 @@ export default function ResultsCenterPage() {
       </ScrollView>
       {modal === 'settings' && !!facId && <RcSettingsModal facultyId={facId} facultyName={faculties.find((x) => x.id === facId)?.name || ''} canEdit={canSettings} onClose={() => setModal('')} onSaved={() => {}} />}
       {!!pubCtx && <RcPublishModal departmentId={pubCtx.department_id} departmentName={departments.find((d) => d.id === pubCtx.department_id)?.name || ''} level={pubCtx.level}
-        semesterId={pubCtx.semester_id} preselect={pubCtx.preselect} defaultTerm={String(sems.find((x) => x.id === pubCtx.semester_id)?.term || sem?.term || '')} years={years} semYear={sems.find((x) => x.id === pubCtx.semester_id)?.academic_year} onDone={bump} onClose={() => setPubCtx(null)} />}
+        semesterId={pubCtx.semester_id} preselect={pubCtx.preselect} defaultTerm={String(sems.find((x) => x.id === pubCtx.semester_id)?.term || sem?.term || '')} years={years} semYear={sems.find((x) => x.id === pubCtx.semester_id)?.academic_year} onDone={bump} facultyId={departments.find((d) => d.id === pubCtx.department_id)?.faculty_id} onClose={() => setPubCtx(null)} />}
     </SafeAreaView>
   );
 }
