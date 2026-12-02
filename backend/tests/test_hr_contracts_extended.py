@@ -3,6 +3,7 @@ import os
 
 import pytest
 import requests
+from vp_sig import sig_payload
 
 API = os.environ["REACT_APP_BACKEND_URL"].rstrip("/") + "/api"
 H = "/hr/contracts"
@@ -75,7 +76,7 @@ def test_permissions(ctx):
     assert requests.get(f"{API}{H}/{cid}", headers=E).status_code == 200
     for p in ("", "/pdf", "/statement"):
         assert requests.get(f"{API}{H}/{cid}{p}", headers=E2).status_code == 403, p
-    assert requests.post(f"{API}{H}/{cid}/accept", headers=E2).status_code == 403
+    assert requests.post(f"{API}{H}/{cid}/accept", json=sig_payload(), headers=E2).status_code == 403
     assert requests.post(f"{API}{H}/{cid}/return", json={"note": "x"}, headers=E2).status_code == 403
     assert requests.post(f"{API}{H}/{cid}/return", json={"note": "  "}, headers=E).status_code == 400
     assert requests.post(f"{API}{H}/{cid}/issue", headers=E).status_code == 403
@@ -94,8 +95,8 @@ def test_ledger_edges(ctx):
     cid, _ = _new(ctx)
     requests.post(f"{API}{H}/{cid}/send", headers=A)
     assert requests.put(f"{API}{H}/{cid}", json={"employee_id": ctx["eid"], "fields": {"salary": 1}}, headers=A).status_code == 400  # not editable when sent
-    assert requests.post(f"{API}{H}/{cid}/accept", headers=E).status_code == 200
-    assert requests.post(f"{API}{H}/{cid}/accept", headers=E).status_code == 400
+    assert requests.post(f"{API}{H}/{cid}/accept", json=sig_payload(), headers=E).status_code == 200
+    assert requests.post(f"{API}{H}/{cid}/accept", json=sig_payload(), headers=E).status_code == 400
     assert requests.post(f"{API}{H}/{cid}/issue", headers=A).status_code == 200
     L = lambda h=A, **b: requests.post(f"{API}{H}/{cid}/ledger", json=b, headers=h)
     assert L(h=E, kind="bonus", amount=10, date="2026-11-01").status_code == 403

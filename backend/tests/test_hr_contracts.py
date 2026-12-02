@@ -3,6 +3,7 @@ import os
 
 import pytest
 import requests
+from vp_sig import sig_payload
 
 API = os.environ["REACT_APP_BACKEND_URL"].rstrip("/") + "/api"
 
@@ -49,7 +50,7 @@ def test_flow(ctx):
     assert r.status_code == 200, r.text
     assert requests.post(f"{API}/hr/contracts/{cid}/send", headers=A).status_code == 200
     assert requests.post(f"{API}/hr/contracts/{cid}/ledger", json={"kind": "accrual", "amount": 1, "date": "2026-11-01"}, headers=A).status_code == 400
-    assert requests.post(f"{API}/hr/contracts/{cid}/accept", headers=E).status_code == 200
+    assert requests.post(f"{API}/hr/contracts/{cid}/accept", json=sig_payload(), headers=E).status_code == 200
     assert requests.post(f"{API}/hr/contracts/{cid}/issue", headers=A).status_code == 200
     ctx["cid"] = cid
 

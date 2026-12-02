@@ -42,3 +42,45 @@
 - تسليم مرحلة (عندما `open` أو `rejected`): `POST /hr/contracts/{id}/milestones/{mid}/submit` multipart: `note` و/أو `file` (PDF/صورة/Word/Excel/ZIP حتى 20MB).
 - تنزيل الملف: `GET /hr/contracts/{id}/milestones/{mid}/file`.
 - اعتماد المرحلة من الإدارة يضيف مبلغها لكشف الحساب بنوع `milestone` (له).
+
+---
+## ✍️ التوقيع الإلكتروني على عقد العمل وملاحق التعديل (إلزامي — 2026-12-03)
+الموافقة على العقد صارت **توقيعاً بالإصبع (إلزامي) + تأكيداً بالبصمة/الوجه إن دعمها الجوال** — نفس آلية تطبيق المعلم تماماً.
+
+**شاشة التوقيع** (للعقد في حالة `sent` ولملحق التعديل `amendment.status == "sent"`):
+1. زر «قراءة العقد» (`GET /hr/contracts/{id}/pdf`) أو «قراءة الملحق» (`GET /hr/contracts/{id}/amendment/pdf`). زر «أوافق وأوقّع» معطّل حتى يُفتح المستند مرة.
+2. مربع رسم أبيض بعرض الشاشة (~200 ارتفاع) + «مسح» + إقرار «بتوقيعي أقرّ بأني قرأت البنود ووافقت عليها». مكتبة مقترحة: `react-native-signature-canvas`. التصدير: `data:image/png;base64,...` (< 300KB، ≥ 100×40). امنع الإرسال والمربع فارغ.
+3. البصمة عبر `expo-local-authentication`:
+   ```js
+   const ok = (await LocalAuthentication.hasHardwareAsync()) && (await LocalAuthentication.isEnrolledAsync());
+   let biometric = 'unavailable';
+   if (ok) {
+     const r = await LocalAuthentication.authenticateAsync({ promptMessage: 'أكّد هويتك لتوقيع العقد', cancelLabel: 'إلغاء' });
+     if (!r.success) return; // ألغى ← لا يُرسل شيء
+     biometric = 'verified';
+   }
+   ```
+   البصمة نفسها لا تُرسل — فقط نتيجة التحقق.
+4. الإرسال:
+   - العقد: `POST /api/hr/contracts/{id}/accept`
+   - ملحق التعديل: `POST /api/hr/contracts/{id}/amendment/accept`
+   ```json
+   {"signature": "data:image/png;base64,....", "biometric": "verified" | "unavailable", "device": "Galaxy A54 · Android 14"}
+   ```
+   - `200 {"ok": true, "code": "AB12CD34EF"}` ← «تم التوقيع ✓ رمز التحقق … — بانتظار تعميد الإدارة».
+   - `400` برسائل: «ارسم توقيعك أولاً» / «صورة التوقيع غير صالحة» / «التوقيع صغير جداً — ارسمه بوضوح» / «العقد ليس بانتظار موافقتك» ← اعرضها كما هي.
+   - ⚠️ **النسخ القديمة (زر موافقة بلا توقيع) ستتلقى 400** حتى تُحدَّث.
+5. بعد التوقيع يظهر في العقد: `employee_signature: {at, biometric, code, device}`.
+
+### ملاحق تعديل العقد
+- عند تعديل عقد **معمّد** ترسل الإدارة «ملحق تعديل» — **يبقى العقد سارياً ببنوده الحالية** (الحالة تبقى `issued`، والكشف والساعات والدفعات تعمل) حتى يوقّع الموظف ويُعمَّد الملحق.
+- في عنصر العقد: `amendment: {no, status: "sent"|"returned"|"accepted", status_ar, note, changes: [نصوص التعديلات], employee_note, employee_signature}`.
+  اعرض بطاقة «ملحق تعديل رقم (no)» مع السبب `note` وقائمة `changes`، وزرّي «توقيع الملحق» و«إعادته بملاحظة».
+- إعادة بملاحظة: `POST /api/hr/contracts/{id}/amendment/return {"note": "..."}` (الملاحظة إلزامية).
+- بعد التعميد يختفي `amendment` ويُضاف إلى `amendments: [{no, note, changes, issued_at, ...}]`؛ PDF أي ملحق معمّد: `GET /api/hr/contracts/{id}/amendment/pdf?no=1`.
+- إشعارات جديدة (`type: hr_contract`): «📝 ملحق تعديل على عقدك» و«✅ تم تعميد ملحق التعديل».
+
+### ما يُطبع في PDF
+- العقد والملحق: جدول توقيعين — **الطرف الأول** (توقيع مسؤول شؤون الموظفين + الاسم + الصفة + تاريخ الإرسال + ختم شؤون الموظفين، لقطة ثابتة لحظة الإرسال) و**الطرف الثاني** (توقيع الموظف + «وافق إلكترونياً في» + الجهاز + «تحقق بصمة: نعم/لا»)، و«بصمة الوثيقة» (SHA-256 مختصرة) و«عُمِّد بتاريخ».
+- كشف «له وما عليه»: يُطبع في ذيله توقيع المسؤول والختم.
+- استرجاع العقد للتعديل يمسح التوقيعين، وإعادة الإرسال تتطلب توقيعاً جديداً.

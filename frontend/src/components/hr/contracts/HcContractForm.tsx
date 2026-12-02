@@ -38,7 +38,7 @@ export const HcContractForm = ({ initial, meta, onDone }: { initial?: any; meta:
   const [emps, setEmps] = useState<any[]>([]); const [tpls, setTpls] = useState<any[]>([]);
   const [eid, setEid] = useState(initial?.employee_id || ''); const [tid, setTid] = useState('');
   const [date, setDate] = useState(initial?.contract_date || today()); const [f, setF] = useState<any>(initial?.fields || {});
-  const [ms, setMs] = useState<any[]>(initial?.milestones || []);
+  const [ms, setMs] = useState<any[]>(initial?.milestones || []); const amend = !!initial?._amend; const [note, setNote] = useState(initial?._note || '');
   const pt = f.pay_type || 'monthly';
   const [text, setText] = useState<any>(initial?.text || null); const [showText, setShowText] = useState(false); const [err, setErr] = useState(''); const [busy, setBusy] = useState(false);
   useEffect(() => { api.get(hc('/employees')).then((r) => setEmps(r.data)).catch(() => {}); api.get(hc('/templates')).then((r) => { setTpls(r.data); if (!initial) { setTid(r.data[0]?.id || ''); setF((p: any) => ({ pay_type: r.data[0]?.pay_type || 'monthly', ...p })); } }).catch(() => {}); }, [initial]);
@@ -51,11 +51,14 @@ export const HcContractForm = ({ initial, meta, onDone }: { initial?: any; meta:
     const clean = { ...f, salary: pt === 'monthly' ? f.salary : 0, piece_total: pt === 'piece' ? f.piece_total : 0, hourly_rate: pt === 'piece' ? 0 : f.hourly_rate,
       max_hours_total: pt === 'hourly' ? f.max_hours_total : 0, max_hours_month: pt === 'piece' ? 0 : f.max_hours_month };
     const body = { employee_id: eid, template_id: tid, contract_date: date, fields: clean, text: text || undefined, milestones: pt === 'piece' ? ms : [] };
-    try { if (initial) await api.put(hc(`/${initial.id}`), body); else await api.post(hc(''), body); onDone(); } catch (e) { setErr(errOf(e)); } finally { setBusy(false); }
+    try { if (amend) await api.post(hc(`/${initial.id}/amendment`), { ...body, note }); else if (initial) await api.put(hc(`/${initial.id}`), body); else await api.post(hc(''), body); onDone(); } catch (e) { setErr(errOf(e)); } finally { setBusy(false); }
   };
   const fld = ([k, l, type]: [string, string, string?]) => <div key={k} style={{ flex: 1, minWidth: 200 }}><span style={lbl}>{l}</span><input type={type || 'text'} style={inp} value={f[k] ?? ''} onChange={(e) => setF({ ...f, [k]: e.target.value })} data-testid={`hc-f-${k}`} /></div>;
   return (
     <div style={{ direction: 'rtl' }} data-testid="hc-form">
+      {amend && <div style={{ background: '#ecfeff', border: '1px solid #67e8f9', borderRadius: 10, padding: 10, marginBottom: 10 }} data-testid="hc-f-amend">
+        <b style={{ fontSize: 13 }}>ملحق تعديل على عقد معمّد</b><div style={{ fontSize: 12, color: '#475569' }}>عدّل ما يلزم ثم أرسل الملحق للموظف للتوقيع. يبقى العقد سارياً ببنوده الحالية حتى يوقّع الموظف ويُعمَّد الملحق.</div>
+        <span style={lbl}>سبب / وصف التعديل</span><input style={inp} value={note} onChange={(e) => setNote(e.target.value)} placeholder="مثال: زيادة الراتب بقرار الإدارة" data-testid="hc-f-amend-note" /></div>}
       <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
         <div style={{ flex: 2, minWidth: 260 }}><span style={lbl}>الموظف</span><EmployeeSelect value={eid} onChange={pickEmp} emps={emps} testID="hc-f-employee" disabled={!!initial} /></div>
         {!initial && <div style={{ flex: 1, minWidth: 200 }}><span style={lbl}>نموذج العقد</span><select style={inp} value={tid} onChange={(e) => pickTpl(e.target.value)} data-testid="hc-f-template">{tpls.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select></div>}
@@ -72,7 +75,7 @@ export const HcContractForm = ({ initial, meta, onDone }: { initial?: any; meta:
       <button onClick={editText} style={btn('#f1f5f9', { color: '#0f2440', marginTop: 12 })} data-testid="hc-f-text-toggle">{showText ? 'إخفاء نص العقد' : 'تعديل نص وبنود هذا العقد'}</button>
       {showText && text && <div style={{ marginTop: 8 }}><HcTextEditor value={text} onChange={setText} vars={meta.vars} /></div>}
       {!!err && <div style={{ color: '#b91c1c', fontWeight: 700, marginTop: 8 }} data-testid="hc-f-error">{err}</div>}
-      <button onClick={save} disabled={busy || !eid} style={btn('#0f2440', { marginTop: 12, opacity: busy || !eid ? 0.6 : 1 })} data-testid="hc-f-save">{initial ? 'حفظ التعديلات' : 'إنشاء العقد (مسودة)'}</button>
+      <button onClick={save} disabled={busy || !eid} style={btn('#0f2440', { marginTop: 12, opacity: busy || !eid ? 0.6 : 1 })} data-testid="hc-f-save">{amend ? 'إرسال الملحق للموظف للتوقيع' : initial ? 'حفظ التعديلات' : 'إنشاء العقد (مسودة)'}</button>
     </div>
   );
 };

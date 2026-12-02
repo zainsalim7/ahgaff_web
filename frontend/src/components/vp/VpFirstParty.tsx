@@ -4,16 +4,17 @@ import { btn, card, lbl } from '../corr/CorrUI';
 import { errOf, vp } from './vpUi';
 
 const KINDS: [string, string, string][] = [['signature', 'signatory_signature_id', 'توقيع المسؤول'], ['stamp', 'college_stamp_id', 'ختم الكلية']];
+type Pre = (p: string) => string;
 
-const Slot = ({ kind, id, label, onChanged }: { kind: string; id: string; label: string; onChanged: () => void }) => {
+const Slot = ({ kind, id, label, onChanged, pre }: { kind: string; id: string; label: string; onChanged: () => void; pre: Pre }) => {
   const [src, setSrc] = useState(''); const [err, setErr] = useState('');
   useEffect(() => {
     setSrc('');
-    if (id) api.get(vp(`/assets/${id}`), { responseType: 'blob' }).then((r) => setSrc(URL.createObjectURL(r.data))).catch(() => setSrc(''));
-  }, [id]);
+    if (id) api.get(pre(`/assets/${id}`), { responseType: 'blob' }).then((r) => setSrc(URL.createObjectURL(r.data))).catch(() => setSrc(''));
+  }, [id, pre]);
   const send = async (image: string) => {
     setErr('');
-    try { await api.post(vp(`/settings/first-party/${kind}`), { image }); onChanged(); } catch (e) { setErr(errOf(e)); }
+    try { await api.post(pre(`/settings/first-party/${kind}`), { image }); onChanged(); } catch (e) { setErr(errOf(e)); }
   };
   const pick = (f?: File) => {
     if (!f) return;
@@ -39,14 +40,15 @@ const Slot = ({ kind, id, label, onChanged }: { kind: string; id: string; label:
 };
 
 /** توقيع الطرف الأول وختم الكلية — يُلتقطان في العقد لحظة إرساله للمدرس */
-export const VpFirstParty = ({ settings, onChanged }: { settings: any; onChanged: () => void }) => (
+const VP_DESC = 'يُطبعان في PDF العقد من لحظة إرساله للمدرس (مع اسم «ممثل الطرف الأول» وصفته أعلاه وتاريخ الإرسال)، وفي ذيل كشف الحساب والسندات. لا يمكن إرسال عقد قبل رفعهما. تغييرهما لاحقاً لا يغيّر العقود المرسلة سابقاً.';
+
+export const VpFirstParty = ({ settings, onChanged, pre = vp, title = 'توقيع الطرف الأول وختم الكلية', desc = VP_DESC, stampLabel = 'ختم الكلية' }:
+  { settings: any; onChanged: () => void; pre?: Pre; title?: string; desc?: string; stampLabel?: string }) => (
   <div style={card} data-testid="vp-first-party">
-    <div style={{ fontWeight: 800, color: '#1a2540', marginBottom: 4 }}>توقيع الطرف الأول وختم الكلية</div>
-    <div style={{ fontSize: 12, color: '#64748b', marginBottom: 10 }}>
-      يُطبعان في PDF العقد من لحظة إرساله للمدرس (مع اسم «ممثل الطرف الأول» وصفته أعلاه وتاريخ الإرسال)، وفي ذيل كشف الحساب والسندات. لا يمكن إرسال عقد قبل رفعهما. تغييرهما لاحقاً لا يغيّر العقود المرسلة سابقاً.
-    </div>
+    <div style={{ fontWeight: 800, color: '#1a2540', marginBottom: 4 }}>{title}</div>
+    <div style={{ fontSize: 12, color: '#64748b', marginBottom: 10 }}>{desc}</div>
     <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
-      {KINDS.map(([k, key, label]) => <Slot key={k} kind={k} id={settings?.[key] || ''} label={label} onChanged={onChanged} />)}
+      {KINDS.map(([k, key, label]) => <Slot key={k} kind={k} id={settings?.[key] || ''} label={k === 'stamp' ? stampLabel : label} onChanged={onChanged} pre={pre} />)}
     </div>
   </div>
 );

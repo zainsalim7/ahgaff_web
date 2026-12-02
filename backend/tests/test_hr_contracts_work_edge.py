@@ -4,6 +4,7 @@ import os
 import fitz
 import pytest
 import requests
+from vp_sig import sig_payload
 from bson import ObjectId
 from pymongo import MongoClient
 
@@ -44,7 +45,7 @@ def _issue(ctx, fields, pay_type, milestones=None):
     cid = r.json()["id"]
     A, E = ctx["A"], ctx["E"]
     assert requests.post(f"{API}/{cid}/send", headers=A).status_code == 200
-    assert requests.post(f"{API}/{cid}/accept", headers=E).status_code == 200
+    assert requests.post(f"{API}/{cid}/accept", json=sig_payload(), headers=E).status_code == 200
     assert requests.post(f"{API}/{cid}/issue", headers=A).status_code == 200
     return cid
 

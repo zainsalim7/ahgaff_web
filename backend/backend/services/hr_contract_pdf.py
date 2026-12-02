@@ -1,5 +1,5 @@
 """PDF عقود الموظفين وكشف الحساب وسند الاستلام — بكليشة سجل الخطابات"""
-from .vp_pdf import _doc, _dots, _fill, _money, _para, _styles
+from .vp_pdf import _doc, _dots, _fill, _money, _para, _styles, fp_block, sign_table
 
 HC_VARS = {
     "day": "اليوم", "date": "تاريخ العقد", "ref_no": "رقم العقد", "employee_name": "اسم الموظف", "national_id": "رقم الهوية", "address": "العنوان",
@@ -102,7 +102,7 @@ def contract_ctx(c: dict, st: dict) -> dict:
 
 
 def contract_pdf(c: dict, st: dict, lh: dict = None) -> bytes:
-    from reportlab.platypus import Spacer, Table, TableStyle
+    from reportlab.platypus import Spacer
     S = _styles()
     t = c.get("text") or HC_TEMPLATE
     ctx = contract_ctx(c, st)
@@ -127,17 +127,11 @@ def contract_pdf(c: dict, st: dict, lh: dict = None) -> bytes:
         if t.get("closing"):
             s += [Spacer(1, 8), P(_fill(t["closing"], ctx), "c")]
         s.append(Spacer(1, 14))
-        sigs = [x for x in t.get("signatures") or [] if x.strip()]
-        if sigs:
-            n = 1 if len(sigs) == 1 else 2
-            cw = W / n
-            rows = []
-            for i in range(0, len(sigs), n):
-                pair = sigs[i:i + n] + [""] * (n - len(sigs[i:i + n]))
-                rows.append([_para(_fill(x, ctx), S["h"], cw - 6) for x in pair[::-1]])
-            s.append(Table(rows, colWidths=[cw] * n, style=TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("TOPPADDING", (0, 0), (-1, -1), 8)])))
-        if c.get("employee_accepted_at"):
-            s += [Spacer(1, 10), P(f"وافق الموظف إلكترونياً بتاريخ {c['employee_accepted_at'][:16].replace('T', ' ')}" + (f"، وعُمِّد العقد بتاريخ {c['issued_at'][:16].replace('T', ' ')}" if c.get("issued_at") else "") + ".")]
+        s += sign_table(c, W, S, who="الموظف", role="الطرف الثاني — الموظف", name=c.get("employee_name") or "")
+        extra = [x for x in t.get("signatures") or [] if x.strip() and not x.strip().startswith(("الطرف الأول", "الطرف الثاني"))]
+        s += [P(_fill(x, ctx)) for x in extra]
+        if c.get("amendments"):
+            s += [Spacer(1, 6), P("ملحقات معمّدة على هذا العقد: " + "، ".join(f"ملحق ({a['no']}) بتاريخ {a['issued_at'][:10]}" for a in c["amendments"]) + " — والنص أعلاه شامل لتعديلاتها.")]
         return s
 
     return _doc(story, c.get("ref_no", "contract"), lh)
@@ -173,9 +167,10 @@ def statement_pdf(c: dict, st: dict, lh: dict = None) -> bytes:
         if b.get("pending"):
             out.append(P(f"مبالغ صُرفت ولم يؤكد الموظف استلامها بعد: {_money(b['pending'])} {cur} (غير محتسبة أعلاه)."))
         out += [Spacer(1, 6), P("الدفعات والسلف المستلمة أعلاه مؤكدة إلكترونياً من الموظف، ويُعد تأكيده سند استلام برقمه الموضح."), Spacer(1, 16)]
-        sig = Table([[_ar("الموظف: ......................"), _ar("المحاسب: ......................"), _ar("يعتمد: ......................")]], colWidths=[W / 3] * 3)
+        fp = c.get("_fp") or {}
+        sig = Table([[_ar("الموظف: ......................"), _ar("المحاسب: ......................"), "" if fp.get("sig") or fp.get("stamp") else _ar("يعتمد: ......................")]], colWidths=[W / 3] * 3)
         sig.setStyle(TableStyle([("FONTNAME", (0, 0), (-1, -1), "Amiri-Bold"), ("FONTSIZE", (0, 0), (-1, -1), 10.5), ("ALIGN", (0, 0), (-1, -1), "CENTER")]))
-        return out + [sig]
+        return out + [sig] + fp_block(fp, W, S)
 
     return _doc(story, f"statement-{c['ref_no']}", lh)
 
@@ -204,3 +199,24 @@ def receipt_pdf(c: dict, x: dict, st: dict, lh: dict = None) -> bytes:
                       style=TableStyle([("FONTNAME", (0, 0), (-1, -1), "Amiri-Bold"), ("FONTSIZE", (0, 0), (-1, -1), 11), ("ALIGN", (0, 0), (-1, -1), "CENTER")]))]
 
     return _doc(story, x.get("receipt_no", "receipt"), lh)
+
+
+def amendment_pdf(c: dict, a: dict, st: dict, lh: dict = None) -> bytes:
+    """ملحق تعديل عقد العمل: قائمة التعديلات + توقيع الطرفين"""
+    from reportlab.platypus import Spacer
+    S = _styles()
+    st_map = {"sent": "sent", "returned": "returned", "accepted": "employee_accepted", "issued": "issued"}
+    sc = {"status": st_map.get(a.get("status"), "sent"), "_fp": a.get("_fp"), "_sig": a.get("_sig"), "_hash": a.get("_hash"), "issued_at": a.get("issued_at")}
+
+    def story(W):
+        P = lambda x, s_="p": _para(x, S[s_], W)
+        org = st.get("first_party_org") or "جامعة الأحقاف – كلية التعليم عن بُعد"
+        out = [P(f"ملحق تعديل رقم ({a['no']})", "t"), P(f"على عقد العمل رقم: {c['ref_no']}", "c"), Spacer(1, 6),
+               P(f"يُلحق هذا الملحق بعقد العمل المبرم بين {org} (الطرف الأول) والسيد/ة {c.get('employee_name', '')} (الطرف الثاني)، "
+                 "ويُعد جزءاً لا يتجزأ منه، وقد اتفق الطرفان على التعديلات الآتية:"),
+               P("سبب / وصف التعديل:", "h"), P(a.get("note") or "—"), P("التعديلات:", "h")]
+        out += [P(f"{i}. {x}") for i, x in enumerate(a.get("changes") or [], 1)]
+        out += [Spacer(1, 4), P("وتبقى بقية بنود العقد الأصلي سارية دون تغيير، ويسري هذا الملحق من تاريخ تعميده."), Spacer(1, 14)]
+        return out + sign_table(sc, W, S, who="الموظف", role="الطرف الثاني — الموظف", name=c.get("employee_name") or "")
+
+    return _doc(story, f"amendment-{a['no']}-{c['ref_no']}", lh)

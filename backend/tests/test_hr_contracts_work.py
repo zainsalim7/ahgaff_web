@@ -3,6 +3,7 @@ import os
 
 import pytest
 import requests
+from vp_sig import sig_payload
 
 API = os.environ["REACT_APP_BACKEND_URL"].rstrip("/") + "/api/hr/contracts"
 
@@ -30,7 +31,7 @@ def _issue(ctx, fields, milestones=None, pay_type="monthly"):
     assert r.status_code == 200, r.text
     cid = r.json()["id"]
     assert requests.post(f"{API}/{cid}/send", headers=A).status_code == 200
-    assert requests.post(f"{API}/{cid}/accept", headers=E).status_code == 200
+    assert requests.post(f"{API}/{cid}/accept", json=sig_payload(), headers=E).status_code == 200
     assert requests.post(f"{API}/{cid}/issue", headers=A).status_code == 200
     return cid
 

@@ -3,7 +3,7 @@ from datetime import datetime
 from typing import List, Optional
 
 from bson import ObjectId
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import Response
 from pydantic import BaseModel
 
@@ -150,6 +150,9 @@ def _out(c: dict) -> dict:
     ms = c.get("milestones") or []
     d["milestones"] = [{k: v for k, v in m.items() if k != "file_path"} | {"has_file": bool(m.get("file_path"))} for m in ms]
     d["milestones_done"] = round(sum(m["amount"] for m in ms if m.get("status") == "approved"), 2)
+    if c.get("amendment"):
+        from .hr_contracts_sign import AM_STATUS
+        d["amendment"] = {**c["amendment"], "status_ar": AM_STATUS.get(c["amendment"]["status"], "")}
     return d
 
 
@@ -468,7 +471,9 @@ async def send_contract(cid: str, u: dict = Depends(get_current_user)):
     c = await _admin_get(db, u, cid)
     if not (await employee_user_ids(db, [c["employee_id"]])).get(c["employee_id"]):
         raise HTTPException(status_code=400, detail="لا يوجد حساب دخول لهذا الموظف — أنشئ له حساباً من سجل الموظفين ليتمكن من الموافقة")
-    await _move(db, c, u, ("draft", "returned"), "sent", "إرسال للموظف للموافقة", extra={"employee_note": ""})
+    from .hr_contracts_sign import fp_snapshot
+    await _move(db, c, u, ("draft", "returned"), "sent", "إرسال للموظف للموافقة",
+                extra={"employee_note": "", "employee_signature": None, "first_party_signature": await fp_snapshot(db)})
     await _notify_emp(db, c, "📝 عقد عمل بانتظار موافقتك", f"وصلك عقد العمل {c['ref_no']} — راجع بنوده ووافق عليه أو أعده بملاحظة")
     return {"ok": True}
 
@@ -477,7 +482,7 @@ async def send_contract(cid: str, u: dict = Depends(get_current_user)):
 async def recall_contract(cid: str, u: dict = Depends(get_current_user)):
     db = get_db()
     c = await _admin_get(db, u, cid)
-    await _move(db, c, u, ("sent", "employee_accepted", "returned"), "draft", "استرجاع العقد للتعديل", extra={"employee_accepted_at": None})
+    await _move(db, c, u, ("sent", "employee_accepted", "returned"), "draft", "استرجاع العقد للتعديل", extra={"employee_accepted_at": None, "employee_signature": None, "first_party_signature": None})
     return {"ok": True}
 
 
@@ -502,10 +507,20 @@ async def end_contract(cid: str, body: NoteIn, u: dict = Depends(get_current_use
 
 # ══════════ الموظف ══════════
 @router.post("/{cid}/accept")
-async def accept_contract(cid: str, u: dict = Depends(get_current_user)):
+async def accept_contract(cid: str, request: Request, u: dict = Depends(get_current_user)):
+    """موافقة الموظف = توقيع بالإصبع (إلزامي) + تأكيد البصمة إن دعمها الجهاز · يُحفظ الوقت والجهاز وبصمة مضمون العقد"""
+    from .hr_contracts_sign import AcceptIn, bio_ar, contract_hash, take_signature
+    try:
+        body = AcceptIn(**(await request.json()))
+    except Exception:
+        body = AcceptIn()
     db = get_db()
     c = await _mine_get(db, u, cid)
-    await _move(db, c, u, ("sent",), "employee_accepted", "موافقة الموظف", extra={"employee_accepted_at": _now()})
+    if c["status"] != "sent":
+        raise HTTPException(status_code=400, detail="العقد ليس بانتظار موافقتك")
+    meta = await take_signature(db, request, u, body, cid, contract_hash(c), "contract")
+    await _move(db, c, u, ("sent",), "employee_accepted", f"موافقة الموظف وتوقيعه إلكترونياً ({bio_ar(meta)}) — رمز التحقق {meta['code']}",
+                extra={"employee_accepted_at": meta["at"], "employee_signature": meta})
     await _notify_admins(db, c, "📝 وافق موظف على عقده", f"وافق {c['employee_name']} على العقد {c['ref_no']} — بانتظار التعميد")
     return {"ok": True}
 
@@ -610,8 +625,13 @@ async def dispute_receipt(cid: str, lid: str, body: NoteIn, u: dict = Depends(ge
 async def contract_pdf(cid: str, u: dict = Depends(get_current_user)):
     from services.hr_contract_pdf import contract_pdf as build
     db = get_db()
+    from .hr_contracts_sign import contract_hash, fp_for_pdf, sig_for_pdf
     c = await _can_read(db, u, cid)
     st = await _settings(db)
+    h = contract_hash(c)
+    c["_fp"] = await fp_for_pdf(db, c.get("first_party_signature"), c.get("fields") or {})
+    c["_sig"] = await sig_for_pdf(db, c.get("employee_signature"), h)
+    c["_hash"] = h[:16]
     return _pdf(build(c, st, await _letterhead(db, st)), f"{c['ref_no']}.pdf")
 
 
@@ -619,9 +639,10 @@ async def contract_pdf(cid: str, u: dict = Depends(get_current_user)):
 async def statement(cid: str, u: dict = Depends(get_current_user)):
     from services.hr_contract_pdf import statement_pdf
     db = get_db()
+    from .hr_contracts_sign import cur_fp
     c = await _can_read(db, u, cid)
     st = await _settings(db)
-    return _pdf(statement_pdf(_out(c), st, await _letterhead(db, st)), f"كشف-حساب-{c['ref_no']}.pdf")
+    return _pdf(statement_pdf({**_out(c), "_fp": await cur_fp(db, st)}, st, await _letterhead(db, st)), f"كشف-حساب-{c['ref_no']}.pdf")
 
 
 @router.get("/{cid}/ledger/{lid}/receipt")

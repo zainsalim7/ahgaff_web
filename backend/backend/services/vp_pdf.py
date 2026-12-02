@@ -163,7 +163,7 @@ def _pimg(raw: bytes, h: float, maxw: float):
     return Image(io.BytesIO(raw), width=w, height=w * ih / iw)
 
 
-def sign_table(c: dict, W: float, S: dict) -> list:
+def sign_table(c: dict, W: float, S: dict, who: str = "المدرس", role: str = "الطرف الثاني — مدرس المقرر", name: str = "") -> list:
     """جدول التوقيعين: الطرف الأول (توقيع + ختم من لقطة الإرسال) · الطرف الثاني (توقيع المدرس بالإصبع بعد موافقته)"""
     from reportlab.lib.units import mm
     from reportlab.platypus import Spacer, Table, TableStyle
@@ -178,15 +178,15 @@ def sign_table(c: dict, W: float, S: dict) -> list:
         first.append(Q(f"التاريخ: {fp['date']}"))
     if fp.get("stamp") and status != "draft":
         first.append(_pimg(fp["stamp"], 28 * mm, cw))
-    wait = Q("بانتظار موافقة المدرس") if status in ("sent", "returned") else blank
+    wait = Q(f"بانتظار موافقة {who}") if status in ("sent", "returned") else blank
     second = [Q("توقيع الطرف الثاني"), _pimg(es["img"], 22 * mm, cw) if es else wait, Q("______________________"),
-              Q(c.get("teacher_name") or ""), Q("الطرف الثاني — مدرس المقرر")]
+              Q(name or c.get("teacher_name") or ""), Q(role)]
     if es:
         second += [Q(f"وافق إلكترونياً في: {es['at']}"), Q(f"الجهاز: {es['device'] or '—'}"), Q(f"تحقق بصمة: {'نعم' if es['bio'] else 'لا'}")]
     t = Table([[second, first]], colWidths=[W / 2, W / 2])
     t.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("ALIGN", (0, 0), (-1, -1), "CENTER")]))
     out = [t]
-    if status in ("issued", "completed") and c.get("issued_at"):
+    if status in ("issued", "completed", "ended") and c.get("issued_at"):
         out.append(Q(f"عُمِّد بتاريخ {c['issued_at'][:10]}", "h"))
     if status == "terminated":
         out.append(Q("ملغى", "h"))
