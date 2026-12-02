@@ -703,6 +703,7 @@ async def publish(data: dict = Body(...), current_user: dict = Depends(get_curre
                                 "letter": r["letter"] or r["result"], "grade_letter": r["letter"] or r["result"],
                                 "stage": r["stage"] if r["stage"] in ("first", "second", "tasfiya") else "first"})
             p["rows"].append((r, s["credits"], s["settings"]))
+    rnd = next((k for k in ("exc", "second") if all(s["sheet"]["stages"].get(k) for s in sheets)), "first")
     for p in per.values():
         p["grades"] += [{"course_name": s["course"]["name"], "credits": str(s["credits"] or ""), "total": "", "letter": "لم تصدر بعد",
                          "grade_letter": "لم تصدر بعد", "stage": "first"} for s in rest]
@@ -716,18 +717,17 @@ async def publish(data: dict = Body(...), current_user: dict = Depends(get_curre
     docs, students = [], []
     for sid, p in per.items():
         failed = sum(1 for r, _, _ in p["rows"] if r["result"] == "راسب")
-        sec = sum(1 for r, _, _ in p["rows"] if r["stage"] == "pending")
-        sec2 = sum(1 for r, _, _ in p["rows"] if r["result"] in ("بانتظار الدور الثاني", "بانتظار الدور الاستثنائي"))
-        status = (f"نتائج جزئية: صدرت {len(sheets)} من {len(all_sheets)} مقرر" + (f" · راسب في {failed}" if failed else "") if rest else
-                  "ناجح" if not failed and not sec else f"راسب في {failed} مقرر" if failed and not sec else
-                  f"دور ثانٍ في {sec2} مقرر" if sec == sec2 and not failed else "النتيجة غير مكتملة")
+        cells = [_lcell(r, _units(c), rnd) for r, c, _ in p["rows"]]
+        label = _llabel(cells)
         gpa = None
-        if not sec and not rest:
-            w = [(r["final"], float(c)) for r, c, _ in p["rows"] if isinstance(r["final"], (int, float)) and str(c).replace(".", "", 1).isdigit() and float(c) > 0]
-            if w and sum(c for _, c in w):
-                gpa = round(sum(v * c for v, c in w) / sum(c for _, c in w), 2)
-        cfg = p["rows"][0][2]
-        s = {"student_db_id": sid, "sem_status": status, "sem_gpa": E.fmt(gpa), "cum_gpa": None, "sem_grade": E.letter(gpa, cfg) if gpa is not None else None}
+        if rest:
+            status = f"نتائج جزئية: صدرت {len(sheets)} من {len(all_sheets)} مقرر" + (f" · راسب في {failed}" if failed else "")
+        else:
+            status = label or "ناجح"
+            units = sum(c["units"] for c in cells)
+            if not label and units:
+                gpa = round(sum(c["weighted"] for c in cells) / units, 2)
+        s = {"student_db_id": sid, "sem_status": status, "sem_gpa": E.fmt(gpa), "cum_gpa": None, "sem_grade": E.points_letter(gpa) if gpa is not None else None}
         students.append(s)
         docs.append({"import_id": iid, "student_db_id": sid, "student_name": p["name"], "reg_no": p["reg_no"], "faculty_id": fid, "department_id": dep_id,
                      "level": level, "semester_no": sem_no, "academic_year": year, "batch_no": "", "grades": p["grades"], "result": E.fmt(gpa) or "",
@@ -770,6 +770,13 @@ async def _prev_from_system(db, sids: list, level: int, term: Optional[int]) -> 
 LEVEL_ROUNDS = ("first", "second", "exc")
 
 
+def _units(c) -> float:
+    try:
+        return float(c or 0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
 def _lcell(r: dict, u: float, rnd: str) -> dict:
     def ok(t):
         pt = E.points(t)
@@ -802,7 +809,7 @@ def _llabel(cells: list):
         return "فصل" if any(c.get("att") == "dismiss" for c in cells) else "إعادة"
     if "pending" in sts:
         return "غير مكتمل"
-    for k, lb in (("second", "دور ثان"), ("exc", "تصفية"), ("failed", "راسب")):
+    for k, lb in (("second", "دور ثانٍ"), ("exc", "تصفية"), ("failed", "راسب")):
         if k in sts:
             return lb
     return None

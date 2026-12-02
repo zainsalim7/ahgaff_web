@@ -34,7 +34,7 @@ def test_level_sheet_round(s, rnd):
         for c in row["cells"]:
             if c:
                 assert c["state"] in ("pass", "second", "pending", "blocked", "exc", "failed")
-        assert row["sem"]["label"] in (None, "غير مكتمل", "فصل", "إعادة", "دور ثان", "تصفية", "راسب")
+        assert row["sem"]["label"] in (None, "غير مكتمل", "فصل", "إعادة", "دور ثانٍ", "تصفية", "راسب")
 
 
 def test_level_sheet_default_is_first(s):
@@ -112,7 +112,7 @@ def test_llabel():
     R = _rc()
     c = lambda st, att=None: {"state": st, "letter": "هـ", "att": att}
     assert R._llabel([c("pass")]) is None
-    assert R._llabel([c("pass"), c("second")]) == "دور ثان"
+    assert R._llabel([c("pass"), c("second")]) == "دور ثانٍ"
     assert R._llabel([c("blocked", "dismiss")]) == "فصل"
     assert R._llabel([c("blocked", "repeat")]) == "إعادة"
     assert R._llabel([c("exc")]) == "تصفية"
