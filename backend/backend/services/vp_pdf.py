@@ -189,7 +189,22 @@ def contract_pdf(c: dict, st: dict, lh: dict = None) -> bytes:
         sig = Table(rows, colWidths=[W / 2, W / 2])
         sig.setStyle(TableStyle([("FONTNAME", (0, 0), (-1, -1), "Amiri-Bold"), ("FONTSIZE", (0, 0), (-1, -1), 10.5),
                                  ("ALIGN", (0, 0), (-1, -1), "RIGHT"), ("TOPPADDING", (0, 0), (-1, -1), 10), ("TEXTCOLOR", (0, 0), (-1, -1), colors.black)]))
-        return s + [sig]
+        s.append(sig)
+        es = c.get("_sig")
+        if es:
+            import io
+            from reportlab.platypus import Image
+            from reportlab.lib.units import mm
+            from reportlab.lib.utils import ImageReader
+            iw, ih = ImageReader(io.BytesIO(es["img"])).getSize()
+            h = 18 * mm
+            img = Image(io.BytesIO(es["img"]), width=min(h * iw / ih, W / 2 - 10), height=h)
+            box = Table([[_ar("توقيع الطرف الثاني (إلكتروني):"), ""], [img, ""]], colWidths=[W / 2, W / 2])
+            box.setStyle(TableStyle([("FONTNAME", (0, 0), (-1, -1), "Amiri-Bold"), ("FONTSIZE", (0, 0), (-1, -1), 10), ("ALIGN", (0, 0), (-1, -1), "RIGHT")]))
+            s += [Spacer(1, 4), box, P(es["text"], "c")]
+            if not es["valid"]:
+                s.append(P("تنبيه: عُدّل مضمون العقد بعد توقيع الطرف الثاني — التوقيع لا يطابق هذه النسخة", "c"))
+        return s
 
     return _doc(story, c["ref_no"], lh)
 

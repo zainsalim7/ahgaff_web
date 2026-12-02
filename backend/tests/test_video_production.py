@@ -5,6 +5,8 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 import requests
+sys_path_fix = __import__("sys").path.insert(0, __import__("os").path.dirname(__file__))
+from vp_sig import sig_payload  # noqa: E402
 
 BASE_URL = os.environ.get("REACT_APP_BACKEND_URL").rstrip("/")
 VP = f"{BASE_URL}/api/video-production"
@@ -118,7 +120,7 @@ class TestVideoProduction:
         st = lambda a: requests.post(f"{VP}/contracts/{S['cid']}/status", json={"action": a}, headers=H["admin"])
         assert st("issue").status_code == 400  # new flow: cannot issue from draft
         assert st("send").status_code == 200
-        assert requests.post(f"{VP}/my/contracts/{S['cid']}/accept", headers=H["teacher"]).status_code == 200
+        assert requests.post(f"{VP}/my/contracts/{S['cid']}/accept", json=sig_payload(), headers=H["teacher"]).status_code == 200
         assert st("issue").status_code == 200
         assert requests.put(f"{VP}/contracts/{S['cid']}/items/spec", json={"status": "accepted"}, headers=H["admin"]).status_code == 200
 

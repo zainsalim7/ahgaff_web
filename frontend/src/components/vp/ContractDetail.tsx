@@ -5,7 +5,23 @@ import { Badge, btn, card, inp, td, th } from '../corr/CorrUI';
 import { Bar, C_COLOR, ITEM_COLOR, P_COLOR, errOf, money, pdf, sColor, vp } from './vpUi';
 
 const Kv = ({ k, v }: { k: string; v: any }) => <div style={{ fontSize: 12.5 }}><span style={{ color: '#64748b' }}>{k}: </span><strong>{v || '—'}</strong></div>;
-const FLOW_HINT: Record<string, string> = { draft: 'أرسل العقد للمدرس ليوافق عليه من تطبيقه', sent: 'العقد ظاهر في تطبيق المدرس بانتظار موافقته', returned: 'أعاده المدرس بملاحظة — عدّله ثم أرسله مجدداً', teacher_accepted: 'وافق المدرس — أكّد التعميد ليصبح العقد ساري وملزم' };
+const BIO_AR: Record<string, string> = { verified: 'مع تأكيد البصمة', unavailable: 'الجوال لا يدعم البصمة', none: 'دون بصمة' };
+
+const SignatureCard = ({ id, s }: { id: string; s: any }) => {
+  const [src, setSrc] = React.useState('');
+  React.useEffect(() => { api.get(vp(`/contracts/${id}/signature`), { responseType: 'blob' }).then((r) => setSrc(URL.createObjectURL(r.data))).catch(() => setSrc('')); }, [id, s.id]);
+  return (
+    <div style={{ ...card, display: 'flex', gap: 14, alignItems: 'center', flexWrap: 'wrap', borderColor: '#bbf7d0', background: '#f0fdf4' }} data-testid="vp-cd-signature">
+      {src ? <img src={src} alt="توقيع المدرس" style={{ height: 64, background: '#fff', border: '1px solid #e2e8f0', borderRadius: 8, padding: 4 }} data-testid="vp-cd-signature-img" /> : null}
+      <div style={{ fontSize: 12.5, lineHeight: 1.9, color: '#14532d' }}>
+        <b>وقّع المدرس إلكترونياً</b> · {s.at?.slice(0, 16).replace('T', ' ')} · {BIO_AR[s.biometric] || ''}<br />
+        رمز التحقق: <b data-testid="vp-cd-signature-code">{s.code}</b>{s.device ? ` · الجهاز: ${s.device}` : ''}
+      </div>
+    </div>
+  );
+};
+
+const FLOW_HINT: Record<string, string> = { draft: 'أرسل العقد للمدرس ليوافق عليه من تطبيقه', sent: 'العقد ظاهر في تطبيق المدرس بانتظار موافقته وتوقيعه بالإصبع (مع البصمة إن دعمها جواله)', returned: 'أعاده المدرس بملاحظة — عدّله ثم أرسله مجدداً', teacher_accepted: 'وافق المدرس — أكّد التعميد ليصبح العقد ساري وملزم' };
 
 export const ContractDetail = ({ id, settings, onEdit, onChanged, onOpenSession }: { id: string; settings: any; onEdit: (c: any) => void; onChanged: () => void; onOpenSession: (sid: string) => void }) => {
   const { hasPermission } = useAuth();
@@ -42,6 +58,7 @@ export const ContractDetail = ({ id, settings, onEdit, onChanged, onOpenSession 
           {B(c.status === 'terminated', 'استعادة كمسودة', '#64748b', () => act('restore'), 'vp-cd-restore')}
         </>}
       </div>
+      {!!c.teacher_signature && <SignatureCard id={id} s={c.teacher_signature} />}
       {FLOW_HINT[c.status] && <div style={{ ...card, background: '#fffbeb', borderColor: '#fde68a', fontSize: 12.5, fontWeight: 700 }} data-testid="vp-cd-hint">{FLOW_HINT[c.status]}{c.status === 'returned' && c.teacher_note ? ` — ملاحظة المدرس: «${c.teacher_note}»` : ''}</div>}
       {!!err && <div style={{ color: '#b91c1c', fontWeight: 700, marginBottom: 8 }} data-testid="vp-cd-error">{err}</div>}
       <div style={{ ...card, display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(210px,1fr))', gap: 6 }}>

@@ -7,6 +7,8 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 import requests
+sys_path_fix = __import__("sys").path.insert(0, __import__("os").path.dirname(__file__))
+from vp_sig import sig_payload  # noqa: E402
 
 import sys
 sys.path.insert(0, os.path.dirname(__file__))
@@ -66,7 +68,7 @@ def _get(H, cid, who="admin"):
 
 def _issue(H, cid):
     assert _st(H, cid, "send").status_code == 200
-    assert requests.post(f"{VP}/my/contracts/{cid}/accept", headers=H["teacher"]).status_code == 200
+    assert requests.post(f"{VP}/my/contracts/{cid}/accept", json=sig_payload(), headers=H["teacher"]).status_code == 200
     assert _st(H, cid, "issue").status_code == 200
 
 
@@ -110,7 +112,7 @@ class TestFlow:
         assert _st(H, cid, "bogus").status_code == 400
         assert cid not in _my_ids(H)
         assert _get(H, cid, "teacher").status_code == 403  # draft hidden from teacher
-        assert requests.post(f"{VP}/my/contracts/{cid}/accept", headers=H["teacher"]).status_code == 404
+        assert requests.post(f"{VP}/my/contracts/{cid}/accept", json=sig_payload(), headers=H["teacher"]).status_code == 404
         assert _st(H, cid, "send").status_code == 200
         assert cid in _my_ids(H)
         assert _st(H, cid, "send").status_code == 400  # already sent
@@ -128,11 +130,21 @@ class TestFlow:
         assert _st(H, cid, "send").status_code == 200
         assert _st(H, cid, "recall").status_code == 200 and _get(H, cid).json()["status"] == "draft"
         assert _st(H, cid, "send").status_code == 200
-        assert requests.post(f"{VP}/my/contracts/{cid}/accept", headers=H["teacher"]).status_code == 200
+        assert requests.post(f"{VP}/my/contracts/{cid}/accept", json={"signature": ""}, headers=H["teacher"]).status_code == 400
+        assert requests.post(f"{VP}/my/contracts/{cid}/accept", json={"signature": "data:image/png;base64,AAAA"}, headers=H["teacher"]).status_code == 400
+        r = requests.post(f"{VP}/my/contracts/{cid}/accept", json=sig_payload(), headers=H["teacher"])
+        assert r.status_code == 200 and len(r.json()["code"]) == 10
         c = _get(H, cid).json()
         assert c["status"] == "teacher_accepted" and c["teacher_accepted_at"]
-        assert requests.post(f"{VP}/my/contracts/{cid}/accept", headers=H["teacher"]).status_code == 400
+        assert c["teacher_signature"]["biometric"] == "verified" and c["teacher_signature"]["code"] == r.json()["code"] and "image" not in c["teacher_signature"]
+        img = requests.get(f"{VP}/contracts/{cid}/signature", headers=H["admin"])
+        assert img.status_code == 200 and img.headers["content-type"] == "image/png"
+        pdf = requests.get(f"{VP}/contracts/{cid}/pdf", headers=H["admin"])
+        assert pdf.status_code == 200 and pdf.content[:4] == b"%PDF"
+        assert requests.post(f"{VP}/my/contracts/{cid}/accept", json=sig_payload(), headers=H["teacher"]).status_code == 400
         assert _st(H, cid, "recall").status_code == 200 and _get(H, cid).json()["teacher_accepted_at"] is None
+        assert _get(H, cid).json()["teacher_signature"] is None
+        assert requests.get(f"{VP}/contracts/{cid}/signature", headers=H["admin"]).status_code == 404
         _issue(H, cid)
         assert _get(H, cid).json()["status"] == "issued"
         assert _st(H, cid, "recall").status_code == 400

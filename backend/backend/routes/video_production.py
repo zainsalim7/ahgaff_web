@@ -548,8 +548,9 @@ async def contract_status(cid: str, body: ActIn, u: dict = Depends(get_current_u
     sets = {"status": to}
     if body.action == "issue":
         sets["issued_at"] = _now().isoformat()
-    if body.action in ("send", "recall"):
+    if body.action in ("send", "recall", "restore"):
         sets["teacher_accepted_at"] = None
+        sets["teacher_signature"] = None
     await db.vp_contracts.update_one({"_id": ObjectId(c["_id"])}, {"$set": sets, "$push": {"history": _hist(label, u, body.note)}})
     if body.action in ("send", "issue", "terminate"):
         await notify_users(db, await _teacher_user_ids(db, c["teacher_id"]), "🎬 عقد الإنتاج المرئي",
@@ -646,6 +647,7 @@ async def contract_pdf(cid: str, request: Request, token: Optional[str] = None):
     if _staff(u) and not _fin(u) and c["teacher_id"] not in await _my_tids(db, u):
         raise HTTPException(status_code=403, detail="العقد يتضمن بيانات مالية — غير مصرح")
     st = await _settings(db)
+    c["_sig"] = await _sig_for_pdf(db, c, st)
     return _pdf_resp(build(c, st, await _letterhead(db, st)), f"{c['ref_no']}.pdf")
 
 
@@ -1044,16 +1046,92 @@ async def _notify_admin(db, c: dict, title: str, msg: str):
     await notify_users(db, list({x for x in ids if x}), title, msg, "video_production", {"type": "video_contract", "id": str(c["_id"]), "route": "/video-production"})
 
 
+class AcceptIn(BaseModel):
+    signature: str = ""
+    biometric: str = "none"
+    device: str = ""
+
+
+def _sign_hash(c: dict, st: dict) -> str:
+    """بصمة رقمية لمضمون العقد وقت التوقيع — أي تعديل لاحق في البنود أو المبالغ أو النص يغيّرها"""
+    import hashlib
+    import json
+    from services.vp_pdf import contract_template
+    keys = ("ref_no", "teacher_id", "teacher_name", "course_name", "department_name", "total_amount", "weekly_hours", "course_hours",
+            "required_hours", "semester_weeks", "duration_days", "start_date", "end_date", "contract_date", "first_party_name", "first_party_title")
+    body = {k: c.get(k) for k in keys}
+    body["items"] = [[i.get("name"), i.get("amount")] for i in c.get("items", [])]
+    body["template"] = contract_template(st)
+    return hashlib.sha256(json.dumps(body, ensure_ascii=False, sort_keys=True, default=str).encode()).hexdigest()
+
+
+def _decode_sig(data: str) -> bytes:
+    import base64
+    import io
+    from PIL import Image
+    if not data.startswith("data:image/png;base64,"):
+        raise HTTPException(status_code=400, detail="ارسم توقيعك أولاً")
+    try:
+        raw = base64.b64decode(data.split(",", 1)[1], validate=True)
+        im = Image.open(io.BytesIO(raw))
+        im.verify()
+    except Exception:
+        raise HTTPException(status_code=400, detail="صورة التوقيع غير صالحة")
+    if len(raw) > 300_000:
+        raise HTTPException(status_code=400, detail="صورة التوقيع كبيرة جداً")
+    if im.size[0] < 100 or im.size[1] < 40:
+        raise HTTPException(status_code=400, detail="التوقيع صغير جداً — ارسمه بوضوح")
+    return raw
+
+
 @router.post("/my/contracts/{cid}/accept")
-async def my_accept(cid: str, u: dict = Depends(get_current_user)):
+async def my_accept(cid: str, body: AcceptIn, request: Request, u: dict = Depends(get_current_user)):
+    """موافقة المدرس = توقيع بالإصبع (إلزامي) + تأكيد البصمة إن دعمها الجوال · يُحفظ الوقت والجهاز وبصمة مضمون العقد"""
+    import base64
+    import uuid
     db = get_db()
     c = await _my_contract(db, cid, u)
     if c["status"] != "sent":
         raise HTTPException(status_code=400, detail="العقد ليس بانتظار موافقتك")
-    await db.vp_contracts.update_one({"_id": ObjectId(c["_id"])}, {"$set": {"status": "teacher_accepted", "teacher_accepted_at": _now().isoformat()},
-                                                        "$push": {"history": _hist("موافقة المدرس على العقد وبنوده", u)}})
-    await _notify_admin(db, c, "🎬 وافق المدرس على العقد", f"{c['teacher_name']} وافق على عقد {c['course_name']} ({c['ref_no']}) — بانتظار التعميد")
-    return {"ok": True}
+    raw = _decode_sig(body.signature)
+    st = await _settings(db)
+    now, sid = _now().isoformat(), uuid.uuid4().hex
+    h = _sign_hash(c, st)
+    bio = body.biometric if body.biometric in ("verified", "unavailable") else "none"
+    meta = {"id": sid, "at": now, "biometric": bio, "device": (body.device or "")[:120], "user_agent": (request.headers.get("user-agent") or "")[:200],
+            "ip": (request.headers.get("x-forwarded-for") or (request.client.host if request.client else "")).split(",")[0].strip(),
+            "hash": h, "code": h[:10].upper(), "by_id": u.get("id"), "by_name": u.get("full_name") or u.get("username", "")}
+    await db.vp_signatures.insert_one({"_id": sid, "contract_id": str(c["_id"]), "image": base64.b64encode(raw).decode(), **{k: v for k, v in meta.items() if k != "id"}})
+    bio_ar = {"verified": "مع تأكيد البصمة", "unavailable": "الجوال لا يدعم البصمة", "none": "دون بصمة"}[bio]
+    await db.vp_contracts.update_one({"_id": ObjectId(c["_id"])}, {"$set": {"status": "teacher_accepted", "teacher_accepted_at": now, "teacher_signature": meta},
+                                                        "$push": {"history": _hist(f"موافقة المدرس وتوقيعه إلكترونياً ({bio_ar}) — رمز التحقق {meta['code']}", u)}})
+    await _notify_admin(db, c, "🎬 وقّع المدرس على العقد", f"{c['teacher_name']} وقّع عقد {c['course_name']} ({c['ref_no']}) — بانتظار التعميد")
+    return {"ok": True, "code": meta["code"]}
+
+
+@router.get("/contracts/{cid}/signature")
+async def contract_signature(cid: str, request: Request, token: Optional[str] = None):
+    """صورة توقيع المدرس + حالة مطابقتها لمضمون العقد الحالي"""
+    import base64
+    u = await _dl_user(request, token)
+    db = get_db()
+    c = await _contract(db, cid, u)
+    meta = c.get("teacher_signature") or {}
+    doc = await db.vp_signatures.find_one({"_id": meta.get("id")}) if meta.get("id") else None
+    if not doc:
+        raise HTTPException(status_code=404, detail="لا يوجد توقيع")
+    return Response(base64.b64decode(doc["image"]), media_type="image/png")
+
+
+async def _sig_for_pdf(db, c: dict, st: dict):
+    import base64
+    meta = c.get("teacher_signature") or {}
+    doc = await db.vp_signatures.find_one({"_id": meta.get("id")}) if meta.get("id") else None
+    if not doc:
+        return None
+    bio = {"verified": " · مع تأكيد البصمة", "unavailable": "", "none": ""}.get(meta.get("biometric"), "")
+    return {"img": base64.b64decode(doc["image"]), "valid": _sign_hash(c, st) == meta.get("hash"),
+            "text": f"وُقّع إلكترونياً من الطرف الثاني ({meta.get('by_name') or c.get('teacher_name')}) بتاريخ {meta['at'][:16].replace('T', ' ')}{bio} · رمز التحقق {meta.get('code')}"}
 
 
 class NoteIn(BaseModel):
