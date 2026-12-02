@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import api from '../../services/api';
 import { btn, card, inp, lbl } from '../corr/CorrUI';
+import { VpFirstParty } from './VpFirstParty';
 import { errOf, vp } from './vpUi';
 import { StepsEditor } from './StepsEditor';
 import { ContractTemplateEditor } from './ContractTemplateEditor';
@@ -35,6 +36,7 @@ export const VpSettings = ({ settings, onSaved }: { settings: any; onSaved: (s: 
           <select style={inp} value={f.letterhead_id || ''} onChange={(e) => set('letterhead_id', e.target.value)} data-testid="vp-set-letterhead"><option value="">الكليشة الافتراضية</option>{lhs.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</select></div>
         {txt('first_party_org', 'الطرف الأول (الجهة)')}{txt('first_party_name', 'ممثل الطرف الأول')}{txt('first_party_title', 'بصفته')}{txt('currency', 'العملة')}
       </div>
+      <VpFirstParty settings={f} onChanged={async () => { const r = await api.get(vp('/settings')); onSaved(r.data); setF((p: any) => ({ ...p, signatory_signature_id: r.data.signatory_signature_id, college_stamp_id: r.data.college_stamp_id })); }} />
       {f.default_items && <div style={card}>
         <strong>البنود الافتراضية للعقد الجديد</strong>
         {f.default_items.map((it: any, i: number) => (

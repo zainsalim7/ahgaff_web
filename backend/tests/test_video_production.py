@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 import requests
 sys_path_fix = __import__("sys").path.insert(0, __import__("os").path.dirname(__file__))
-from vp_sig import sig_payload  # noqa: E402
+from vp_sig import sig_payload, ensure_first_party  # noqa: E402
 
 BASE_URL = os.environ.get("REACT_APP_BACKEND_URL").rstrip("/")
 VP = f"{BASE_URL}/api/video-production"
@@ -30,6 +30,13 @@ def H():
 
 def _default_steps(st):
     return [x for x in st["pipeline_steps"] if x["key"] in DEFAULT_KEYS]
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _first_party(H):
+    restore = ensure_first_party(VP, H["admin"])
+    yield
+    restore()
 
 
 @pytest.fixture(scope="module", autouse=True)

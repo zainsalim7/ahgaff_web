@@ -515,7 +515,7 @@ async def update_contract(cid: str, body: ContractIn, u: dict = Depends(get_curr
         pr = _progress({**c, "items": [dict(i) for i in d["items"]]}, await _sessions(db, {"contract_id": cid}, fl), fl)
         if pr["balance"] < -0.01:
             raise HTTPException(status_code=400, detail="التعديل يجعل المستحق أقل من المصروف للمدرس")
-        d.update({"status": "sent", "teacher_accepted_at": None})
+        d.update({"status": "sent", "teacher_accepted_at": None, "teacher_signature": None, "first_party_signature": await _fp_snapshot(db)})
         note += " — أُعيد للمدرس للموافقة ثم التعميد"
     await db.vp_contracts.update_one({"_id": ObjectId(c["_id"])}, {"$set": d, "$push": {"history": _hist(note, u)}})
     if reapprove:
@@ -546,6 +546,10 @@ async def contract_status(cid: str, body: ActIn, u: dict = Depends(get_current_u
     if body.action == "terminate" and not body.note.strip():
         raise HTTPException(status_code=400, detail="اكتب سبب الإلغاء")
     sets = {"status": to}
+    if body.action == "send":
+        sets["first_party_signature"] = await _fp_snapshot(db)
+    if body.action == "recall":
+        sets["first_party_signature"] = None
     if body.action == "issue":
         sets["issued_at"] = _now().isoformat()
     if body.action in ("send", "recall", "restore"):
@@ -648,6 +652,8 @@ async def contract_pdf(cid: str, request: Request, token: Optional[str] = None):
         raise HTTPException(status_code=403, detail="العقد يتضمن بيانات مالية — غير مصرح")
     st = await _settings(db)
     c["_sig"] = await _sig_for_pdf(db, c, st)
+    c["_fp"] = await _fp_for_pdf(db, c, st)
+    c["_hash"] = _sign_hash(c, st)[:16]
     return _pdf_resp(build(c, st, await _letterhead(db, st)), f"{c['ref_no']}.pdf")
 
 
@@ -688,6 +694,7 @@ async def statement_pdf(cid: str, request: Request, token: Optional[str] = None)
     fl = await _flow(db)
     out = _c_out(c, await _sessions(db, {"contract_id": cid}, fl), fl, full=True)
     st = await _settings(db)
+    out["_fp"] = await _cur_fp(db, st)
     return _pdf_resp(build(out, st, await _letterhead(db, st)), f"كشف-حساب-{c['ref_no']}.pdf")
 
 
@@ -704,6 +711,7 @@ async def receipt_pdf(cid: str, pid: str, request: Request, token: Optional[str]
     if not pay or pay.get("status", "received") != "received":
         raise HTTPException(status_code=400, detail="السند يصدر بعد تأكيد المدرس لاستلام الدفعة")
     st = await _settings(db)
+    c["_fp"] = await _cur_fp(db, st)
     return _pdf_resp(build(c, pay, st, await _letterhead(db, st)), f"سند-{pay.get('receipt_no', pid)}.pdf")
 
 
@@ -1046,6 +1054,84 @@ async def _notify_admin(db, c: dict, title: str, msg: str):
     await notify_users(db, list({x for x in ids if x}), title, msg, "video_production", {"type": "video_contract", "id": str(c["_id"]), "route": "/video-production"})
 
 
+FP_ASSETS = {"signature": ("signatory_signature_id", "توقيع المسؤول"), "stamp": ("college_stamp_id", "ختم الكلية")}
+
+
+async def _fp_snapshot(db) -> dict:
+    """لقطة الطرف الأول عند الإرسال: الاسم والصفة وصورتا التوقيع والختم — تبقى ثابتة حتى لو تغيّر المسؤول لاحقاً"""
+    st = await _settings(db)
+    if not st.get("signatory_signature_id") or not st.get("college_stamp_id"):
+        raise HTTPException(status_code=400, detail="ارفع توقيع المسؤول وختم الكلية أولاً (إعدادات الإنتاج المرئي ← الطرف الأول)")
+    return {"name": st.get("first_party_name") or "", "title": st.get("first_party_title") or "", "signature_image_id": st["signatory_signature_id"],
+            "stamp_image_id": st["college_stamp_id"], "signed_at": _now().isoformat()}
+
+
+class AssetIn(BaseModel):
+    image: str = ""
+
+
+@router.post("/settings/first-party/{kind}")
+async def upload_fp_asset(kind: str, body: AssetIn, u: dict = Depends(get_current_user)):
+    """رفع توقيع المسؤول أو ختم الكلية (PNG ≤ 500KB) — صورة فارغة تحذفه"""
+    import base64
+    import io
+    import uuid
+    from PIL import Image
+    _need(u, Permission.VP_MANAGE_CONTRACTS)
+    if kind not in FP_ASSETS:
+        raise HTTPException(status_code=404, detail="نوع غير معروف")
+    db = get_db()
+    key, label = FP_ASSETS[kind]
+    if not body.image:
+        await db.vp_settings.update_one({"_id": "main"}, {"$set": {key: ""}}, upsert=True)
+        return {"ok": True, "id": ""}
+    if not body.image.startswith("data:image/png;base64,"):
+        raise HTTPException(status_code=400, detail=f"{label}: الصيغة PNG فقط")
+    try:
+        raw = base64.b64decode(body.image.split(",", 1)[1], validate=True)
+        Image.open(io.BytesIO(raw)).verify()
+    except Exception:
+        raise HTTPException(status_code=400, detail=f"{label}: صورة غير صالحة")
+    if len(raw) > 500_000:
+        raise HTTPException(status_code=400, detail=f"{label}: الحد 500KB")
+    aid = uuid.uuid4().hex
+    await db.vp_assets.insert_one({"_id": aid, "kind": kind, "image": base64.b64encode(raw).decode(), "by_id": u.get("id"), "at": _now().isoformat()})
+    await db.vp_settings.update_one({"_id": "main"}, {"$set": {key: aid}}, upsert=True)
+    return {"ok": True, "id": aid}
+
+
+@router.get("/assets/{aid}")
+async def get_asset(aid: str, request: Request, token: Optional[str] = None):
+    import base64
+    u = await _dl_user(request, token)
+    if not _staff(u):
+        raise HTTPException(status_code=403, detail="غير مصرح")
+    doc = await get_db().vp_assets.find_one({"_id": aid})
+    if not doc:
+        raise HTTPException(status_code=404, detail="غير موجود")
+    return Response(base64.b64decode(doc["image"]), media_type="image/png")
+
+
+async def _asset(db, aid: str):
+    import base64
+    doc = await db.vp_assets.find_one({"_id": aid}) if aid else None
+    return base64.b64decode(doc["image"]) if doc else None
+
+
+async def _cur_fp(db, st: dict) -> dict:
+    return {"name": st.get("first_party_name") or "", "title": st.get("first_party_title") or "",
+            "sig": await _asset(db, st.get("signatory_signature_id")), "stamp": await _asset(db, st.get("college_stamp_id"))}
+
+
+async def _fp_for_pdf(db, c: dict, st: dict) -> dict:
+    fp = c.get("first_party_signature") or {}
+    if not fp and c.get("status") != "draft":
+        fp = {"name": c.get("first_party_name") or st.get("first_party_name"), "title": c.get("first_party_title") or st.get("first_party_title"),
+              "signature_image_id": st.get("signatory_signature_id"), "stamp_image_id": st.get("college_stamp_id"), "signed_at": ""}
+    return {"name": fp.get("name") or c.get("first_party_name") or st.get("first_party_name") or "", "title": fp.get("title") or st.get("first_party_title") or "",
+            "date": (fp.get("signed_at") or "")[:10], "sig": await _asset(db, fp.get("signature_image_id")), "stamp": await _asset(db, fp.get("stamp_image_id"))}
+
+
 class AcceptIn(BaseModel):
     signature: str = ""
     biometric: str = "none"
@@ -1097,7 +1183,7 @@ async def my_accept(cid: str, body: AcceptIn, request: Request, u: dict = Depend
     st = await _settings(db)
     now, sid = _now().isoformat(), uuid.uuid4().hex
     h = _sign_hash(c, st)
-    bio = body.biometric if body.biometric in ("verified", "unavailable") else "none"
+    bio = {"verified": "verified", "success": "verified", "unavailable": "unavailable", "none": "unavailable"}.get(body.biometric, "unavailable")
     meta = {"id": sid, "at": now, "biometric": bio, "device": (body.device or "")[:120], "user_agent": (request.headers.get("user-agent") or "")[:200],
             "ip": (request.headers.get("x-forwarded-for") or (request.client.host if request.client else "")).split(",")[0].strip(),
             "hash": h, "code": h[:10].upper(), "by_id": u.get("id"), "by_name": u.get("full_name") or u.get("username", "")}
@@ -1130,7 +1216,8 @@ async def _sig_for_pdf(db, c: dict, st: dict):
     if not doc:
         return None
     bio = {"verified": " · مع تأكيد البصمة", "unavailable": "", "none": ""}.get(meta.get("biometric"), "")
-    return {"img": base64.b64decode(doc["image"]), "valid": _sign_hash(c, st) == meta.get("hash"),
+    return {"img": base64.b64decode(doc["image"]), "valid": _sign_hash(c, st) == meta.get("hash"), "at": meta["at"][:16].replace("T", " "),
+            "device": meta.get("device") or "", "bio": meta.get("biometric") == "verified",
             "text": f"وُقّع إلكترونياً من الطرف الثاني ({meta.get('by_name') or c.get('teacher_name')}) بتاريخ {meta['at'][:16].replace('T', ' ')}{bio} · رمز التحقق {meta.get('code')}"}
 
 

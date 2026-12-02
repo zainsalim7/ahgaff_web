@@ -144,6 +144,64 @@ def _fill(text: str, ctx: dict) -> str:
     return re.sub(r"\{(\w+)\}", lambda m: str(ctx[m.group(1)]) if m.group(1) in ctx else m.group(0), text or "")
 
 
+def _pimg(raw: bytes, h: float, maxw: float):
+    import io
+    from reportlab.platypus import Image
+    from reportlab.lib.utils import ImageReader
+    iw, ih = ImageReader(io.BytesIO(raw)).getSize()
+    w = min(h * iw / ih, maxw)
+    return Image(io.BytesIO(raw), width=w, height=w * ih / iw)
+
+
+def sign_table(c: dict, W: float, S: dict) -> list:
+    """جدول التوقيعين: الطرف الأول (توقيع + ختم من لقطة الإرسال) · الطرف الثاني (توقيع المدرس بالإصبع بعد موافقته)"""
+    from reportlab.lib.units import mm
+    from reportlab.platypus import Spacer, Table, TableStyle
+    cw = W / 2 - 12
+    Q = lambda t, st_="c": _para(t, S[st_], cw)
+    status = c.get("status") or "draft"
+    fp, es = c.get("_fp") or {}, c.get("_sig")
+    blank = Spacer(1, 22 * mm)
+    first = [Q("توقيع الطرف الأول"), _pimg(fp["sig"], 22 * mm, cw) if fp.get("sig") and status != "draft" else blank, Q("______________________"),
+             Q(fp.get("name") or "......................"), Q(fp.get("title") or "")]
+    if fp.get("date") and status != "draft":
+        first.append(Q(f"التاريخ: {fp['date']}"))
+    if fp.get("stamp") and status != "draft":
+        first.append(_pimg(fp["stamp"], 28 * mm, cw))
+    wait = Q("بانتظار موافقة المدرس") if status in ("sent", "returned") else blank
+    second = [Q("توقيع الطرف الثاني"), _pimg(es["img"], 22 * mm, cw) if es else wait, Q("______________________"),
+              Q(c.get("teacher_name") or ""), Q("الطرف الثاني — مدرس المقرر")]
+    if es:
+        second += [Q(f"وافق إلكترونياً في: {es['at']}"), Q(f"الجهاز: {es['device'] or '—'}"), Q(f"تحقق بصمة: {'نعم' if es['bio'] else 'لا'}")]
+    t = Table([[second, first]], colWidths=[W / 2, W / 2])
+    t.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("ALIGN", (0, 0), (-1, -1), "CENTER")]))
+    out = [t]
+    if status in ("issued", "completed") and c.get("issued_at"):
+        out.append(Q(f"عُمِّد بتاريخ {c['issued_at'][:10]}", "h"))
+    if status == "terminated":
+        out.append(Q("ملغى", "h"))
+    if es and not es["valid"]:
+        out.append(Q("تنبيه: عُدّل مضمون العقد بعد توقيع الطرف الثاني — التوقيع لا يطابق هذه النسخة"))
+    if c.get("_hash"):
+        out += [Spacer(1, 6), _para(f"بصمة الوثيقة: {c['_hash']}", S["c"], W)]
+    return out
+
+
+def fp_block(fp: dict, W: float, S: dict, label: str = "يعتمد") -> list:
+    """توقيع المسؤول + الختم لذيل كشف الحساب والسند"""
+    from reportlab.lib.units import mm
+    from reportlab.platypus import Table, TableStyle
+    if not fp or not (fp.get("sig") or fp.get("stamp")):
+        return []
+    cw = W / 2 - 12
+    Q = lambda t: _para(t, S["c"], cw)
+    cell = [Q(label)] + ([_pimg(fp["sig"], 18 * mm, cw)] if fp.get("sig") else []) + [Q(fp.get("name") or ""), Q(fp.get("title") or "")] + \
+        ([_pimg(fp["stamp"], 24 * mm, cw)] if fp.get("stamp") else [])
+    t = Table([["", cell]], colWidths=[W / 2, W / 2])
+    t.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("ALIGN", (0, 0), (-1, -1), "CENTER")]))
+    return [t]
+
+
 def contract_pdf(c: dict, st: dict, lh: dict = None) -> bytes:
     from reportlab.platypus import Spacer, Table, TableStyle
     from reportlab.lib import colors
@@ -181,29 +239,9 @@ def contract_pdf(c: dict, st: dict, lh: dict = None) -> bytes:
         if tpl["closing"]:
             s += [Spacer(1, 8), P(_fill(tpl["closing"], ctx), "c")]
         s.append(Spacer(1, 10))
-        from .pdf_pages import _ar
-        sigs = [_fill(x, ctx) for x in tpl["signatures"] if x.strip()]
-        if not sigs:
-            return s
-        rows = [[_ar(x) for x in (sigs[i:i + 2] + [""])[:2][::-1]] for i in range(0, len(sigs), 2)]
-        sig = Table(rows, colWidths=[W / 2, W / 2])
-        sig.setStyle(TableStyle([("FONTNAME", (0, 0), (-1, -1), "Amiri-Bold"), ("FONTSIZE", (0, 0), (-1, -1), 10.5),
-                                 ("ALIGN", (0, 0), (-1, -1), "RIGHT"), ("TOPPADDING", (0, 0), (-1, -1), 10), ("TEXTCOLOR", (0, 0), (-1, -1), colors.black)]))
-        s.append(sig)
-        es = c.get("_sig")
-        if es:
-            import io
-            from reportlab.platypus import Image
-            from reportlab.lib.units import mm
-            from reportlab.lib.utils import ImageReader
-            iw, ih = ImageReader(io.BytesIO(es["img"])).getSize()
-            h = 18 * mm
-            img = Image(io.BytesIO(es["img"]), width=min(h * iw / ih, W / 2 - 10), height=h)
-            box = Table([[_ar("توقيع الطرف الثاني (إلكتروني):"), ""], [img, ""]], colWidths=[W / 2, W / 2])
-            box.setStyle(TableStyle([("FONTNAME", (0, 0), (-1, -1), "Amiri-Bold"), ("FONTSIZE", (0, 0), (-1, -1), 10), ("ALIGN", (0, 0), (-1, -1), "RIGHT")]))
-            s += [Spacer(1, 4), box, P(es["text"], "c")]
-            if not es["valid"]:
-                s.append(P("تنبيه: عُدّل مضمون العقد بعد توقيع الطرف الثاني — التوقيع لا يطابق هذه النسخة", "c"))
+        s += sign_table(c, W, S)
+        extra = [_fill(x, ctx) for x in tpl["signatures"] if x.strip() and x not in CONTRACT_TEMPLATE["signatures"]]
+        s += [P(x) for x in extra]
         return s
 
     return _doc(story, c["ref_no"], lh)
@@ -286,7 +324,7 @@ def statement_pdf(c: dict, st: dict, lh: dict = None) -> bytes:
         out += [Spacer(1, 6), P("الدفعات المستلمة أعلاه مؤكدة إلكترونياً من المدرس عبر تطبيقه، ويُعد تأكيده سند استلام برقمه الموضح."), Spacer(1, 16)]
         sig = Table([[_ar("المدرس: ......................"), _ar("المحاسب: ......................"), _ar("يعتمد: ......................")]], colWidths=[W / 3] * 3)
         sig.setStyle(TableStyle([("FONTNAME", (0, 0), (-1, -1), "Amiri-Bold"), ("FONTSIZE", (0, 0), (-1, -1), 10.5), ("ALIGN", (0, 0), (-1, -1), "CENTER")]))
-        return out + [sig]
+        return out + [sig] + fp_block(c.get("_fp"), W, S)
 
     return _doc(story, f"statement-{c['ref_no']}", lh)
 
@@ -314,6 +352,6 @@ def receipt_pdf(c: dict, pay: dict, st: dict, lh: dict = None) -> bytes:
                 Spacer(1, 8), t, Spacer(1, 10),
                 P("تم تأكيد الاستلام إلكترونياً من المدرس عبر تطبيقه، ويُعد هذا السند جزءاً من كشف حسابه."), Spacer(1, 24),
                 Table([[_ar("المستلم: ......................"), _ar("المحاسب: ......................")]], colWidths=[W / 2] * 2,
-                      style=TableStyle([("FONTNAME", (0, 0), (-1, -1), "Amiri-Bold"), ("FONTSIZE", (0, 0), (-1, -1), 11), ("ALIGN", (0, 0), (-1, -1), "CENTER")]))]
+                      style=TableStyle([("FONTNAME", (0, 0), (-1, -1), "Amiri-Bold"), ("FONTSIZE", (0, 0), (-1, -1), 11), ("ALIGN", (0, 0), (-1, -1), "CENTER")]))] + fp_block(c.get("_fp"), W, S, "المحاسب / يعتمد")
 
     return _doc(story, pay.get("receipt_no", "receipt"), lh)

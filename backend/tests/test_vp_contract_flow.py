@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 import requests
 sys_path_fix = __import__("sys").path.insert(0, __import__("os").path.dirname(__file__))
-from vp_sig import sig_payload  # noqa: E402
+from vp_sig import sig_payload, ensure_first_party  # noqa: E402
 
 import sys
 sys.path.insert(0, os.path.dirname(__file__))
@@ -39,6 +39,13 @@ def H():
     me = requests.get(f"{BASE_URL}/api/auth/me", headers=h["studio"]).json()
     print("studio perms:", me.get("permissions"))
     return h
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _first_party(H):
+    restore = ensure_first_party(VP, H["admin"])
+    yield
+    restore()
 
 
 @pytest.fixture(scope="module", autouse=True)
