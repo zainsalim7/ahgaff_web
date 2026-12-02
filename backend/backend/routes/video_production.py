@@ -288,6 +288,19 @@ class SettingsIn(BaseModel):
     contract_template: Optional[ContractTplIn] = None
 
 
+@router.get("/teachers")
+async def all_teachers(u: dict = Depends(get_current_user)):
+    """كل معلمي الجامعة لاختيار الطرف الثاني — بلا تقييد بنطاق المستخدم (العقد نفسه يبقى مقيداً بقسم المقرر)"""
+    _need(u, Permission.VP_MANAGE_CONTRACTS)
+    db = get_db()
+    deps = {str(x["_id"]): x.get("name", "") async for x in db.departments.find({}, {"name": 1})}
+    out = []
+    async for t in db.teachers.find({"is_active": {"$ne": False}}, {"full_name": 1, "phone": 1, "specialization": 1, "academic_title": 1, "department_id": 1}).sort("full_name", 1):
+        out.append({"id": str(t["_id"]), "full_name": t.get("full_name", ""), "phone": t.get("phone", ""), "specialization": t.get("specialization", ""),
+                    "academic_title": t.get("academic_title", ""), "department_name": deps.get(str(t.get("department_id") or ""), "")})
+    return out
+
+
 @router.get("/letterheads")
 async def vp_letterheads(u: dict = Depends(get_current_user)):
     _need(u, Permission.VP_MANAGE_CONTRACTS, Permission.VP_STUDIO)

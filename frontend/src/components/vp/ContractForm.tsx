@@ -1,20 +1,43 @@
 import React, { useEffect, useState } from 'react';
-import api, { departmentsAPI, teachersAPI } from '../../services/api';
+import api, { departmentsAPI } from '../../services/api';
 import { btn, inp, lbl } from '../corr/CorrUI';
 import { errOf, money, today, vp } from './vpUi';
+
+const norm = (x: string) => (x || '').replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/\s+/g, ' ').trim();
+
+const TeacherPick = ({ teachers, value, name, onPick }: { teachers: any[]; value: string; name: string; onPick: (id: string) => void }) => {
+  const [q, setQ] = useState(''); const [open, setOpen] = useState(false);
+  const shown = teachers.filter((t) => !q || norm(`${t.full_name} ${t.department_name || ''}`).includes(norm(q))).slice(0, 40);
+  return (
+    <div style={{ position: 'relative' }}>
+      <input style={inp} value={open ? q : name || ''} placeholder="اكتب جزءاً من الاسم ثم اختر" data-testid="vp-cf-teacher-search"
+        onFocus={() => { setQ(''); setOpen(true); }} onBlur={() => setTimeout(() => setOpen(false), 180)} onChange={(e) => setQ(e.target.value)} />
+      {open && (
+        <div data-testid="vp-cf-teacher-list" style={{ position: 'absolute', zIndex: 50, top: '100%', insetInline: 0, maxHeight: 260, overflowY: 'auto', background: '#fff', border: '1px solid #e3e7ee', borderRadius: 10, boxShadow: '0 8px 24px rgba(15,23,42,.12)' }}>
+          {shown.length ? shown.map((t) => (
+            <div key={t.id} onMouseDown={() => { onPick(t.id); setOpen(false); }} data-testid={`vp-cf-teacher-opt-${t.id}`}
+              style={{ padding: '8px 12px', cursor: 'pointer', background: t.id === value ? '#eef4ff' : '#fff', borderBottom: '1px solid #f1f5f9', textAlign: 'right' }}>
+              <div style={{ fontWeight: 700, color: '#1a2540' }}>{t.full_name}</div>
+              {!!t.department_name && <div style={{ fontSize: 11.5, color: '#64748b' }}>{t.department_name}</div>}
+            </div>
+          )) : <div style={{ padding: 12, color: '#94a3b8', textAlign: 'center' }}>لا يوجد معلم بهذا الاسم</div>}
+        </div>
+      )}
+    </div>
+  );
+};
 
 const F = ({ l, children, w = 220 }: { l: string; children: React.ReactNode; w?: number }) => <div style={{ flex: 1, minWidth: w }}><span style={lbl}>{l}</span>{children}</div>;
 
 export const ContractForm = ({ initial, settings, onDone }: { initial?: any; settings: any; onDone: () => void }) => {
-  const [teachers, setTeachers] = useState<any[]>([]); const [depts, setDepts] = useState<any[]>([]); const [tq, setTq] = useState('');
+  const [teachers, setTeachers] = useState<any[]>([]); const [depts, setDepts] = useState<any[]>([]);
   const [f, setF] = useState<any>(() => initial ? { ...initial } : { teacher_id: '', teacher_name: '', qualification: '', specialization: '', academic_degree: '', phone: '', department_id: '', department_name: '', course_name: '', weekly_hours: 3, semester_weeks: settings?.semester_weeks || 16, contract_date: today(), start_date: today(), duration_days: settings?.default_duration_days || 60, first_party_name: settings?.first_party_name || '', first_party_title: settings?.first_party_title || '', items: (settings?.default_items || []).map((i: any) => ({ ...i })), notes: '' });
   const [err, setErr] = useState(''); const [busy, setBusy] = useState(false);
-  useEffect(() => { teachersAPI.getAll().then((r) => setTeachers(r.data || [])).catch(() => {}); departmentsAPI.getAll().then((r) => setDepts(r.data || [])).catch(() => {}); }, []);
+  useEffect(() => { api.get(vp('/teachers')).then((r) => setTeachers(r.data || [])).catch(() => {}); departmentsAPI.getAll().then((r) => setDepts(r.data || [])).catch(() => {}); }, []);
   const set = (k: string, v: any) => setF((p: any) => ({ ...p, [k]: v }));
   const pickTeacher = (id: string) => { const t = teachers.find((x) => x.id === id); setF((p: any) => ({ ...p, teacher_id: id, teacher_name: t?.full_name || '', phone: p.phone || t?.phone || '', specialization: p.specialization || t?.specialization || '', academic_degree: p.academic_degree || t?.academic_title || '' })); };
   const setItem = (i: number, k: string, v: any) => set('items', f.items.map((it: any, j: number) => (j === i ? { ...it, [k]: v } : it)));
   const total = (f.items || []).reduce((a: number, i: any) => a + (+i.amount || 0), 0);
-  const shownT = teachers.filter((t) => !tq || (t.full_name || '').includes(tq));
   const save = async () => {
     setBusy(true); setErr('');
     try { const body = { ...f, items: f.items.map((i: any) => ({ key: i.key, name: i.name, amount: +i.amount || 0, kind: i.kind })), semester_weeks: +f.semester_weeks || null, weekly_hours: +f.weekly_hours, duration_days: +f.duration_days };
@@ -24,8 +47,7 @@ export const ContractForm = ({ initial, settings, onDone }: { initial?: any; set
   return (
     <div data-testid="vp-contract-form" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
       <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-        <F l="بحث عن المعلم"><input style={inp} value={tq} onChange={(e) => setTq(e.target.value)} placeholder="اكتب جزءاً من الاسم" data-testid="vp-cf-teacher-search" /></F>
-        <F l="المعلم (الطرف الثاني) *"><select style={inp} value={f.teacher_id} onChange={(e) => pickTeacher(e.target.value)} data-testid="vp-cf-teacher"><option value="">— اختر —</option>{shownT.map((t) => <option key={t.id} value={t.id}>{t.full_name}</option>)}</select></F>
+        <F l={`المعلم (الطرف الثاني) * — ${teachers.length} معلم في الجامعة`} w={320}><TeacherPick teachers={teachers} value={f.teacher_id} name={f.teacher_name} onPick={pickTeacher} /></F>
       </div>
       <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
         <F l="المؤهل العلمي" w={150}><input style={inp} value={f.qualification} onChange={(e) => set('qualification', e.target.value)} data-testid="vp-cf-qualification" /></F>
