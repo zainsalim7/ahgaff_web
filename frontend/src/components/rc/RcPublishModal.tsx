@@ -20,15 +20,16 @@ export const RcPublishModal = ({ departmentId, departmentName, level, semesterId
       .then((r) => {
         const cs = r.data.courses as any[];
         setCourses(cs);
-        setSel(new Set(cs.filter((c) => c.locked && (!preselect || c.id === preselect || c.approved)).map((c) => c.id)));
+        setSel(new Set(cs.filter((c) => c.approved || (c.locked && c.first_ok && (!preselect || c.id === preselect))).map((c) => c.id)));
       }).catch((e) => setMsg({ ok: false, text: e?.response?.data?.detail || 'تعذر الجلب' }));
   }, [departmentId, level, semesterId]);
   const picked = (courses || []).filter((c) => sel.has(c.id));
-  const unlocked = (courses || []).filter((c) => !c.locked).length;
+  const ok = (c: any) => c.approved || (c.locked && c.first_ok);
+  const unlocked = (courses || []).filter((c) => !ok(c)).length;
   const pending = picked.reduce((a, c) => a + (c.pending || 0), 0);
   const partial = !!courses && picked.length < courses.length;
   const toggle = (c: any) => {
-    if (!c.locked || c.approved) return;
+    if (!ok(c) || c.approved) return;
     const n = new Set(sel); n.has(c.id) ? n.delete(c.id) : n.add(c.id); setSel(n);
   };
 
@@ -50,17 +51,17 @@ export const RcPublishModal = ({ departmentId, departmentName, level, semesterId
       {courses && courses.map((c) => {
         const on = sel.has(c.id);
         return (
-          <TouchableOpacity key={c.id} style={[rc.tr, { opacity: c.locked ? 1 : 0.6 }]} onPress={() => toggle(c)} disabled={!c.locked || c.approved} testID={`rc-pub-course-${c.id}`}>
-            <Ionicons name={on ? 'checkbox' : 'square-outline'} size={20} color={c.locked ? '#2e7d32' : '#94a3b8'} />
+          <TouchableOpacity key={c.id} style={[rc.tr, { opacity: ok(c) ? 1 : 0.55 }]} onPress={() => toggle(c)} disabled={!ok(c) || c.approved} testID={`rc-pub-course-${c.id}`}>
+            <Ionicons name={on ? 'checkbox' : 'square-outline'} size={20} color={ok(c) ? '#2e7d32' : '#94a3b8'} />
             <Text style={[rc.td, { flex: 2, fontWeight: '700' }]}>{c.name}</Text>
             <Text style={[rc.td, { flex: 0.7 }]}>{c.credits || '—'} س</Text>
             <Text style={[rc.td, { flex: 2, fontSize: 12 }]}>ناجح {c.passed} · راسب {c.failed} · معلّق {c.pending}</Text>
-            <View style={{ flex: 1.2 }}><Badge text={c.approved ? 'معتمد سابقاً' : c.locked ? 'السعي مقفل' : 'السعي غير مقفل'} color={c.approved ? '#1565c0' : c.locked ? '#2e7d32' : '#c62828'} /></View>
+            <View style={{ flex: 1.2 }}><Badge text={c.approved ? 'منشور سابقاً' : !c.locked ? 'السعي غير معتمد' : c.first_ok ? 'الدور الأول معتمد' : 'الدور الأول غير معتمد'} color={c.approved ? '#1565c0' : ok(c) ? '#2e7d32' : '#c62828'} /></View>
           </TouchableOpacity>
         );
       })}
-      {!!unlocked && <Text style={{ color: '#64748b', textAlign: 'right', marginTop: 8, fontSize: 12 }} testID="rc-pub-unlocked-warn">{unlocked} مقرر لم يُقفل سعيه — لا يمكن اختياره حتى يُقفل، ويظهر للطالب «لم تصدر بعد»</Text>}
-      {partial && !!picked.length && <Text style={{ color: '#ef6c00', textAlign: 'right', marginTop: 6, fontSize: 12.5 }} testID="rc-pub-partial-warn">اعتماد جزئي: {picked.length} من {courses?.length} مقرر — لا يُحسب المعدل الفصلي حتى تُعتمد كل المقررات. المقررات المعتمدة سابقاً تبقى في البيان تلقائياً.</Text>}
+      {!!unlocked && <Text style={{ color: '#64748b', textAlign: 'right', marginTop: 8, fontSize: 12 }} testID="rc-pub-unlocked-warn">{unlocked} مقرر لم يُعتمد سعيه أو دوره الأول — لا يمكن نشره حتى يُعتمد من تبويب «السعي والأدوار» أو «الدور الأول»، ويظهر للطالب «لم تصدر بعد»</Text>}
+      {partial && !!picked.length && <Text style={{ color: '#ef6c00', textAlign: 'right', marginTop: 6, fontSize: 12.5 }} testID="rc-pub-partial-warn">اعتماد جزئي: {picked.length} من {courses?.length} مقرر — لا يُحسب المعدل الفصلي حتى تُعتمد كل المقررات. المقررات المنشورة سابقاً تبقى في البيان وتُحدَّث تلقائياً.</Text>}
       {!!pending && <Text style={{ color: '#ef6c00', textAlign: 'right', marginTop: 6 }} testID="rc-pub-pending-warn">تنبيه: {pending} نتيجة معلّقة (بانتظار دور) ستظهر للطالب «بانتظار…» حتى تعيد الاعتماد بعد رصدها</Text>}
       <View style={{ flexDirection: 'row-reverse', gap: 10, marginTop: 12, flexWrap: 'wrap' }}>
         <PickerField label="الفصل" options={SEMS} value={p.semester_no} onChange={(semester_no) => setP({ ...p, semester_no })} testID="rc-pub-sem" maxWidth={180} />

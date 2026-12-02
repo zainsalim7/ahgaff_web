@@ -657,7 +657,7 @@ async def publish_preview(department_id: str, level: int, semester_id: str, curr
     _, sheets = await _collect(db, current_user, department_id, level, semester_id)
     approved = await _approved_ids(db, department_id, level, semester_id)
     return {"courses": [{"id": s["course"]["id"], "name": s["course"]["name"], "credits": s["credits"], "locked": s["sheet"]["coursework_locked"],
-                         "approved": s["course"]["id"] in approved, **s["counts"]} for s in sheets]}
+                         "first_ok": bool(s["sheet"]["stages"]["first"]), "approved": s["course"]["id"] in approved, **s["counts"]} for s in sheets]}
 
 
 async def _approved_ids(db, dep_id: str, level: int, sem_id: str) -> set:
@@ -690,7 +690,8 @@ async def publish(data: dict = Body(...), current_user: dict = Depends(get_curre
     unlocked = [s["course"]["name"] for s in sheets if not s["sheet"]["coursework_locked"]]
     if unlocked:
         raise HTTPException(status_code=400, detail="أقفل السعي أولاً في: " + "، ".join(unlocked))
-    no_first = [s["course"]["name"] for s in sheets if not s["sheet"]["stages"]["first"]]
+    prev = await _approved_ids(db, dep_id, level, sem_id)
+    no_first = [s["course"]["name"] for s in sheets if not s["sheet"]["stages"]["first"] and s["course"]["id"] not in prev]
     if no_first:
         raise HTTPException(status_code=400, detail="اعتمد الدور الأول أولاً في: " + "، ".join(no_first))
     dep = await db.departments.find_one({"_id": ObjectId(dep_id)}, {"faculty_id": 1}) if ObjectId.is_valid(dep_id) else None
@@ -744,7 +745,7 @@ async def publish(data: dict = Body(...), current_user: dict = Depends(get_curre
         linked = {**linked, "draft": False, "published": pr["published"], "notified": pr["notified"]}
     await log_activity(current_user, "rc_publish", "grade_imports", iid, f"م{level} ف{sem_no} {year}", {"students": len(docs), "courses": len(sheets), "partial": bool(rest)})
     return {"import_id": iid, "students": len(docs), "courses": len(sheets), "partial": bool(rest), **linked,
-            "message": f"تم الاعتماد: {len(docs)} طالب و{len(sheets)} من {len(all_sheets)} مقرر" + (" (اعتماد جزئي — بقية المقررات «لم تصدر بعد»)" if rest else "") + (f" · نُشرت للطلاب ({linked.get('published', 0)} نتيجة)" if linked.get("draft") is False else " · حُفظت في «النتائج» كمسودة مخفية — انشرها من «سجل العمليات»")}
+            "message": f"{'تم النشر' if data.get('publish') else 'تم الاعتماد'}: {len(docs)} طالب و{len(sheets)} من {len(all_sheets)} مقرر" + (" (اعتماد جزئي — بقية المقررات «لم تصدر بعد»)" if rest else "") + ((f" · نُشرت للطلاب: تحدّثت نتيجة {linked['published']} طالب" if linked.get("published") else " · لا تغييرات جديدة — المنشور للطلاب كما هو") if linked.get("draft") is False else " · حُفظت في «النتائج» كمسودة مخفية — انشرها من «سجل العمليات»")}
 
 
 # ==================== 📊 كشف الدور الأول للمستوى (نقاط · فصلي · تراكمي) ====================
