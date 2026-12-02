@@ -705,9 +705,12 @@ async def publish(data: dict = Body(...), current_user: dict = Depends(get_curre
                                 "stage": r["stage"] if r["stage"] in ("first", "second", "tasfiya") else "first"})
             p["rows"].append((r, s["credits"], s["settings"]))
     rnd = next((k for k in ("exc", "second") if all(s["sheet"]["stages"].get(k) for s in sheets)), "first")
-    for p in per.values():
+    rest_ids = [(s, {r["student_db_id"] for r in s["rows"]}) for s in rest]
+    for sid, p in per.items():
+        mine = [s for s, ids in rest_ids if sid in ids]
+        p["rest"] = len(mine)
         p["grades"] += [{"course_name": s["course"]["name"], "credits": str(s["credits"] or ""), "total": "", "letter": "لم تصدر بعد",
-                         "grade_letter": "لم تصدر بعد", "stage": "first"} for s in rest]
+                         "grade_letter": "لم تصدر بعد", "stage": "first"} for s in mine]
     olds = [str(o["_id"]) async for o in db.grade_imports.find({"source": "results_center", "department_id": dep_id, "level": level,
                                                                  "semester_no": sem_no, "academic_year": year}, {"_id": 1})]
     imp = {"source": "results_center", "filename": "مركز النتائج", "faculty_id": fid, "department_id": dep_id, "level": level,
@@ -721,8 +724,8 @@ async def publish(data: dict = Body(...), current_user: dict = Depends(get_curre
         cells = [_lcell(r, _units(c), rnd) for r, c, _ in p["rows"]]
         label = _llabel(cells)
         gpa = None
-        if rest:
-            status = f"نتائج جزئية: صدرت {len(sheets)} من {len(all_sheets)} مقرر" + (f" · راسب في {failed}" if failed else "")
+        if p["rest"]:
+            status = f"نتائج جزئية: صدرت {len(p['rows'])} من {len(p['rows']) + p['rest']} مقرر" + (f" · راسب في {failed}" if failed else "")
         else:
             status = label or "ناجح"
             units = sum(c["units"] for c in cells)
