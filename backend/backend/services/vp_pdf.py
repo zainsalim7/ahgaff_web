@@ -88,18 +88,28 @@ def _para(text: str, style, width: float):
     from reportlab.pdfbase.pdfmetrics import stringWidth
     from reportlab.platypus import Paragraph
     from .pdf_pages import _ar
+    esc = lambda x: _ar(x).replace("&", "&amp;").replace("<", "&lt;")
+    width -= 14  # حشوة الإطار (6+6) لكي لا يعيد ReportLab لفّ السطر المعكوس
+
+    def fits(t):
+        if stringWidth(_ar(t), style.fontName, style.fontSize) > width:
+            return False
+        p = Paragraph(esc(t), style)
+        p.wrap(width, 1e6)
+        return len(p.blPara.lines) == 1
+
     out = []
     for raw in str(text).split("\n"):
         cur = ""
         for w in raw.split():
             t = f"{cur} {w}".strip()
-            if cur and stringWidth(_ar(t), style.fontName, style.fontSize) > width - 4:
+            if cur and not fits(t):
                 out.append(cur)
                 cur = w
             else:
                 cur = t
         out.append(cur)
-    return Paragraph("<br/>".join(_ar(x).replace("&", "&amp;").replace("<", "&lt;") for x in out), style)
+    return Paragraph("<br/>".join(esc(x) for x in out), style)
 
 
 CONTRACT_VARS = {
