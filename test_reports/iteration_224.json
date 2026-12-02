@@ -1,0 +1,26 @@
+{
+  "summary": "Frontend E2E for HR contract e-signature (admin + EMP-100). All requested flows passed: HR settings first-party signature/stamp upload with preview + JPEG rejection; create monthly contract (TEST_UI, 90000) -> send -> employee signs via SignaturePad modal (submit disabled until drawing+consent, clear works, biometric 'unavailable' path proceeds) -> status 'وافق الموظف — بانتظار التعميد' + verification code; admin issue -> amendment (empty note error, salary 110000) -> pending amendment card with changes, contract stays issued @90,000 -> employee return with prompt note -> admin sees note, edits & resends -> employee signs amendment -> admin issues -> history ملحق (1), salary 110,000. All PDF downloads (contract, pending amendment, history amendment) succeeded; via API contract PDF has 6 images, amendment 3, statement 2. VP settings regression OK.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "HcLedger (contract detail)", "issue": "After an amendment is issued while the detail modal is open, the ledger form's default amount still shows the OLD salary (90000) because useState initializer reads c.fields.salary only at mount. Reopening the contract fixes it. Risk: admin records an accrual with the old salary.", "selector": "[data-testid=hc-detail] ledger amount input", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [],
+  "action_items": [
+    "Optional: in HcLedger reset default amount when c.fields.salary changes (useEffect on c.fields?.salary) or key HcLedger by salary."
+  ],
+  "critical_code_review_comments": [
+    "VpFirstParty Slot: file input is not reset after pick (e.target.value=''), so re-selecting the same file after an error/removal does not fire onChange.",
+    "upload_fp_asset (HR & VP): replacing/removing an asset leaves the old hr_assets doc orphaned (fine if snapshots reference it for already-sent contracts, but there is no GC).",
+    "Console warning 'Unexpected text node: . A text node cannot be a child of a <View>' on /hr-my-contracts (pre-existing RN-web warning, harmless)."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "skipped (frontend only)", "frontend": "100% of requested flows"},
+  "seed_data_creation": "Created and then deleted: contract HC-2026-0066 (TEST_UI), its 2 hr_signatures, 2 hr_assets uploaded during test. HR first-party signature/stamp removed via UI 'حذف' buttons; hr_contract_settings signatory_signature_id/college_stamp_id verified ''. HR counter advanced to 0066. One stamp upload attempt with a corrupt PNG (my test data) returned 400 'صورة غير صالحة' correctly; nothing stored.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Login uses placeholders 'اسم المستخدم / رقم القيد / الرقم المرجعي' and 'كلمة المرور', button text 'تسجيل الدخول'. EMP-100 employee _id 6ab41cd4bee9a1cf08bef181 (select via hc-f-employee-btn -> hc-f-employee-opt-<id>). Upload PNG via set_input_files('[data-testid=vp-fp-signature-upload] input', buffer). Draw signature with page.mouse (>12 moves). Accept prompts with text. VP first-party slots already had images before testing (pre-existing, untouched)."
+}

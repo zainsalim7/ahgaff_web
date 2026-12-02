@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import api from '../../../services/api';
 import { Badge, btn, card, inp, lbl, td, th } from '../../corr/CorrUI';
 import { PAY_AR, PAY_COLOR, errOf, hc, hcPdf, money, today } from './hcUi';
@@ -7,6 +7,7 @@ const KIND_HINT: Record<string, string> = { accrual: 'له', bonus: 'له', dedu
 
 const AddEntry = ({ c, meta, onDone }: any) => {
   const [f, setF] = useState<any>({ kind: +c.fields?.salary > 0 ? 'accrual' : 'bonus', amount: c.fields?.salary || '', date: today(), note: '', period: today().slice(0, 7) }); const [err, setErr] = useState('');
+  useEffect(() => { setF((p: any) => (p.kind === 'accrual' ? { ...p, amount: c.fields?.salary || '' } : p)); }, [c.fields?.salary]);
   const add = async () => { setErr(''); try { await api.post(hc(`/${c.id}/ledger`), { ...f, amount: +f.amount || 0, period: f.kind === 'accrual' ? f.period : '' }); setF({ ...f, note: '' }); onDone(); } catch (e) { setErr(errOf(e)); } };
   return (
     <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'flex-end', background: '#f8fafc', padding: 8, borderRadius: 8 }} data-testid="hc-ledger-add">
