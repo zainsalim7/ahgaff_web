@@ -1,0 +1,19 @@
+{
+  "summary": "Frontend-only test of the per-department / per-level scoping in the Results Center grading-regulation settings modal (RcSettingsModal), run as admin. All requested steps passed (100%): modal opens with default scope = current dept + level 3; level options are كل مستويات القسم plus المستوى 1-5 فقط; hint shown; inherited inputs are read-only and toggles show موروث/مخصّص. Dept-wide pass_mark=55 saved with msg 'تم حفظ تخصيص اللائحة (القسم كله) — 1 بند مخصّص'. Level 3 then shows pass_mark 55 as inherited, and the hint says inherited from 'تخصيص القسم'. Level-3 coursework_pass_pct=35 saved. Faculty scope still shows 50/40, has no toggles, its inputs are editable, its save label is 'حفظ إعدادات الكلية', and rc-set-customs lists 2 rows (dept·كل المستويات, dept·المستوى 3). Clicking the level-3 row switches scope to dept+3 and shows 55 inherited and 35 custom. Values persisted after reload. Cleanup via UI: un-toggling a custom item restores the inherited value in the input; save label becomes 'حفظ (بلا تخصيص — يعود للأصل)'; msg 'أُلغي التخصيص (...)'; the customs list disappears. Final API check: faculty, dept and level3 all show pass_mark 50, cpp 40, custom_keys [], customs [].",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {"ui_bugs": [], "integration_issues": [], "design_issues": []},
+  "test_report_links": [],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "Unsaved edits are silently discarded when the scope dep/level select changes, because load() resets v. Consider a confirm prompt or a dirty-state warning.",
+    "Inconsistency: a faculty-wide save is still blocked after marks or coursework locking ('لا يمكن تغيير...'), but a scoped save is always allowed (only _marks_fit for coursework_max). This matches the user's choice for scoped edits, but faculty edits may now look stricter than intended.",
+    "Faculty-wide coursework_max guard checks all courses in the faculty, even those whose dept/level has customized coursework_max (overly strict). Likewise, _marks_fit for a dept scope includes levels that override coursework_max.",
+    "Un-customizing keeps an rc_settings_scoped doc with values={} (it is filtered out of customs, so harmless). Consider deleting the doc when values is empty."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "skipped (frontend only)", "frontend": "100%"},
+  "seed_data_creation": "Temporary custom settings for dept 698e501d97fef774e66e93a9 (all levels: pass_mark 55; level 3: coursework_pass_pct 35) were created via the UI and fully reverted via the UI. Verified via API that no customs remain.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Log in by filling input[0] and the password input, then click the 'تسجيل الدخول' text. The settings button is the text 'إعدادات اللائحة'. Scope selects are native <select> (rc-set-scope-dep / rc-set-scope-level). Faculty 698e4fb497fef774e66e93a6 baseline: coursework_max 40, cpp 40, exam 50, pass_mark 50, caps 50."
+}
