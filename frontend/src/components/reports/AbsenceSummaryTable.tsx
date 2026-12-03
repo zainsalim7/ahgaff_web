@@ -1,7 +1,7 @@
 import React from 'react';
 import { ScrollBox } from '../ScrollBox';
 
-type Cell = { excused: number; unexcused: number; excess_u: number; excess_t: number; outcome: string; outcome_ar: string; board?: boolean } | null;
+type Cell = { excused: number; unexcused: number; excess_u: number; excess_t: number; outcome: string; outcome_ar: string; board?: boolean; override?: string; override_from?: string } | null;
 export type SummaryData = {
   limits: { unexcused: number; total: number; dismiss: number };
   courses: { id: string; name: string; executed_hours: number; hours_label?: string; h_u: number; h_t: number }[];
@@ -72,8 +72,8 @@ export const AbsenceSummaryTable = ({ d }: { d: SummaryData }) => {
                   <td style={td}>{n(c.unexcused)}</td>
                   <td style={{ ...td, fontWeight: 700 }}>{z(c.excess_u)}</td>
                   <td style={{ ...td, fontWeight: 700 }}>{z(c.excess_t)}</td>
-                  <td style={{ ...td, fontWeight: 700, background: OUT[c.outcome] || undefined, borderLeft: '2px solid #1e293b' }} title={c.board ? 'بقرار مجلس الكلية' : undefined}
-                    data-testid={`as-out-${i}-${j}`}>{c.outcome_ar}{c.board ? ' *' : ''}</td>
+                  <td style={{ ...td, fontWeight: 700, background: OUT[c.outcome] || undefined, borderLeft: '2px solid #1e293b' }} title={c.override ? `استثناء من الأهلية (${c.override}) — الحساب: ${c.override_from}` : c.board ? 'بقرار مجلس الكلية' : undefined}
+                    data-testid={`as-out-${i}-${j}`}>{c.outcome_ar}{c.board ? ' *' : ''}{c.override ? <span style={{ color: '#6d28d9', fontSize: 10, display: 'block' }} data-testid={`as-ov-${i}-${j}`}>مستثنى</span> : null}</td>
                 </React.Fragment>
               ) : <td key={j} colSpan={5} title="غير مسجّل في هذا المقرر" style={{ ...td, background: '#f1f5f9', borderLeft: '2px solid #1e293b' }} />)}
             </tr>

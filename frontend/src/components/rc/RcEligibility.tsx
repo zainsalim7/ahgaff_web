@@ -4,6 +4,7 @@ import api from '../../services/api';
 import { AbsenceSummaryTable, SummaryData } from '../reports/AbsenceSummaryTable';
 import { downloadReport } from '../reports/ReportShell';
 import { RcAbsenceBar } from './RcWorkflow';
+import { RcEligOverrides } from './RcEligOverrides';
 import { Btn, Badge, rc } from './rcUi';
 
 /** تبويب «الحضور والأهلية»: محصلة الغياب للمستوى من النظام + اعتمادها ونشرها */
@@ -11,7 +12,7 @@ export const RcEligibility = ({ departmentId, level, semesterId, onChanged, onOp
   departmentId: string; level: string; semesterId: string; onChanged: () => void; onOpenFull: () => void;
 }) => {
   const [d, setD] = useState<SummaryData | null>(null);
-  const [err, setErr] = useState('');
+  const [err, setErr] = useState(''); const [rk, setRk] = useState(0);
   const params = { department_id: departmentId, level: Number(level), semester_id: semesterId };
   const load = useCallback(async () => {
     setErr('');
@@ -21,7 +22,8 @@ export const RcEligibility = ({ departmentId, level, semesterId, onChanged, onOp
   const exp = (fmt: 'pdf' | 'xlsx') => downloadReport('/reports/absence-summary', { ...params, fmt, view: 'sheet' }, ['كشف الأهلية', `م${level}`], fmt);
   return (
     <View testID="rc-elig">
-      <RcAbsenceBar departmentId={departmentId} level={level} semesterId={semesterId} onChanged={() => { load(); onChanged(); }} />
+      <RcAbsenceBar departmentId={departmentId} level={level} semesterId={semesterId} onChanged={() => { load(); setRk((x) => x + 1); onChanged(); }} />
+      <RcEligOverrides base={params} d={d} reloadKey={rk} onChanged={() => { load(); onChanged(); }} />
       <View style={[rc.card, { padding: 10, flexDirection: 'row-reverse', alignItems: 'center', gap: 8, flexWrap: 'wrap' }]}>
         <Text style={{ fontSize: 16, fontWeight: '800', color: '#1a2540' }}>كشف الحضور والأهلية</Text>
         {!!d && <Badge text={`مؤهل ${d.counts.first}`} color="#2e7d32" testID="rc-elig-first" />}

@@ -105,6 +105,7 @@ export const PERMISSIONS = {
   RC_GRACE: 'rc_grace',
   RC_APPROVE_ABSENCE: 'rc_approve_absence',
   RC_PUBLISH_ABSENCE: 'rc_publish_absence',
+  RC_OVERRIDE_ELIGIBILITY: 'rc_override_eligibility',
   ISSUE_LETTERS: 'issue_letters',
   MANAGE_LETTER_SETTINGS: 'manage_letter_settings',
   MANAGE_STUDENT_EXCUSES: 'manage_student_excuses',

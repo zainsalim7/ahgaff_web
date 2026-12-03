@@ -232,6 +232,10 @@ async def course_profiles(db, course: dict, student_ids: Optional[List[str]] = N
             }
             apply_decision_outcome(prof)
         out[sid] = prof
+    if out:
+        from .elig_override import apply_override, overrides_for_course
+        for sid, o in (await overrides_for_course(db, course, list(out))).items():
+            apply_override(out[sid], o)
     return out
 
 

@@ -262,6 +262,7 @@ from routes.hr_contracts_sign import router as hr_contracts_sign_router
 from routes.hr_contracts_work import router as hr_contracts_work_router
 from routes.rc_level_entry import router as rc_level_entry_router
 from routes.rc_workflow import router as rc_workflow_router
+from routes.rc_overrides import router as rc_overrides_router
 from routes.rc_summaries import router as rc_summaries_router
 from routes.hr_letters import router as hr_letters_router, public_router as hr_letters_public_router
 from routes.hr_profile_requests import router as hr_profile_requests_router
@@ -13339,7 +13340,8 @@ async def absence_summary_report(
             counts[p["outcome"]] += 1
             cells.append({"excused": p["excused_hours"], "unexcused": p["unexcused_hours"], "excess_u": p["excess_unexcused_hours"],
                           "excess_t": p["excess_total_hours"], "outcome": p["outcome"], "outcome_ar": p["outcome_ar"],
-                          "pct_total": p["pct_total"], "board": bool(p.get("board_decision"))})
+                          "pct_total": p["pct_total"], "board": bool(p.get("board_decision")),
+                          "override": (p.get("eligibility_override") or {}).get("scope_ar", ""), "override_from": (p.get("eligibility_override") or {}).get("from_ar", "")})
         st = studs[sid]
         outs = {c["outcome"] for c in cells if c}
         g = sid in guest_ids
@@ -20058,6 +20060,7 @@ app.include_router(hr_contracts_router, prefix="/api")
 app.include_router(hr_contracts_work_router, prefix="/api")
 app.include_router(rc_level_entry_router, prefix="/api")
 app.include_router(rc_workflow_router, prefix="/api")
+app.include_router(rc_overrides_router, prefix="/api")
 app.include_router(rc_summaries_router, prefix="/api")
 app.include_router(absence_excuses_router, prefix="/api")
 from routes.lecture_swaps import router as lecture_swaps_router  # noqa: E402

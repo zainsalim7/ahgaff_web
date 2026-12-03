@@ -238,6 +238,7 @@ class Permission:
     RC_GRACE = "rc_grace"
     RC_APPROVE_ABSENCE = "rc_approve_absence"
     RC_PUBLISH_ABSENCE = "rc_publish_absence"
+    RC_OVERRIDE_ELIGIBILITY = "rc_override_eligibility"
 
 # الصلاحيات الافتراضية لكل دور
 DEFAULT_PERMISSIONS = {
@@ -545,6 +546,7 @@ ALL_PERMISSIONS = [
     {"key": Permission.RC_GRACE, "label": "اعتماد درجات الرأفة والتراجع عنها", "category": "مركز النتائج"},
     {"key": Permission.RC_APPROVE_ABSENCE, "label": "اعتماد (تجميد) محصلة الغياب وفكّ اعتمادها", "category": "مركز النتائج"},
     {"key": Permission.RC_PUBLISH_ABSENCE, "label": "نشر محصلة الغياب للطلاب وإيقاف نشرها", "category": "مركز النتائج"},
+    {"key": Permission.RC_OVERRIDE_ELIGIBILITY, "label": "استثناءات الأهلية: تجاوز أثر الغياب في القرار (طالب/مقرر/مستوى) — صلاحية عليا", "category": "مركز النتائج"},
 ]
 
 DASHBOARD_PERMISSIONS = [Permission.DASHBOARD_ALERTS, Permission.DASHBOARD_ATTENDANCE, Permission.DASHBOARD_TEACHERS,
