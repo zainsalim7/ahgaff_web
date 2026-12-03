@@ -13341,7 +13341,7 @@ async def absence_summary_report(
             cells.append({"excused": p["excused_hours"], "unexcused": p["unexcused_hours"], "excess_u": p["excess_unexcused_hours"],
                           "excess_t": p["excess_total_hours"], "outcome": p["outcome"], "outcome_ar": p["outcome_ar"],
                           "pct_total": p["pct_total"], "board": bool(p.get("board_decision")),
-                          "override": (p.get("eligibility_override") or {}).get("scope_ar", ""), "override_from": (p.get("eligibility_override") or {}).get("from_ar", "")})
+                          "override": (p.get("eligibility_override") or {}).get("scope_ar", "") if (p.get("eligibility_override") or {}).get("from") != p["outcome"] else "", "override_from": (p.get("eligibility_override") or {}).get("from_ar", "")})
         st = studs[sid]
         outs = {c["outcome"] for c in cells if c}
         g = sid in guest_ids

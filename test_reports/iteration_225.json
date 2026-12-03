@@ -1,0 +1,18 @@
+{
+  "summary": "Frontend E2E test of the Results Center eligibility overrides (استثناءات الأهلية) as admin, run on the elig view (dept 698e501d..., level 3, semester 698e5cc5...). Passed: panel and count badge; modal and scope chips; student search and pick (أحمد محمد علي 50001, shown as فصل); save disabled until the reason has 5+ chars; save closes the modal, shows the success message and lists the item; the table cell changed from فصل to دور ثانٍ with the purple مستثنى label (as-ov-1-0); the فصل badge went 4→3. Course scope: save disabled with no course picked; after save the list shows 2 items, all 72 rows are labelled, the فصل badge reads 0, and the student-scope override (دور ثانٍ) stays ahead of the course-scope one (دور أول). Level scope: save becomes enabled with no target (not saved). Cancel via the confirm dialog worked for both; afterwards the count is 0, the فصل badge is 4 again, row 50001 shows فصل and no مستثنى labels remain. Regression: السعي والأدوار, الدور الأول and الملخصات all load without errors.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [{"screen": "Eligibility table with a course/level-scope override", "issues": ["The مستثنى label appears on every row in scope, including students whose strict decision was already دور أول and did not change. Consider showing it only where the decision actually changed (product choice, not a bug)."]}]
+  },
+  "test_report_links": [],
+  "action_items": [],
+  "critical_code_review_comments": ["RcEligOverrides: the student list is cut to 40 rows with no 'more results' hint. Fine because search is available, but a hint would help with large levels."],
+  "updated_files": [],
+  "success_rate": {"backend": "not tested (frontend only)", "frontend": "100%"},
+  "seed_data_creation": "Created 2 overrides (student scope 50001 → takmili; course scope دراسات حضرموت → first). Both were cancelled through the UI; GET /api/rc/eligibility-overrides returns items=[] and frozen=false. The absence summary was not approved/frozen.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Log in by clicking the 'تسجيل الدخول' text; pressing Enter does not submit. This level has only 1 course (698f0000d803b27aab0120af) and 72 students; at baseline 4 are فصل. Save-button disabled state is exposed through aria-disabled='true'."
+}
