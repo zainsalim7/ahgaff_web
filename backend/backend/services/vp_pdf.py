@@ -197,17 +197,18 @@ def sign_table(c: dict, W: float, S: dict, who: str = "المدرس", role: str 
     return out
 
 
-def fp_block(fp: dict, W: float, S: dict, label: str = "يعتمد") -> list:
-    """توقيع المسؤول + الختم لذيل كشف الحساب والسند"""
+def fp_block(fp: dict, W: float, S: dict, label: str = "يعتمد", left=None) -> list:
+    """توقيع المسؤول + الختم لذيل كشف الحساب والسند (left: خانة المستلم في يسار السطر)"""
     from reportlab.lib.units import mm
     from reportlab.platypus import Table, TableStyle
-    if not fp or not (fp.get("sig") or fp.get("stamp")):
+    has_fp = fp and (fp.get("sig") or fp.get("stamp"))
+    if not has_fp and not left:
         return []
     cw = W / 2 - 12
     Q = lambda t: _para(t, S["c"], cw)
-    cell = [Q(label)] + ([_pimg(fp["sig"], 18 * mm, cw)] if fp.get("sig") else []) + [Q(fp.get("name") or ""), Q(fp.get("title") or "")] + \
-        ([_pimg(fp["stamp"], 24 * mm, cw)] if fp.get("stamp") else [])
-    t = Table([["", cell]], colWidths=[W / 2, W / 2])
+    cell = ([Q(label)] + ([_pimg(fp["sig"], 18 * mm, cw)] if fp.get("sig") else []) + [Q(fp.get("name") or ""), Q(fp.get("title") or "")] +
+            ([_pimg(fp["stamp"], 24 * mm, cw)] if fp.get("stamp") else [])) if has_fp else ""
+    t = Table([[left or "", cell]], colWidths=[W / 2, W / 2])
     t.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("ALIGN", (0, 0), (-1, -1), "CENTER")]))
     return [t]
 
@@ -360,8 +361,20 @@ def receipt_pdf(c: dict, pay: dict, st: dict, lh: dict = None) -> bytes:
         return [P("سند استلام", "t"), Spacer(1, 6),
                 P(f"أقرّ أنا {c.get('teacher_name', '')} باستلامي مبلغ ({_money(pay['amount'])} {cur}) من {st.get('first_party_org') or 'كلية التعليم عن بعد'} من مستحقات عقد الإنتاج المرئي رقم {c['ref_no']}."),
                 Spacer(1, 8), t, Spacer(1, 10),
-                P("تم تأكيد الاستلام إلكترونياً من المدرس عبر تطبيقه، ويُعد هذا السند جزءاً من كشف حسابه."), Spacer(1, 24),
-                Table([[_ar("المستلم: ......................"), _ar("المحاسب: ......................")]], colWidths=[W / 2] * 2,
-                      style=TableStyle([("FONTNAME", (0, 0), (-1, -1), "Amiri-Bold"), ("FONTSIZE", (0, 0), (-1, -1), 11), ("ALIGN", (0, 0), (-1, -1), "CENTER")]))] + fp_block(c.get("_fp"), W, S, "المحاسب / يعتمد")
+                P("تم تأكيد الاستلام إلكترونياً من المدرس عبر تطبيقه، ويُعد هذا السند جزءاً من كشف حسابه."), Spacer(1, 24)] + _receipt_signs(c, W, S, Table, TableStyle, _ar)
 
     return _doc(story, pay.get("receipt_no", "receipt"), lh)
+
+
+def _receipt_signs(c: dict, W: float, S: dict, Table, TableStyle, _ar) -> list:
+    """المستلم: توقيعه المعتمد في العقد (تلقائياً عند التأكيد) · المحاسب/يعتمد: توقيع المسؤول والختم"""
+    from reportlab.lib.units import mm
+    rs = c.get("_rsig")
+    if not rs:
+        return [Table([[_ar("المستلم: ......................"), _ar("المحاسب: ......................")]], colWidths=[W / 2] * 2,
+                      style=TableStyle([("FONTNAME", (0, 0), (-1, -1), "Amiri-Bold"), ("FONTSIZE", (0, 0), (-1, -1), 11), ("ALIGN", (0, 0), (-1, -1), "CENTER")]))] + \
+            fp_block(c.get("_fp"), W, S, "المحاسب / يعتمد")
+    cw = W / 2 - 12
+    Q = lambda t, st_="c": _para(t, S[st_], cw)
+    left = [Q("المستلم"), _pimg(rs["img"], 18 * mm, cw), Q(rs.get("name") or ""), Q(f"أكّد الاستلام إلكترونياً {rs.get('at') or ''}")]
+    return fp_block(c.get("_fp"), W, S, "المحاسب / يعتمد", left=left)

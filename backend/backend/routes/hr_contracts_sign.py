@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import Response
 from pydantic import BaseModel
 
+from .video_production import _dl_name
 from .deps import get_current_user, get_db, log_activity
 from .hr_contracts import (ContractIn, NoteIn, _admin_get, _apply, _can_read, _guard, _hist, _letterhead, _mine_get, _notify_admins,
                            _notify_emp, _now, _pdf, _settings)
@@ -268,5 +269,5 @@ async def amendment_pdf(cid: str, no: int = 0, u: dict = Depends(get_current_use
     st = await _settings(db)
     h = amend_hash(c, a)
     a = {**a, "_fp": await fp_for_pdf(db, a.get("first_party_signature"), a.get("fields") or {}), "_sig": await sig_for_pdf(db, a.get("employee_signature"), h), "_hash": h[:16]}
-    return _pdf(build(c, a, st, await _letterhead(db, st)), f"ملحق-{a['no']}-{c['ref_no']}.pdf")
+    return _pdf(build(c, a, st, await _letterhead(db, st)), _dl_name(f"ملحق تعديل {a['no']}", c["ref_no"], c.get("employee_name")))
 

@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import Response
 from pydantic import BaseModel
 
+from .video_production import _dl_name
 from .deps import get_current_user, get_db, has_permission, log_activity
 from .hr_common import (YEMEN_TZ, _oid, assert_in_scope, employee_user_ids, find_my_employee, hr_manager_user_ids, notify_users,
                         scope_employee_ids, user_id_of)
@@ -632,7 +633,7 @@ async def contract_pdf(cid: str, u: dict = Depends(get_current_user)):
     c["_fp"] = await fp_for_pdf(db, c.get("first_party_signature"), c.get("fields") or {})
     c["_sig"] = await sig_for_pdf(db, c.get("employee_signature"), h)
     c["_hash"] = h[:16]
-    return _pdf(build(c, st, await _letterhead(db, st)), f"{c['ref_no']}.pdf")
+    return _pdf(build(c, st, await _letterhead(db, st)), _dl_name("عقد عمل", c["ref_no"], c.get("employee_name")))
 
 
 @router.get("/{cid}/statement")
@@ -642,7 +643,7 @@ async def statement(cid: str, u: dict = Depends(get_current_user)):
     from .hr_contracts_sign import cur_fp
     c = await _can_read(db, u, cid)
     st = await _settings(db)
-    return _pdf(statement_pdf({**_out(c), "_fp": await cur_fp(db, st)}, st, await _letterhead(db, st)), f"كشف-حساب-{c['ref_no']}.pdf")
+    return _pdf(statement_pdf({**_out(c), "_fp": await cur_fp(db, st)}, st, await _letterhead(db, st)), _dl_name("كشف حساب", c["ref_no"], c.get("employee_name")))
 
 
 @router.get("/{cid}/ledger/{lid}/receipt")
@@ -654,4 +655,4 @@ async def receipt(cid: str, lid: str, u: dict = Depends(get_current_user)):
     if not x:
         raise HTTPException(status_code=404, detail="لا يوجد سند لهذه الحركة")
     st = await _settings(db)
-    return _pdf(receipt_pdf(c, x, st, await _letterhead(db, st)), f"سند-{x['receipt_no']}.pdf")
+    return _pdf(receipt_pdf(c, x, st, await _letterhead(db, st)), _dl_name("سند استلام", x["receipt_no"], c.get("employee_name")))

@@ -13,7 +13,9 @@ export const ITEM_COLOR: Record<string, string> = { pending: '#94a3b8', delivere
 export const money = (v: number) => (v || 0).toLocaleString('en-US', { maximumFractionDigits: 0 });
 export const errOf = (e: any, d = 'تعذر تنفيذ العملية') => e?.response?.data?.detail || d;
 export const vp = (p: string) => `/video-production${p}`;
-export const pdf = async (path: string, name: string) => { const r = await api.get(vp(path), { responseType: 'blob' }); downloadBlob(r.data, name); };
+/** يستخدم اسم الملف من الخادم (النوع - الرقم - الاسم - تاريخ التصدير) إن وُجد */
+export const serverName = (r: any, fallback: string) => { const m = /filename\*=UTF-8''([^;]+)/i.exec(r?.headers?.['content-disposition'] || ''); try { return m ? decodeURIComponent(m[1]) : fallback; } catch { return fallback; } };
+export const pdf = async (path: string, name: string) => { const r = await api.get(vp(path), { responseType: 'blob' }); downloadBlob(r.data, serverName(r, name)); };
 export const today = () => new Date().toISOString().slice(0, 10);
 
 export const Bar = ({ pct, color = '#16a34a', testID }: { pct: number; color?: string; testID?: string }) => (

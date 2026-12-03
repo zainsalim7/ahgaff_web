@@ -71,6 +71,14 @@ async def _dl_user(request: Request, token: Optional[str]) -> dict:
     return user
 
 
+def _dl_name(kind: str, ref: str, person: str) -> str:
+    """اسم الملف عند التحميل: النوع - الرقم - الاسم - تاريخ التصدير"""
+    import re
+    from zoneinfo import ZoneInfo
+    clean = lambda x: " ".join(re.sub(r'[\\/:*?"<>|]+', " ", str(x or "")).split()).strip(" -")
+    return " - ".join(p for p in (kind, clean(ref), clean(person), datetime.now(ZoneInfo("Asia/Aden")).date().isoformat()) if p) + ".pdf"
+
+
 def _pdf_resp(pdf: bytes, name: str) -> Response:
     from urllib.parse import quote
     return Response(pdf, media_type="application/pdf", headers={"Content-Disposition": f"inline; filename*=UTF-8''{quote(name)}"})
@@ -654,7 +662,7 @@ async def contract_pdf(cid: str, request: Request, token: Optional[str] = None):
     c["_sig"] = await _sig_for_pdf(db, c, st)
     c["_fp"] = await _fp_for_pdf(db, c, st)
     c["_hash"] = _sign_hash(c, st)[:16]
-    return _pdf_resp(build(c, st, await _letterhead(db, st)), f"{c['ref_no']}.pdf")
+    return _pdf_resp(build(c, st, await _letterhead(db, st)), _dl_name("عقد إنتاج مرئي", c["ref_no"], c.get("teacher_name")))
 
 
 @router.get("/settings/contract-template")
@@ -695,7 +703,7 @@ async def statement_pdf(cid: str, request: Request, token: Optional[str] = None)
     out = _c_out(c, await _sessions(db, {"contract_id": cid}, fl), fl, full=True)
     st = await _settings(db)
     out["_fp"] = await _cur_fp(db, st)
-    return _pdf_resp(build(out, st, await _letterhead(db, st)), f"كشف-حساب-{c['ref_no']}.pdf")
+    return _pdf_resp(build(out, st, await _letterhead(db, st)), _dl_name("كشف حساب", c["ref_no"], c.get("teacher_name")))
 
 
 @router.get("/contracts/{cid}/payments/{pid}/receipt")
@@ -712,7 +720,16 @@ async def receipt_pdf(cid: str, pid: str, request: Request, token: Optional[str]
         raise HTTPException(status_code=400, detail="السند يصدر بعد تأكيد المدرس لاستلام الدفعة")
     st = await _settings(db)
     c["_fp"] = await _cur_fp(db, st)
-    return _pdf_resp(build(c, pay, st, await _letterhead(db, st)), f"سند-{pay.get('receipt_no', pid)}.pdf")
+    c["_rsig"] = await _receipt_sig(db, c, pay)
+    return _pdf_resp(build(c, pay, st, await _letterhead(db, st)), _dl_name("سند استلام", pay.get("receipt_no", pid), c.get("teacher_name")))
+
+
+async def _receipt_sig(db, c: dict, pay: dict):
+    """توقيع المدرس المعتمد في العقد يُضاف تلقائياً للسند عند تأكيد الاستلام (لا يُطلب توقيع جديد)"""
+    import base64
+    sid = pay.get("signature_id") or (c.get("teacher_signature") or {}).get("id")
+    doc = await db.vp_signatures.find_one({"_id": sid}) if sid else None
+    return {"img": base64.b64decode(doc["image"]), "name": c.get("teacher_name", ""), "at": (pay.get("received_at") or "")[:16].replace("T", " ")} if doc else None
 
 
 class FlagIn(BaseModel):
@@ -1254,7 +1271,8 @@ async def my_payment_answer(cid: str, pid: str, body: PayAnswer, u: dict = Depen
         raise HTTPException(status_code=400, detail="الدفعة غير موجودة أو مؤكدة مسبقاً")
     if body.action == "confirm":
         rno = await _next_ref(db, "VR", 5)
-        sets = {"payments.$.status": "received", "payments.$.receipt_no": rno, "payments.$.received_at": _now().isoformat(), "payments.$.teacher_note": body.note}
+        sets = {"payments.$.status": "received", "payments.$.receipt_no": rno, "payments.$.received_at": _now().isoformat(), "payments.$.teacher_note": body.note,
+                "payments.$.signature_id": (c.get("teacher_signature") or {}).get("id")}
         label, msg = f"تأكيد استلام دفعة {pay['amount']:,.0f} — سند {rno}", f"أكّد {c['teacher_name']} استلام {pay['amount']:,.0f} (سند {rno})"
     elif body.action == "dispute":
         if not body.note.strip():
@@ -1265,7 +1283,7 @@ async def my_payment_answer(cid: str, pid: str, body: PayAnswer, u: dict = Depen
         raise HTTPException(status_code=400, detail="إجراء غير معروف")
     await db.vp_contracts.update_one({"_id": ObjectId(c["_id"]), "payments.id": pid}, {"$set": sets, "$push": {"history": _hist(label, u, body.note)}})
     await _notify_admin(db, c, "💰 الدفعات — الإنتاج المرئي", msg)
-    return {"ok": True, **({"receipt_no": sets.get("payments.$.receipt_no")} if body.action == "confirm" else {})}
+    return {"ok": True, **({"receipt_no": sets.get("payments.$.receipt_no"), "signed": bool(sets.get("payments.$.signature_id"))} if body.action == "confirm" else {})}
 
 
 @router.get("/my/sessions")
