@@ -62,26 +62,32 @@ async def _course_faculty(db, course: dict) -> Optional[str]:
     return (dep or {}).get("faculty_id")
 
 
-@router.get("/rc/settings")
-async def get_settings(faculty_id: str, current_user: dict = Depends(get_current_user)):
-    _view(current_user)
-    db = get_db()
-    sc = await _user_scope(db, current_user)
-    if sc is not None and faculty_id not in sc["facs"]:
-        raise HTTPException(status_code=403, detail="هذه الكلية خارج نطاقك")
-    cfg = await _settings(db, faculty_id)
-    return {**cfg, "final_max": 100 - cfg["coursework_max"], "faculty_id": faculty_id}
+NUM_KEYS = ("coursework_max", "coursework_pass_pct", "exam_pass_pct", "pass_mark", "second_cap", "exceptional_cap")
+SET_KEYS = (*NUM_KEYS, "grade_scale")
 
 
-@router.put("/rc/settings")
-async def put_settings(data: dict = Body(...), current_user: dict = Depends(get_current_user)):
-    _need(current_user, "rc_manage_settings", "إعدادات لائحة الدرجات")
-    db = get_db()
-    fid = data.get("faculty_id") or ""
-    if not await _target_in_scope(db, await _user_scope(db, current_user), "faculty", fid):
-        raise HTTPException(status_code=403, detail="هذه الكلية خارج نطاقك")
+def _scope_id(dep: str, level) -> str:
+    return f"{dep}|{'*' if level in (None, '') else int(level)}"
+
+
+async def _scoped(db, dep: Optional[str], level=None) -> tuple:
+    """(تخصيص القسم، تخصيص المستوى داخل القسم) — البنود المخصّصة فقط"""
+    if not dep:
+        return {}, {}
+    docs = {d["_id"]: d.get("values") or {} async for d in db.rc_settings_scoped.find({"_id": {"$in": [_scope_id(dep, None), *([_scope_id(dep, level)] if level not in (None, "") else [])]}})}
+    return docs.get(_scope_id(dep, None), {}), (docs.get(_scope_id(dep, level), {}) if level not in (None, "") else {})
+
+
+async def _course_settings(db, course: dict) -> dict:
+    """لائحة المقرر = لائحة الكلية ⊕ تخصيص القسم ⊕ تخصيص المستوى (الأخص يغلب) — بحسب قسم المقرر ومستواه"""
+    base = await _settings(db, await _course_faculty(db, course))
+    dep_v, lvl_v = await _scoped(db, str(course.get("department_id") or ""), course.get("level"))
+    return {**base, **dep_v, **lvl_v}
+
+
+def _validate(data: dict, base: dict) -> dict:
     try:
-        cfg = {k: float(data[k] if data.get(k) not in (None, "") else E.DEFAULTS[k]) for k in ("coursework_max", "coursework_pass_pct", "exam_pass_pct", "pass_mark", "second_cap", "exceptional_cap")}
+        cfg = {k: float(data[k] if data.get(k) not in (None, "") else base[k]) for k in NUM_KEYS}
     except (KeyError, TypeError, ValueError):
         raise HTTPException(status_code=400, detail="أكمل كل الحقول بأرقام صحيحة")
     cfg = {k: int(v) if v.is_integer() else v for k, v in cfg.items()}
@@ -89,12 +95,68 @@ async def put_settings(data: dict = Body(...), current_user: dict = Depends(get_
         raise HTTPException(status_code=400, detail="قيم غير صحيحة: درجة السعي بين 1 و99، والنسب بين 1 و100")
     if not (0 < cfg["second_cap"] <= 100) or not (0 < cfg["exceptional_cap"] <= 100):
         raise HTTPException(status_code=400, detail="السقف بين 1 و100")
-    scale = data.get("grade_scale") or E.DEFAULT_SCALE
+    scale = data.get("grade_scale") or base.get("grade_scale") or E.DEFAULT_SCALE
     try:
         scale = sorted([{"min": float(g["min"]), "label": str(g["label"]).strip()} for g in scale if str(g.get("label", "")).strip()], key=lambda g: -g["min"])
     except (KeyError, TypeError, ValueError):
         raise HTTPException(status_code=400, detail="سلم التقديرات غير صحيح")
     cfg["grade_scale"] = scale
+    return cfg
+
+
+async def _scope_guard(db, u: dict, fid: str, dep: str):
+    sc = await _user_scope(db, u)
+    if dep:
+        d = await db.departments.find_one({"_id": ObjectId(dep)}, {"faculty_id": 1}) if ObjectId.is_valid(dep) else None
+        if not d or d.get("faculty_id") != fid:
+            raise HTTPException(status_code=400, detail="القسم لا يتبع هذه الكلية")
+        if not await _target_in_scope(db, sc, "department", dep):
+            raise HTTPException(status_code=403, detail="هذا القسم خارج نطاقك")
+    elif not await _target_in_scope(db, sc, "faculty", fid):
+        raise HTTPException(status_code=403, detail="هذه الكلية خارج نطاقك")
+
+
+@router.get("/rc/settings")
+async def get_settings(faculty_id: str, department_id: str = "", level: Optional[int] = None, current_user: dict = Depends(get_current_user)):
+    """بدون قسم: لائحة الكلية · مع قسم (± مستوى): اللائحة النافذة + الموروث + البنود المخصّصة"""
+    _view(current_user)
+    db = get_db()
+    sc = await _user_scope(db, current_user)
+    if sc is not None and faculty_id not in sc["facs"]:
+        raise HTTPException(status_code=403, detail="هذه الكلية خارج نطاقك")
+    fac = await _settings(db, faculty_id)
+    dep_ids = {str(d["_id"]): d.get("name", "") async for d in db.departments.find({"faculty_id": faculty_id}, {"name": 1})}
+    customs = [{"department_id": d["department_id"], "department_name": dep_ids.get(d["department_id"], ""), "level": d.get("level"), "keys": sorted((d.get("values") or {}).keys()),
+                "updated_at": d.get("updated_at"), "updated_by_name": d.get("updated_by_name", "")}
+               async for d in db.rc_settings_scoped.find({"department_id": {"$in": list(dep_ids)}}) if d.get("values")]
+    if not department_id:
+        return {**fac, "final_max": 100 - fac["coursework_max"], "faculty_id": faculty_id, "customs": customs}
+    dep_v, lvl_v = await _scoped(db, department_id, level)
+    parent = {**fac, **dep_v} if level is not None else fac
+    own = lvl_v if level is not None else dep_v
+    cfg = {**parent, **own}
+    return {**cfg, "final_max": 100 - cfg["coursework_max"], "faculty_id": faculty_id, "department_id": department_id, "level": level,
+            "inherited": {k: parent[k] for k in SET_KEYS}, "custom_keys": sorted(own), "customs": customs,
+            "inherited_from": "تخصيص القسم" if level is not None and dep_v else "لائحة الكلية"}
+
+
+async def _marks_fit(db, cids: list, cfg: dict):
+    """تغيير درجة السعي مسموح ما لم تتجاوز درجات مرصودة الحدود الجديدة"""
+    fmax = 100 - cfg["coursework_max"]
+    if await db.rc_marks.find_one({"course_id": {"$in": cids}, "$or": [{"coursework": {"$gt": cfg["coursework_max"]}}, {"first_exam": {"$gt": fmax}}]}):
+        raise HTTPException(status_code=400, detail=f"توجد درجات مرصودة تتجاوز الحد الجديد (السعي {cfg['coursework_max']} · النهائي {fmax}) — عدّلها أولاً")
+
+
+@router.put("/rc/settings")
+async def put_settings(data: dict = Body(...), current_user: dict = Depends(get_current_user)):
+    _need(current_user, "rc_manage_settings", "إعدادات لائحة الدرجات")
+    db = get_db()
+    fid = data.get("faculty_id") or ""
+    dep = str(data.get("department_id") or "")
+    await _scope_guard(db, current_user, fid, dep)
+    if dep:
+        return await _put_scoped(db, current_user, fid, dep, data)
+    cfg = _validate(data, E.DEFAULTS)
     old = await _settings(db, fid)
     dep_ids = [str(d["_id"]) async for d in db.departments.find({"faculty_id": fid}, {"_id": 1})]
     cids = [str(c["_id"]) async for c in db.courses.find({"$or": [{"faculty_id": fid}, {"department_id": {"$in": dep_ids}}]}, {"_id": 1})]
@@ -107,6 +169,30 @@ async def put_settings(data: dict = Body(...), current_user: dict = Depends(get_
     await db.rc_settings.update_one({"faculty_id": fid}, {"$set": {**cfg, "updated_at": _now(), "updated_by_name": current_user.get("full_name", "")}}, upsert=True)
     await log_activity(current_user, "rc_update_settings", "rc_settings", fid, "", cfg)
     return {"message": "تم حفظ إعدادات اللائحة", **cfg, "final_max": 100 - cfg["coursework_max"]}
+
+
+async def _put_scoped(db, u: dict, fid: str, dep: str, data: dict) -> dict:
+    """تخصيص قسم أو مستوى داخل قسم: تُحفظ البنود المختارة فقط ويُورث الباقي ويتبع تعديلات الأصل · يُعاد الحساب فوراً"""
+    level = data.get("level")
+    level = None if level in (None, "") else int(level)
+    keys = [k for k in data.get("custom_keys") or [] if k in SET_KEYS]
+    fac = await _settings(db, fid)
+    dep_v, _lv = await _scoped(db, dep, level)
+    parent = {**fac, **dep_v} if level is not None else fac
+    cfg = _validate({k: data.get(k) for k in keys}, parent)
+    values = {k: cfg[k] for k in keys}
+    cq = {"department_id": dep, **({"level": level} if level is not None else {})}
+    cids = [str(c["_id"]) async for c in db.courses.find(cq, {"_id": 1})]
+    if "coursework_max" in values:
+        await _marks_fit(db, cids, cfg)
+    sid = _scope_id(dep, level)
+    old = await db.rc_settings_scoped.find_one({"_id": sid}) or {}
+    await db.rc_settings_scoped.update_one({"_id": sid}, {"$set": {"faculty_id": fid, "department_id": dep, "level": level, "values": values, "updated_at": _now(),
+                                                                  "updated_by_name": u.get("full_name", "")}}, upsert=True)
+    where = f"المستوى {level}" if level is not None else "القسم كله"
+    await log_activity(u, "rc_update_settings_scoped", "rc_settings_scoped", sid, where, {"before": old.get("values") or {}, "after": values})
+    msg = f"تم حفظ تخصيص اللائحة ({where}) — {len(values)} بند مخصّص، ويُعاد حساب النتائج" if values else f"أُلغي التخصيص ({where}) — يعود للائحة الأصل"
+    return {"message": msg, **{**parent, **values}, "final_max": 100 - {**parent, **values}["coursework_max"], "custom_keys": sorted(values)}
 
 
 # ==================== 📚 المقررات ====================
@@ -192,7 +278,7 @@ async def student_lookup(q: str = "", student_db_id: str = "", semester_id: str 
         if sc is not None and c.get("department_id") not in sc["deps"]:
             continue
         cid = str(c["_id"])
-        cfg = await _settings(db, await _course_faculty(db, c))
+        cfg = await _course_settings(db, c)
         att = (await course_profiles(db, c, [student_db_id])).get(student_db_id) or {}
         m = await db.rc_marks.find_one({"course_id": cid, "student_db_id": student_db_id}) or {}
         r = E.compute(m, cfg, att, (await _decisions(db, cid)).get(student_db_id) or {})
@@ -218,7 +304,7 @@ async def _decisions(db, cid: str) -> dict:
 async def _build(db, course: dict) -> dict:
     cid = str(course["_id"])
     fid = await _course_faculty(db, course)
-    cfg = await _settings(db, fid)
+    cfg = await _course_settings(db, course)
     sids = [e["student_id"] async for e in db.enrollments.find({"course_id": cid}, {"student_id": 1}) if e.get("student_id")]
     # الطلاب المسجلون «إعادة» في النظام لا يدخلون كشوف المركز (السعي/الأدوار/المستوى/الاعتماد)
     studs = {str(s["_id"]): s async for s in db.students.find({"_id": {"$in": [ObjectId(x) for x in sids if ObjectId.is_valid(x)]}, "status": {"$ne": "repeat"}},

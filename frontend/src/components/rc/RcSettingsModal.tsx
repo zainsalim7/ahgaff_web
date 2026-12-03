@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { View, Text, TextInput } from 'react-native';
+import React, { useCallback, useEffect, useState } from 'react';
+import { View, Text, TextInput, TouchableOpacity } from 'react-native';
 import api from '../../services/api';
 import { ModalShell } from '../results/resultsUi';
 import { Btn, Msg, rc } from './rcUi';
@@ -12,40 +12,95 @@ const NUMS = [
   { k: 'second_cap', l: 'سقف الدور الثاني', h: 'مهما حصل الطالب فوقه يُسجَّل السقف (إلا بقرار المجلس)، ومن لم يبلغ درجة النجاح يُسجَّل له 0' },
   { k: 'exceptional_cap', l: 'سقف الدور الاستثنائي', h: 'يُطبَّق ما لم يقرر المجلس احتسابها كاملة' },
 ];
+type Dep = { id: string; name: string };
+const sel: any = { height: 36, borderWidth: 1, borderColor: '#d7dce5', borderRadius: 8, padding: '0 8px', fontSize: 13, minWidth: 150, direction: 'rtl', background: '#fff' };
+const norm = (d: any) => ({ ...d, grade_scale: (d.grade_scale || []).map((g: any) => ({ min: String(g.min), label: g.label })) });
 
-export const RcSettingsModal = ({ facultyId, facultyName, canEdit, onClose, onSaved }: { facultyId: string; facultyName: string; canEdit: boolean; onClose: () => void; onSaved: () => void }) => {
-  const [v, setV] = useState<any>(null);
+const Toggle = ({ on, onPress, testID }: { on: boolean; onPress: () => void; testID: string }) => (
+  <TouchableOpacity onPress={onPress} testID={testID} style={{ paddingHorizontal: 9, paddingVertical: 4, borderRadius: 12, borderWidth: 1, borderColor: on ? '#6d28d9' : '#d7dce5', backgroundColor: on ? '#f3e8ff' : '#fff' }}>
+    <Text style={{ fontSize: 11, fontWeight: '700', color: on ? '#6d28d9' : '#94a3b8' }}>{on ? 'مخصّص' : 'موروث'}</Text>
+  </TouchableOpacity>
+);
+
+export const RcSettingsModal = ({ facultyId, facultyName, canEdit, onClose, onSaved, departments = [], levelsCount = 0, initialDep = '', initialLevel = '' }:
+  { facultyId: string; facultyName: string; canEdit: boolean; onClose: () => void; onSaved: () => void; departments?: Dep[]; levelsCount?: number; initialDep?: string; initialLevel?: string }) => {
+  const [dep, setDep] = useState(initialDep && departments.some((d) => d.id === initialDep) ? initialDep : '');
+  const [level, setLevel] = useState(dep ? String(initialLevel || '') : '');
+  const [v, setV] = useState<any>(null); const [keys, setKeys] = useState<string[]>([]);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
-  useEffect(() => { api.get('/rc/settings', { params: { faculty_id: facultyId } }).then((r) => setV({ ...r.data, grade_scale: r.data.grade_scale.map((g: any) => ({ min: String(g.min), label: g.label })) })).catch((e) => setMsg({ ok: false, text: e?.response?.data?.detail || 'تعذر الجلب' })); }, [facultyId]);
+  const scoped = !!dep;
+  const load = useCallback(() => {
+    setV(null);
+    api.get('/rc/settings', { params: { faculty_id: facultyId, ...(dep ? { department_id: dep } : {}), ...(dep && level ? { level } : {}) } })
+      .then((r) => { setV(norm(r.data)); setKeys(r.data.custom_keys || []); })
+      .catch((e) => setMsg({ ok: false, text: e?.response?.data?.detail || 'تعذر الجلب' }));
+  }, [facultyId, dep, level]);
+  useEffect(() => { load(); }, [load]);
+  const isOn = (k: string) => !scoped || keys.includes(k);
+  const flip = (k: string) => {
+    if (keys.includes(k)) { setKeys(keys.filter((x) => x !== k)); setV({ ...v, [k]: k === 'grade_scale' ? norm(v.inherited).grade_scale : v.inherited[k] }); }
+    else setKeys([...keys, k]);
+  };
   const save = async () => {
     setMsg(null);
-    try { const r = await api.put('/rc/settings', { ...v, faculty_id: facultyId }); setMsg({ ok: true, text: r.data.message }); onSaved(); }
-    catch (e: any) { setMsg({ ok: false, text: e?.response?.data?.detail || 'فشل الحفظ' }); }
+    try {
+      const r = await api.put('/rc/settings', { ...v, faculty_id: facultyId, ...(scoped ? { department_id: dep, level: level || null, custom_keys: keys } : {}) });
+      setMsg({ ok: true, text: r.data.message }); onSaved(); if (scoped) load();
+    } catch (e: any) { setMsg({ ok: false, text: e?.response?.data?.detail || 'فشل الحفظ' }); }
   };
   const setScale = (i: number, k: string, x: string) => setV({ ...v, grade_scale: v.grade_scale.map((g: any, j: number) => (j === i ? { ...g, [k]: x } : g)) });
+  const depName = (id: string) => departments.find((d) => d.id === id)?.name || '';
   return (
     <ModalShell title={`إعدادات لائحة الدرجات · ${facultyName}`} icon="settings-outline" onClose={onClose} testID="rc-settings-modal">
+      <View style={{ flexDirection: 'row-reverse', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginBottom: 10, padding: 10, backgroundColor: '#f8fafc', borderRadius: 10 }}>
+        <Text style={rc.th}>تُطبَّق على:</Text>
+        <select value={dep} onChange={(e) => { setDep(e.target.value); setLevel(''); setMsg(null); }} style={sel} data-testid="rc-set-scope-dep">
+          <option value="">الكلية كلها (الأساس)</option>
+          {departments.map((d) => <option key={d.id} value={d.id}>قسم: {d.name}</option>)}
+        </select>
+        {scoped && <select value={level} onChange={(e) => { setLevel(e.target.value); setMsg(null); }} style={sel} data-testid="rc-set-scope-level">
+          <option value="">كل مستويات القسم</option>
+          {Array.from({ length: levelsCount || 6 }, (_, i) => <option key={i + 1} value={String(i + 1)}>المستوى {i + 1} فقط</option>)}
+        </select>}
+      </View>
+      {scoped && v && <Text style={{ fontSize: 12, color: '#475569', textAlign: 'right', marginBottom: 8 }} testID="rc-set-scope-hint">
+        اختر «مخصّص» للبنود التي تختلف فقط؛ البنود «الموروثة» تؤخذ من {v.inherited_from} وتتبع تعديلاتها. الأخص يغلب: المستوى ← القسم ← الكلية. يُعاد حساب النتائج فوراً.</Text>}
       <Msg m={msg} testID="rc-settings-msg" />
       {v && (
         <View>
           {NUMS.map((n) => (
-            <View key={n.k} style={[rc.tr, { borderBottomWidth: 1 }]}>
+            <View key={n.k} style={[rc.tr, { borderBottomWidth: 1, opacity: isOn(n.k) ? 1 : 0.6 }]}>
               <View style={{ flex: 1 }}>
                 <Text style={[rc.td, { fontWeight: '700' }]}>{n.l}</Text>
                 <Text style={{ fontSize: 11.5, color: '#64748b', textAlign: 'right' }}>{n.h}</Text>
               </View>
-              <TextInput style={rc.input} value={String(v[n.k])} editable={canEdit} onChangeText={(x) => setV({ ...v, [n.k]: x })} testID={`rc-set-${n.k}`} />
+              {scoped && canEdit && <Toggle on={keys.includes(n.k)} onPress={() => flip(n.k)} testID={`rc-set-custom-${n.k}`} />}
+              <TextInput style={rc.input} value={String(v[n.k])} editable={canEdit && isOn(n.k)} onChangeText={(x) => setV({ ...v, [n.k]: x })} testID={`rc-set-${n.k}`} />
             </View>
           ))}
           <Text style={[rc.td, { marginVertical: 8, color: '#1565c0', fontWeight: '700' }]} testID="rc-set-final-max">الامتحان النهائي: {100 - Number(v.coursework_max || 0)} · المجموع 100</Text>
-          <Text style={[rc.th, { marginTop: 8, marginBottom: 4 }]}>سلّم التقديرات (الحد الأدنى من 100)</Text>
+          <View style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 8, marginTop: 8, marginBottom: 4 }}>
+            <Text style={rc.th}>سلّم التقديرات (الحد الأدنى من 100)</Text>
+            {scoped && canEdit && <Toggle on={keys.includes('grade_scale')} onPress={() => flip('grade_scale')} testID="rc-set-custom-grade_scale" />}
+          </View>
           {v.grade_scale.map((g: any, i: number) => (
-            <View key={i} style={[rc.tr, { paddingVertical: 4 }]}>
-              <TextInput style={[rc.input, { width: 140 }]} value={g.label} editable={canEdit} onChangeText={(x) => setScale(i, 'label', x)} testID={`rc-scale-label-${i}`} />
-              <TextInput style={rc.input} value={g.min} editable={canEdit} onChangeText={(x) => setScale(i, 'min', x)} testID={`rc-scale-min-${i}`} />
+            <View key={i} style={[rc.tr, { paddingVertical: 4, opacity: isOn('grade_scale') ? 1 : 0.6 }]}>
+              <TextInput style={[rc.input, { width: 140 }]} value={g.label} editable={canEdit && isOn('grade_scale')} onChangeText={(x) => setScale(i, 'label', x)} testID={`rc-scale-label-${i}`} />
+              <TextInput style={rc.input} value={g.min} editable={canEdit && isOn('grade_scale')} onChangeText={(x) => setScale(i, 'min', x)} testID={`rc-scale-min-${i}`} />
             </View>
           ))}
-          {canEdit && <View style={{ marginTop: 14, flexDirection: 'row-reverse' }}><Btn icon="save-outline" label="حفظ الإعدادات" color="#2962ff" onPress={save} testID="rc-settings-save-btn" /></View>}
+          {canEdit && <View style={{ marginTop: 14, flexDirection: 'row-reverse' }}>
+            <Btn icon="save-outline" label={scoped ? (keys.length ? 'حفظ التخصيص' : 'حفظ (بلا تخصيص — يعود للأصل)') : 'حفظ إعدادات الكلية'} color="#2962ff" onPress={save} testID="rc-settings-save-btn" /></View>}
+          {!!v.customs?.length && <View style={{ marginTop: 16, borderTopWidth: 1, borderColor: '#eef1f6', paddingTop: 10 }} testID="rc-set-customs">
+            <Text style={[rc.th, { marginBottom: 6 }]}>التخصيصات القائمة في الكلية</Text>
+            {v.customs.map((c: any) => (
+              <TouchableOpacity key={`${c.department_id}-${c.level ?? '*'}`} onPress={() => { setDep(c.department_id); setLevel(c.level == null ? '' : String(c.level)); }}
+                style={[rc.tr, { paddingVertical: 5 }]} testID={`rc-set-custom-row-${c.department_id}-${c.level ?? 'all'}`}>
+                <Text style={[rc.td, { fontWeight: '700' }]}>{c.department_name || depName(c.department_id)} · {c.level == null ? 'كل المستويات' : `المستوى ${c.level}`}</Text>
+                <Text style={{ fontSize: 11.5, color: '#64748b', flex: 1, textAlign: 'right' }}>{c.keys.length} بند مخصّص · {c.updated_by_name}</Text>
+              </TouchableOpacity>
+            ))}
+          </View>}
         </View>
       )}
     </ModalShell>
