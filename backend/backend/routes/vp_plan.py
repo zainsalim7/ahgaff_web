@@ -222,7 +222,7 @@ async def preview_plan(cid: str, body: PlanIn, u: dict = Depends(get_current_use
     ex = await _existing(db, cid)
     occ = await _check(db, c, occ, [s["_id"] for s in ex])
     live = [o for o in occ if not o["skipped"] and not o.get("past")]
-    return {"items": occ, "summary": {"total": len(live), "conflicts": sum(1 for o in live if o["conflict"]), "skipped": sum(1 for o in occ if o["skipped"]),
+    return {"items": occ, "summary": {"total": len(live), "conflicts": sum(1 for o in live if o["conflict"]), "done": sum(1 for o in occ if o.get("done")), "skipped": sum(1 for o in occ if o["skipped"]),
                                       "keep": sum(1 for o in live if any(_same(s, o) for s in ex)), "remove": sum(1 for s in ex if not any(_same(s, o) for o in live))}}
 
 

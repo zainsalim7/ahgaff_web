@@ -1,0 +1,24 @@
+{
+  "summary": "Tested only the frontend, as requested, in the preview app. All 4 features passed. (1) /vp-plan teacher dropdown: the placeholder is right; focusing the input opens vp-plan-dropdown; typing filters by teacher, course or ref, and a string with no match shows 'لا توجد نتائج'; clicking an option closes the dropdown, fills the input with 'زين سالم — TEST_PLANFIX_UI (VC-2026-0192)' and loads VpPlanEditor. (2) Plan bug fix: I set up via API a contract accepted by teacher 222222, a plan with one single on 2029-07-01, and advanced that session to filmed. In the UI preview, that row shows '✓ منفَّذ (بدأت مراحله)', the badge reads '0 متعارض' and vp-pl-save is enabled. I then added a 2nd period (TEST_P2, single on 2029-07-05 05:00, 30 min) and previewed: 0 conflicts. Saving showed 'تم حفظ البرنامج — 1 موعد جديد'. After a reload and reselecting the contract, both periods are still there, plus '1 موعد قادم' and 'مواعيد البرنامج (2)'. (3) Contracts tab pager, with 11 TEST_PAGER drafts added for 12 contracts in total: page 1 has 10 rows and page 2 has 2, with no overlap. vp-c-prev is disabled on page 1 and vp-c-next on the last page; the page-number buttons work. Typing in vp-c-search while on page 2 goes back to page 1 and filters (TEST_PAGER gives 10+1 rows; TEST_PLANFIX_UI gives 1 row and the pager hides). Clearing the search restores page 1. (4) Isolation: I created a TEST_ employee with custom_permissions [vp_studio, vp_view] and assigned them to studio 0 in Settings via the UI (button label shows (1); 'تم الحفظ'). Logged in as that user, the tabs are contracts and studio; the vp-s-studio filter lists only 'أستوديو 1'; the 2 sessions shown are both in studio 1. Extra API check with the user assigned to studio 2 only: 0 sessions, and settings list only 'أستوديو 2'. Limitation: all existing sessions are in studio 1, so in the UI I could not see a studio-2 session being hidden; the API check covers that case. Restored the staff assignment by unticking and saving in the UI; it is back to [[],[]].",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/vp-plan preview box", "issues": ["When every row is already filmed, the summary badge says '0 موعد' while the table shows 1 row ('✓ منفَّذ'). This is cosmetic and may confuse users; consider an 'N منفَّذ' badge."]},
+      {"screen": "/vp-plan teacher dropdown", "issues": ["If the user types a search and clicks away without picking anything, the typed text stays in the input while no contract is selected. It is cleared on the next focus. Minor."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/ui_setup_vp_planfix.py"],
+  "action_items": ["Optional: add a done/filmed count badge to the plan preview summary."],
+  "critical_code_review_comments": [
+    "In video-production.tsx ContractsTab, paging is done on the client: the full /contracts list is fetched and then sliced. This works now but will not scale with many contracts; consider server-side paging.",
+    "In vp-plan.tsx, dropdown options use onMouseDown and the input closes on blur after 150 ms. This works with a mouse; check that it also works on touch devices."
+  ],
+  "updated_files": ["/app/backend/tests/ui_setup_vp_planfix.py (new UI setup/cleanup helper)"],
+  "success_rate": {"backend": "N/A (skipped as requested)", "frontend": "100%"},
+  "seed_data_creation": "All of it was temporary and deleted by id: contract 6b132787cf8d79ad44fc217c, its 2 sessions and their vp_session_ops; 11 TEST_PAGER draft contracts; TEST_isoui_4c1979 user 6b132788cf8d79ad44fc2187. The teacher's flags were restored to their previous state. The studio staff_ids were restored to [[],[]].",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Helper: REACT_APP_BACKEND_URL plus MONGO_URL and DB_NAME exported, then 'python3 backend/tests/ui_setup_vp_planfix.py setup' creates the contract with a filmed plan session and a TEST user with vp_studio and vp_view; ids are written to /tmp/vp_planfix_state.json. 'pager_setup' / 'pager_cleanup' add or remove 11 drafts. 'cleanup' deletes the rest. Log in by setting localStorage token and user. The preview DB had only 1 VP contract before testing and 2 studios with empty staff_ids."
+}

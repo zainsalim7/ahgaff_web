@@ -79,7 +79,7 @@ export const VpPlanEditor = ({ cid, settings, onSaved }: { cid: string; settings
       {pv && <div style={card} data-testid="vp-pl-preview-box">
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 8, fontSize: 12.5 }}>
           <Badge text={`${pv.summary.total} موعد`} color="#4f46e5" /><Badge text={`${pv.summary.conflicts} متعارض`} color={pv.summary.conflicts ? '#b91c1c' : '#16a34a'} testID="vp-pl-conflicts" />
-          <Badge text={`${pv.summary.keep} باقٍ كما هو`} color="#0891b2" /><Badge text={`${pv.summary.remove} سيُلغى`} color="#94a3b8" /><Badge text={`${pv.summary.skipped} مستبعد`} color="#64748b" />
+          <Badge text={`${pv.summary.keep} باقٍ كما هو`} color="#0891b2" /><Badge text={`${pv.summary.remove} سيُلغى`} color="#94a3b8" /><Badge text={`${pv.summary.skipped} مستبعد`} color="#64748b" />{!!pv.summary.done && <Badge text={`${pv.summary.done} منفَّذ`} color="#7c3aed" testID="vp-pl-done" />}
         </div>
         {pv.summary.conflicts > 0 && <div style={{ fontSize: 12, color: '#b91c1c', marginBottom: 6 }}>عدّل الوقت أو الأستوديو، أو استبعد المواعيد المتعارضة ثم أعد المعاينة.</div>}
         <div style={{ overflowX: 'auto', maxHeight: 380 }}><table style={{ width: '100%', borderCollapse: 'collapse' }}>
