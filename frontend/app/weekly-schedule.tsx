@@ -1100,6 +1100,12 @@ export default function WeeklySchedulePage() {
                     <Ionicons name="analytics" size={16} color="#fff" />
                     <Text style={st.btnText}>تقرير الفراغ</Text>
                   </TouchableOpacity>
+                  {(user?.role === 'admin' || hasAnyPermission(['vp_manage_plan'])) && (
+                    <TouchableOpacity style={[st.btn, { backgroundColor: '#4f46e5' }]} onPress={() => router.push('/vp-plan' as any)} data-testid="vp-plan-btn">
+                      <Ionicons name="videocam" size={16} color="#fff" />
+                      <Text style={st.btnText}>برنامج التصوير</Text>
+                    </TouchableOpacity>
+                  )}
 
                   {schedule.length > 0 && (
                     <View style={{ marginLeft: 'auto', paddingHorizontal: 10, paddingVertical: 6, backgroundColor: '#e3f2fd', borderRadius: 6 }}>

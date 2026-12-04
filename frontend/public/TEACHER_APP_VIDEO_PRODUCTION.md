@@ -166,3 +166,32 @@
   await FileSystem.moveAsync({ from: res.uri, to: dest });
   await Sharing.shareAsync(dest, { mimeType: 'application/pdf', dialogTitle: name });
   ```
+
+---
+## 🗓️ تحديث (2026-12-04): برنامج التصوير — في «الجدول اليومي» و«مواعيدي»
+الإدارة (مسؤول الجدول/الإنتاج المرئي) تضع للمدرس — بعد موافقته على العقد — حصص تصوير أسبوعية أو مفردة ضمن فترات حرة؛ تُنشأ منها **مواعيد تصوير عادية** (`source: "plan"`, `status: "confirmed"`). كل شيء اختياري للمدرس ولا يعيقه.
+
+### 1) الجدول اليومي (بطاقة إضافية — لا تغيّر محاضرات اليوم إطلاقاً)
+- اجلب المحاضرات كما هي الآن (دون أي تعديل)، واجلب **بالتوازي**: `GET /api/video-production/my/agenda?date=YYYY-MM-DD` (بدون date = اليوم).
+- الاستجابة: `{"date": "...", "items": [{"kind": "video_filming", "id", "ref_no", "date", "start", "end", "studio_name", "course_name", "lecture_no", "lecture_title", "status", "status_ar", "teacher_ready", "details_done", "from_plan"}]}`.
+- ادمجها مع المحاضرات بالترتيب الزمني كبطاقة مميزة (لون بنفسجي #4f46e5 + أيقونة 🎬): «تصوير مرئي — {studio_name} — {start}–{end} — م{lecture_no} {lecture_title}». **بلا زر تحضير**، والضغط يفتح الموعد في «مواعيدي».
+- إن فشل هذا الطلب (403/404/شبكة) تجاهله بصمت — المحاضرات تبقى كما هي.
+
+### 2) «مواعيدي» (`GET /my/sessions` كما هو — الحقول الجديدة: `source`, `teacher_ready`, `details_done`, `title_auto`)
+لكل موعد قادم (`status` في requested/confirmed):
+- زر اختياري **«جاهز ✋»**: `POST /api/video-production/my/sessions/{id}/ready` ← `{"teacher_ready": true|false}` (يبدّل).
+- زر اختياري **«اعتذار / إلغاء»**: `POST /api/video-production/my/sessions/{id}/cancel` بجسم `{"note": ""}` — يُلغى فوراً بلا مهلة ولا سبب إلزامي، ويُشعَر المسؤولون.
+- **التفاصيل (اختيارية)** — قبل التصوير أو بعده ما دام `details_done == false`:
+  `PUT /api/video-production/my/sessions/{id}/details` بجسم أي من: `{"lecture_no": 3, "lecture_title": "...", "teacher_notes": "..."}`.
+  - `400 «المحاضرة N مسجلة في موعد آخر»` عند تكرار الرقم. `400 «أكمل الأستوديو بيانات هذا الموعد…»` بعد التأشير ← أخفِ أزرار التعديل واعرض «البيانات مكتملة ✓».
+  - اعرض شارة صغيرة «بيانات ناقصة» إن كان `lecture_title` فارغاً و`details_done == false` — **بلا تنبيهات متكررة**.
+- رقم المحاضرة يقترحه النظام تلقائياً (1، 2، 3…)؛ المدرس يعدّله فقط إن أراد.
+
+### 3) قائمة العناوين مرة واحدة (اختيارية) — في شاشة العقد
+- حقل نص متعدد الأسطر «عناوين محاضراتي (عنوان في كل سطر)»؛ القيمة الحالية: `lecture_titles` في `GET /my/contracts/{id}`.
+- الحفظ: `PUT /api/video-production/my/contracts/{id}/lecture-titles` بجسم `{"titles": ["مقدمة", "الفصل الأول", ...]}` ← `{"count", "applied"}`.
+- تُطبَّق تلقائياً على المواعيد التي لم يُكتب عنوانها يدوياً ولم تُؤشَّر مكتملة (العنوان N للمحاضرة N).
+
+### 4) الإشعارات الجديدة (`category: video_production`)
+- `type: "video_plan"` — «تم إعداد/تحديث برنامج تصوير لك…» ← افتح «مواعيدي».
+- `type: "video_session"` — إشعار اختياري واحد بعد التصوير إن بقي العنوان فارغاً (تفعّله الإدارة) ← افتح الموعد.

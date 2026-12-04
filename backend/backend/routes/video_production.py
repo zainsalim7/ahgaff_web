@@ -863,7 +863,7 @@ async def _create_session(db, body: SessionIn, u: dict, c: dict, by_teacher: boo
 
 @router.get("/sessions")
 async def list_sessions(date_from: str = "", date_to: str = "", studio_id: str = "", status: str = "", contract_id: str = "", q: str = "",
-                        u: dict = Depends(get_current_user)):
+                        details: str = "", u: dict = Depends(get_current_user)):
     if not _staff(u):
         raise HTTPException(status_code=403, detail="غير مصرح")
     db = get_db()
@@ -873,6 +873,8 @@ async def list_sessions(date_from: str = "", date_to: str = "", studio_id: str =
     for k, v in (("studio_id", studio_id), ("contract_id", contract_id)):
         if v:
             query[k] = v
+    if details:
+        query["details_done"] = True if details == "done" else {"$ne": True}
     if status == "stalled":
         query["stalled"] = {"$ne": None}
     elif status:
@@ -987,6 +989,9 @@ async def session_action(sid: str, body: SessAct, u: dict = Depends(get_current_
         raise HTTPException(status_code=400, detail="إجراء غير معروف")
     sets["updated_at"] = _now().isoformat()
     await db.vp_sessions.update_one({"_id": s["_id"]}, {"$set": sets, "$push": {"history": _hist(label, u, body.note)}})
+    if a == "advance" and fl.step(sets["status"]).get("is_filming"):
+        from .vp_plan import after_filming
+        await after_filming(db, s)
     if notify:
         st_name = next((x["name"] for x in (await _settings(db))["studios"] if x["id"] == sets.get("studio_id", s.get("studio_id"))), "")
         msg = f"{label}: {s['lecture_title']} (ج{s['part_no']})"
@@ -1313,6 +1318,8 @@ async def my_cancel(sid: str, body: MyCancel, u: dict = Depends(get_current_user
         raise HTTPException(status_code=400, detail="لا يمكن الإلغاء بعد التصوير")
     await db.vp_sessions.update_one({"_id": s["_id"]}, {"$set": {"status": "cancelled", "updated_at": _now().isoformat()},
                                                         "$push": {"history": _hist("إلغاء من المعلم", u, body.note)}})
+    from .vp_plan import notify_cancel
+    await notify_cancel(db, s, u)
     return {"ok": True}
 
 

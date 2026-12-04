@@ -257,6 +257,7 @@ from routes.course_history import router as course_history_router
 from routes.student_excuses import router as student_excuses_router, excused_students_for_lecture as _excused_students_for_lecture
 from routes.student_requests import router as student_requests_router
 from routes.video_production import router as video_production_router
+from routes.vp_plan import router as vp_plan_router
 from routes.hr_contracts import router as hr_contracts_router
 from routes.hr_contracts_sign import router as hr_contracts_sign_router
 from routes.hr_contracts_work import router as hr_contracts_work_router
@@ -20054,6 +20055,7 @@ app.include_router(assistant_router, prefix="/api")
 app.include_router(course_groups_router, prefix="/api")
 app.include_router(student_excuses_router, prefix="/api")
 app.include_router(student_requests_router, prefix="/api")
+app.include_router(vp_plan_router, prefix="/api")
 app.include_router(video_production_router, prefix="/api")
 app.include_router(hr_contracts_sign_router, prefix="/api")
 app.include_router(hr_contracts_router, prefix="/api")

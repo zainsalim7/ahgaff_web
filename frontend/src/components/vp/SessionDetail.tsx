@@ -7,8 +7,8 @@ import { Bar, errOf, flowOf, pdf, sColor, stepsOf, vp } from './vpUi';
 export const SessionDetail = ({ id, settings, onChanged }: { id: string; settings: any; onChanged: () => void }) => {
   const { hasPermission } = useAuth(); const can = hasPermission('vp_studio');
   const [s, setS] = useState<any>(null); const [err, setErr] = useState('');
-  const [x, setX] = useState({ note: '', studio_id: '', date: '', start: '', link: '', actual_minutes: '', photographer_notes: '', materials_note: '' });
-  const load = () => api.get(vp(`/sessions/${id}`)).then((r) => { setS(r.data); setX((p) => ({ ...p, studio_id: r.data.studio_id || '', date: r.data.date, start: r.data.start, photographer_notes: r.data.photographer_notes || '', materials_note: r.data.materials_note || '' })); }).catch((e) => setErr(errOf(e)));
+  const [x, setX] = useState({ note: '', studio_id: '', date: '', start: '', link: '', actual_minutes: '', photographer_notes: '', materials_note: '', lecture_no: '', lecture_title: '', teacher_notes: '' });
+  const load = () => api.get(vp(`/sessions/${id}`)).then((r) => { setS(r.data); setX((p) => ({ ...p, studio_id: r.data.studio_id || '', date: r.data.date, start: r.data.start, photographer_notes: r.data.photographer_notes || '', materials_note: r.data.materials_note || '', lecture_no: String(r.data.lecture_no || ''), lecture_title: r.data.lecture_title || '', teacher_notes: r.data.teacher_notes || '' })); }).catch((e) => setErr(errOf(e)));
   useEffect(() => { load(); }, [id]); // eslint-disable-line
   const run = async (fn: () => Promise<any>) => { setErr(''); try { await fn(); await load(); onChanged(); setX((p) => ({ ...p, note: '', link: '' })); } catch (e) { setErr(errOf(e)); } };
   const act = (action: string, extra: any = {}) => run(() => api.post(vp(`/sessions/${id}/action`), { action, note: x.note, ...extra }));
@@ -63,6 +63,15 @@ export const SessionDetail = ({ id, settings, onChanged }: { id: string; setting
             <textarea style={{ ...inp, minHeight: 50 }} placeholder="ملاحظات المصور" value={x.photographer_notes} onChange={(e) => setX({ ...x, photographer_notes: e.target.value })} data-testid="vp-sd-photographer" />
             <button onClick={() => run(() => api.put(vp(`/sessions/${id}`), { photographer_notes: x.photographer_notes, materials_note: x.materials_note }))} style={btn('#0f2440')} data-testid="vp-sd-save-notes">حفظ</button>
           </div>
+        </div>)}
+      {can && !['rejected', 'cancelled'].includes(s.status) && (
+        <div style={{ ...card, display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'flex-end' }} data-testid="vp-sd-details">
+          <b style={{ width: '100%', fontSize: 12.5 }}>تفاصيل المحاضرة {s.details_done ? <span style={{ color: '#16a34a' }}>· مكتملة</span> : <span style={{ color: '#b45309' }}>· يستطيع المدرس إكمالها حتى التأشير</span>}{s.teacher_ready ? ' · ✋ أكّد المدرس حضوره' : ''}</b>
+          <div><span style={lbl}>رقم المحاضرة</span><input type="number" style={{ ...inp, width: 90 }} value={x.lecture_no} onChange={(e) => setX({ ...x, lecture_no: e.target.value })} data-testid="vp-sd-lno" /></div>
+          <div style={{ flex: 1, minWidth: 180 }}><span style={lbl}>العنوان</span><input style={inp} value={x.lecture_title} onChange={(e) => setX({ ...x, lecture_title: e.target.value })} data-testid="vp-sd-ltitle" /></div>
+          <div style={{ flex: 1, minWidth: 180 }}><span style={lbl}>ملاحظات الأستاذ</span><input style={inp} value={x.teacher_notes} onChange={(e) => setX({ ...x, teacher_notes: e.target.value })} data-testid="vp-sd-tnotes" /></div>
+          <button onClick={() => run(() => api.put(vp(`/sessions/${id}/details`), { lecture_no: +x.lecture_no || undefined, lecture_title: x.lecture_title, teacher_notes: x.teacher_notes }))} style={btn('#0f2440')} data-testid="vp-sd-details-save">حفظ</button>
+          <button onClick={() => run(() => api.put(vp(`/sessions/${id}/details`), { done: !s.details_done }))} style={btn(s.details_done ? '#f1f5f9' : '#16a34a', s.details_done ? { color: '#0f2440' } : {})} data-testid="vp-sd-details-done">{s.details_done ? 'إلغاء التأشير' : '✓ البيانات مكتملة'}</button>
         </div>)}
       <details style={card}><summary style={{ cursor: 'pointer', fontWeight: 800 }}>سجل المسيرة</summary>
         {(s.history || []).slice().reverse().map((h: any, i: number) => <div key={i} style={{ fontSize: 12, padding: '4px 0', borderTop: '1px solid #f1f5f9' }}>{h.at?.slice(0, 16).replace('T', ' ')} — <strong>{h.action}</strong> — {h.by}{h.note ? ` — ${h.note}` : ''}</div>)}

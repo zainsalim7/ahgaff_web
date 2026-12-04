@@ -8,6 +8,7 @@ import { ContractDetail } from '../src/components/vp/ContractDetail';
 import { SessionForm } from '../src/components/vp/SessionForm';
 import { SessionDetail } from '../src/components/vp/SessionDetail';
 import { VpSettings } from '../src/components/vp/VpSettings';
+import { useRouter } from 'expo-router';
 
 const Kpi = ({ l, v, c, on, active, testID }: any) => (
   <div onClick={on} style={{ ...card, flex: 1, minWidth: 130, marginBottom: 0, cursor: on ? 'pointer' : 'default', textAlign: 'center', borderWidth: 2, borderColor: active ? c : '#e6eaf0' }} data-testid={testID}>
@@ -59,7 +60,7 @@ const ContractsTab = ({ settings, canManage, openSession }: any) => {
 };
 
 const StudioTab = ({ settings, canStudio, openSession, reloadKey }: any) => {
-  const [f, setF] = useState({ status: '', studio_id: '', date_from: '', date_to: '', q: '' }); const [data, setData] = useState<any>({ items: [], counts: {} });
+  const [f, setF] = useState({ status: '', studio_id: '', date_from: '', date_to: '', q: '', details: '' }); const [data, setData] = useState<any>({ items: [], counts: {} });
   const [form, setForm] = useState(false); const [err, setErr] = useState('');
   const load = useCallback(() => api.get(vp('/sessions'), { params: f }).then((r) => { setData(r.data); setErr(''); }).catch((e) => setErr(errOf(e))), [f]);
   useEffect(() => { const t = setTimeout(load, 250); return () => clearTimeout(t); }, [load, reloadKey]);
@@ -76,18 +77,20 @@ const StudioTab = ({ settings, canStudio, openSession, reloadKey }: any) => {
           <select style={{ ...inp, width: 150 }} value={f.studio_id} onChange={(e) => setF({ ...f, studio_id: e.target.value })} data-testid="vp-s-studio"><option value="">كل الأستوديوهات</option>{(settings?.studios || []).map((s: any) => <option key={s.id} value={s.id}>{s.name}</option>)}</select>
           <input type="date" style={{ ...inp, width: 150 }} value={f.date_from} onChange={(e) => setF({ ...f, date_from: e.target.value })} data-testid="vp-s-from" />
           <input type="date" style={{ ...inp, width: 150 }} value={f.date_to} onChange={(e) => setF({ ...f, date_to: e.target.value })} data-testid="vp-s-to" />
+          <select style={{ ...inp, width: 140 }} value={f.details} onChange={(e) => setF({ ...f, details: e.target.value })} data-testid="vp-s-details-filter"><option value="">كل البيانات</option><option value="missing">بيانات ناقصة</option><option value="done">بيانات مكتملة</option></select>
           <span style={{ flex: 1 }} />
           {canStudio && <button onClick={() => setForm(true)} style={btn('#16a34a')} data-testid="vp-s-new">+ حجز تسجيل</button>}
         </div>
         {!!err && <div style={{ color: '#b91c1c' }} data-testid="vp-s-error">{err}</div>}
         {data.items.length === 0 ? <Empty text="لا توجد حجوزات بهذه الفلاتر" /> : (
           <div style={{ overflowX: 'auto' }}><table style={{ width: '100%', borderCollapse: 'collapse' }}>
-            <thead><tr>{['الموعد', 'الأستوديو', 'المعلم', 'المقرر', 'المحاضرة / الجزء', 'الملحقات', 'المرحلة'].map((h) => <th key={h} style={th}>{h}</th>)}</tr></thead>
+            <thead><tr>{['الموعد', 'الأستوديو', 'المعلم', 'المقرر', 'المحاضرة / الجزء', 'الملحقات', 'البيانات', 'المرحلة'].map((h) => <th key={h} style={th}>{h}</th>)}</tr></thead>
             <tbody>{data.items.map((s: any) => (
               <tr key={s.id} onClick={() => openSession(s.id)} style={{ cursor: 'pointer' }} data-testid={`vp-s-row-${s.id}`}>
                 <td style={{ ...td, fontWeight: 800 }}>{s.date}<div style={{ fontSize: 10.5, color: '#64748b' }} dir="ltr">{s.start} – {s.end}</div></td><td style={td}>{sName(s.studio_id)}</td>
                 <td style={td}>{s.teacher_name}</td><td style={td}>{s.course_name}</td><td style={td}>م{s.lecture_no}: {s.lecture_title}<div style={{ fontSize: 10.5, color: '#64748b' }}>الجزء {s.part_no}/{s.parts_count}</div></td>
                 <td style={td}>{s.materials_delivered ? '📎 مستلمة' : '—'}</td>
+                <td style={td} data-testid={`vp-s-details-${s.id}`}>{s.details_done ? <span style={{ color: '#16a34a', fontWeight: 800 }}>مكتملة</span> : <span style={{ color: '#b45309' }}>ناقصة</span>}{s.source === 'plan' && <div style={{ fontSize: 10.5, color: '#4f46e5' }}>🗓️ من البرنامج{s.teacher_ready ? ' · ✋ جاهز' : ''}</div>}</td>
                 <td style={{ ...td, minWidth: 140 }}><Badge text={s.status_ar} color={sColor(settings, s.status)} /><div style={{ marginTop: 4 }}><Bar pct={s.pct} color={sColor(settings, s.status)} /></div>{s.stalled && <div style={{ fontSize: 10.5, color: '#b91c1c', fontWeight: 800 }}>⛔ {s.stalled.reason}</div>}</td>
               </tr>))}</tbody>
           </table></div>)}
@@ -101,6 +104,7 @@ const StudioTab = ({ settings, canStudio, openSession, reloadKey }: any) => {
 export default function VideoProductionPage() {
   const { hasPermission } = useAuth();
   const canManage = hasPermission('vp_manage_contracts'); const canStudio = hasPermission('vp_studio');
+  const router = useRouter(); const canPlan = hasPermission('vp_manage_plan');
   const allowed = canManage || canStudio || hasPermission('vp_view') || hasPermission('vp_payments');
   const [tab, setTab] = useState<'contracts' | 'studio' | 'settings'>('contracts');
   const [settings, setSettings] = useState<any>(null); const [sess, setSess] = useState(''); const [rk, setRk] = useState(0);
@@ -110,6 +114,7 @@ export default function VideoProductionPage() {
     <CorrPage title="🎬 الإنتاج المرئي" subtitle="عقود المعلمين للتسجيل المرئي — البنود والمستحقات، حجز الأستوديوهات، ومسيرة كل محاضرة من التصوير حتى النشر" testID="vp-page" hideNav loading={allowed && !settings}>
       {!allowed ? <Empty text="ليس لديك صلاحية للوصول إلى الإنتاج المرئي" /> : (<>
         <div style={{ display: 'flex', gap: 6, marginBottom: 12, direction: 'rtl' }}>
+          {canPlan && <button onClick={() => router.push('/vp-plan' as any)} style={btn('#4f46e5')} data-testid="vp-open-plan">🗓️ برنامج التصوير</button>}
           {tabs.map(([k, l]) => <button key={k} onClick={() => setTab(k)} style={btn(tab === k ? '#0f2440' : '#e2e8f0', { color: tab === k ? '#fff' : '#0f2440' })} data-testid={`vp-tab-${k}`}>{l}</button>)}
         </div>
         {tab === 'contracts' && <ContractsTab settings={settings} canManage={canManage} openSession={setSess} />}
