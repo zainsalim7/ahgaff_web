@@ -1059,9 +1059,33 @@ async def my_contracts(u: dict = Depends(get_current_user)):
             p_["receipt_url"] = f"{base}/payments/{p_['id']}/receipt" if p_["status"] == "received" else None
         out.append(o)
     st = await _settings(db)
-    return {"items": out, "settings": {"min_notice_hours": st["min_notice_hours"], "max_part_minutes": st["max_part_minutes"],
-                                        "steps": [{k: x[k] for k in ("key", "name", "is_filming")} for x in st["pipeline_steps"]],
-                                        "studios": [s for s in st["studios"] if s.get("is_active", True)], "currency": st["currency"]}}
+    return {"items": out, "prefs": await _my_prefs(db, u),
+            "settings": {"min_notice_hours": st["min_notice_hours"], "max_part_minutes": st["max_part_minutes"],
+                         "steps": [{k: x[k] for k in ("key", "name", "is_filming")} for x in st["pipeline_steps"]],
+                         "studios": [s for s in st["studios"] if s.get("is_active", True)], "currency": st["currency"]}}
+
+
+async def _my_prefs(db, u) -> dict:
+    p = await db.vp_teacher_prefs.find_one({"user_id": u["id"]}) or {}
+    return {"show_amounts": bool(p.get("show_amounts", False))}
+
+
+class PrefsIn(BaseModel):
+    show_amounts: bool
+
+
+@router.get("/my/preferences")
+async def my_prefs(u: dict = Depends(get_current_user)):
+    return await _my_prefs(get_db(), u)
+
+
+@router.put("/my/preferences")
+async def set_my_prefs(body: PrefsIn, u: dict = Depends(get_current_user)):
+    db = get_db()
+    if not await _visible_tids(db, u):
+        raise HTTPException(status_code=403, detail="غير متاح")
+    await db.vp_teacher_prefs.update_one({"user_id": u["id"]}, {"$set": {"show_amounts": body.show_amounts, "updated_at": _now().isoformat()}}, upsert=True)
+    return await _my_prefs(db, u)
 
 
 async def _my_contract(db, cid: str, u) -> dict:
