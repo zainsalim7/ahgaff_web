@@ -240,6 +240,8 @@ def _sess_out(s: dict, fl: Flow) -> dict:
         s = {**{k: v for k, v in s.items() if k != "_id"}, "id": str(s["_id"])}
     s["status_ar"] = fl.names.get(s["status"], s["status"])
     s["pct"] = fl.pct(s["status"])
+    if s.get("files"):
+        s["files"] = [{k: v for k, v in f.items() if k != "path"} for f in s["files"]]
     return s
 
 

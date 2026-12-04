@@ -188,3 +188,41 @@ def test_plan_with_filmed_sessions(H):
     assert r.status_code == 200 and r.json()["created"] == 1, r.text
     g = requests.get(f"{VP}/contracts/{cid}/plan", headers=A).json()
     assert len(g["plan"]["periods"]) == 2 and len([s for s in g["sessions"] if s["status"] != "cancelled"]) == 2
+
+
+def test_teacher_files(H):
+    A, T = H["admin"], H["teacher"]
+    s1 = requests.get(f"{VP}/settings", headers=A).json()["studios"][0]["id"]
+    cid = requests.post(f"{VP}/contracts", json={"teacher_id": TRID, "course_name": "TEST_FILES", "weekly_hours": 2, "start_date": datetime.now().date().isoformat()}, headers=A).json()["id"]
+    S["contracts"].append(cid)
+    requests.post(f"{VP}/contracts/{cid}/status", json={"action": "send"}, headers=A)
+    requests.post(f"{VP}/my/contracts/{cid}/accept", json=sig_payload(), headers=T)
+    requests.post(f"{VP}/contracts/{cid}/status", json={"action": "issue"}, headers=A)
+    d = (datetime.now(timezone(timedelta(hours=3))).date() + timedelta(days=940)).isoformat()
+    sid = requests.post(f"{VP}/sessions", json={"contract_id": cid, "lecture_no": 1, "lecture_title": "TEST", "studio_id": s1, "date": d, "start": "05:00", "est_minutes": 30}, headers=A).json()["id"]
+    up = lambda name, data, ct: requests.post(f"{VP}/my/sessions/{sid}/files", files={"file": (name, data, ct)}, headers=T)
+    r = up("شرح.pdf", b"%PDF-1.4 test", "application/pdf")
+    assert r.status_code == 200 and "path" not in r.json(), r.text
+    fid = r.json()["id"]
+    assert up("x.exe", b"MZ", "application/octet-stream").status_code == 400
+    assert up("big.pdf", b"0" * (10 * 1024 * 1024 + 1), "application/pdf").status_code == 400
+    assert up("s.pptx", b"PK..", "application/octet-stream").status_code == 200  # من الامتداد
+    for i in range(3):
+        up(f"p{i}.png", b"\x89PNG", "image/png")
+    assert up("6.pdf", b"%PDF", "application/pdf").status_code == 400  # 5 حد أقصى
+    assert requests.post(f"{VP}/my/sessions/{sid}/links", json={"url": "notalink"}, headers=T).status_code == 400
+    lk = requests.post(f"{VP}/my/sessions/{sid}/links", json={"url": "https://drive.google.com/x", "title": "مصادر"}, headers=T)
+    assert lk.status_code == 200
+    g = requests.get(f"{VP}/sessions/{sid}", headers=A).json()
+    assert len(g["files"]) == 6 and all("path" not in f for f in g["files"])
+    dl = requests.get(f"{VP}/sessions/{sid}/files/{fid}", headers=A)
+    assert dl.status_code == 200 and dl.content == b"%PDF-1.4 test"
+    tok = T["Authorization"][7:]
+    assert requests.get(f"{VP}/sessions/{sid}/files/{fid}", params={"token": tok}).status_code == 200
+    _, O = _user(A, [])
+    assert requests.get(f"{VP}/sessions/{sid}/files/{fid}", headers=O).status_code == 403
+    assert requests.delete(f"{VP}/my/sessions/{sid}/files/{fid}", headers=T).status_code == 200
+    requests.put(f"{VP}/sessions/{sid}", json={"materials_delivered": True}, headers=A)
+    assert up("late.pdf", b"%PDF", "application/pdf").status_code == 400
+    assert requests.delete(f"{VP}/my/sessions/{sid}/files/{lk.json()['id']}", headers=T).status_code == 400
+    assert requests.get(f"{VP}/sessions/{sid}/files", headers=T).json()["can_edit"] is False

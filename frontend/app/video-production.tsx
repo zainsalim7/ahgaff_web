@@ -119,7 +119,7 @@ const StudioTab = ({ settings, canStudio, openSession, reloadKey }: any) => {
               <tr key={s.id} onClick={() => openSession(s.id)} style={{ cursor: 'pointer' }} data-testid={`vp-s-row-${s.id}`}>
                 <td style={{ ...td, fontWeight: 800 }}>{s.date}<div style={{ fontSize: 10.5, color: '#64748b' }} dir="ltr">{s.start} – {s.end}</div></td><td style={td}>{sName(s.studio_id)}</td>
                 <td style={td}>{s.teacher_name}</td><td style={td}>{s.course_name}</td><td style={td}>م{s.lecture_no}: {s.lecture_title}<div style={{ fontSize: 10.5, color: '#64748b' }}>الجزء {s.part_no}/{s.parts_count}</div></td>
-                <td style={td}>{s.materials_delivered ? '📎 مستلمة' : '—'}</td>
+                <td style={td}>{s.materials_delivered ? '📎 مستلمة' : (s.files || []).length ? <span style={{ color: '#0369a1', fontWeight: 700 }} data-testid={`vp-s-files-${s.id}`}>📎 {s.files.length} مرفق</span> : '—'}</td>
                 <td style={td} data-testid={`vp-s-details-${s.id}`}>{s.details_done ? <span style={{ color: '#16a34a', fontWeight: 800 }}>مكتملة</span> : <span style={{ color: '#b45309' }}>ناقصة</span>}{s.source === 'plan' && <div style={{ fontSize: 10.5, color: '#4f46e5' }}>🗓️ من البرنامج{s.teacher_ready ? ' · ✋ جاهز' : ''}</div>}</td>
                 <td style={{ ...td, minWidth: 140 }}><Badge text={s.status_ar} color={sColor(settings, s.status)} /><div style={{ marginTop: 4 }}><Bar pct={s.pct} color={sColor(settings, s.status)} /></div>{s.stalled && <div style={{ fontSize: 10.5, color: '#b91c1c', fontWeight: 800 }}>⛔ {s.stalled.reason}</div>}</td>
                 {canStudio && <td style={td}>{REC_OK(s, settings) && recBtn(s)}</td>}

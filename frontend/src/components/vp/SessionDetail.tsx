@@ -65,6 +65,14 @@ export const SessionDetail = ({ id, settings, onChanged }: { id: string; setting
             <button onClick={() => run(() => api.put(vp(`/sessions/${id}`), { photographer_notes: x.photographer_notes, materials_note: x.materials_note }))} style={btn('#0f2440')} data-testid="vp-sd-save-notes">حفظ</button>
           </div>
         </div>)}
+      {(s.files || []).length > 0 && <div style={{ ...card, background: '#f0f9ff', borderColor: '#bae6fd' }} data-testid="vp-sd-files">
+        <b style={{ fontSize: 13 }}>📎 مرفقات المدرس ({s.files.length})</b>
+        {s.files.map((f: any) => <div key={f.id} style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 12.5, marginTop: 6 }}>
+          {f.kind === 'link' ? <a href={f.url} target="_blank" rel="noreferrer" style={{ color: '#0369a1', fontWeight: 700 }} data-testid={`vp-sd-file-${f.id}`}>🔗 {f.name}</a>
+            : <button onClick={() => pdf(`/sessions/${id}/files/${f.id}`, f.name).catch((e) => setErr(errOf(e)))} style={{ ...btn('#fff', { color: '#0369a1', padding: '4px 10px', border: '1px solid #bae6fd' }) }} data-testid={`vp-sd-file-${f.id}`}>📄 {f.name}</button>}
+          <span style={{ color: '#64748b', fontSize: 11 }}>{f.kind === 'file' ? `${(f.size / 1048576).toFixed(1)} م.ب · ` : ''}{f.at?.slice(0, 10)}</span></div>)}
+        {!s.materials_delivered && <div style={{ fontSize: 11, color: '#64748b', marginTop: 6 }}>يستطيع المدرس الإضافة والحذف حتى تأشير «استُلمت الملحقات».</div>}
+      </div>}
       {(s.reshoot_of_ref || (s.reshoots || []).length > 0) && <div style={{ ...card, background: '#f5f3ff', borderColor: '#ddd6fe', fontSize: 12.5 }} data-testid="vp-sd-reshoot-info">
         {s.reshoot_of_ref && <div>🔁 موعد إعادة تصوير لـ <b>{s.reshoot_of_ref}</b> — السبب: {s.reshoot_reason}</div>}
         {(s.reshoots || []).map((r: any) => <div key={r.id}>🔁 أُعيد تصويره في <b>{r.ref_no}</b> ({r.at?.slice(0, 10)}) — {r.reason}</div>)}</div>}
