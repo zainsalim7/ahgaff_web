@@ -319,3 +319,9 @@
 - تأكيد المدرس للدفعة يحفظ payments.signature_id = توقيع العقد؛ PDF السند يعرض توقيع المستلم + «أكّد الاستلام إلكترونياً» بجانب توقيع المحاسب والختم (vp_pdf._receipt_signs).
 - _dl_name: «النوع - الرقم - الاسم - تاريخ التصدير (Asia/Aden).pdf» لعقد/كشف/سند الإنتاج المرئي وعقود الموظفين (عقد/ملحق/كشف/سند)؛ الواجهة تقرأ الاسم من Content-Disposition (vpUi.serverName).
 - وثيقتا تطبيق المعلم والموظف محدثتان (memory/handoffs + frontend/public).
+
+## 2026-12-04 — برنامج التصوير (الإنتاج المرئي)
+- routes/vp_plan.py: صلاحية vp_manage_plan؛ برنامج لكل عقد (teacher_accepted/issued) بفترات حرة وحصص أسبوعية/مفردة؛ معاينة + منع تعارض (محاضرات المدرس قراءة فقط من lectures، الأستوديو، تصوير آخر للمدرس)؛ الحفظ يُبقي المطابق ويلغي المحذوف وينشئ الجديد (source=plan, confirmed) بترقيم تلقائي وعناوين من lecture_titles.
+- المدرس (اختياري): /my/sessions/{id}/details حتى details_done، /ready، الإلغاء الفوري يُشعر المسؤولين، /my/contracts/{id}/lecture-titles، /my/agenda لبطاقة الجدول اليومي.
+- الأستوديو: PUT /sessions/{id}/details (+done)، عمود وفلتر «البيانات». تذكير واحد اختياري بعد التصوير (vp_plan_settings.title_reminder، افتراضياً موقوف).
+- الواجهة: app/vp-plan.tsx + VpPlanEditor، زر في الإنتاج المرئي والجدول الأسبوعي والقائمة الجانبية. وثيقة تطبيق المعلم محدثة. iteration_227 (100%).

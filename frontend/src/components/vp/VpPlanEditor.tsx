@@ -45,7 +45,7 @@ const PeriodCard = ({ p, i, studios, onChange, onDel }: { p: Period; i: number; 
 };
 
 /** محرر برنامج التصوير لعقد واحد: فترات حرة + معاينة التعارضات + حفظ */
-export const VpPlanEditor = ({ cid, settings }: { cid: string; settings: any }) => {
+export const VpPlanEditor = ({ cid, settings, onSaved }: { cid: string; settings: any; onSaved?: () => void }) => {
   const [d, setD] = useState<any>(null); const [periods, setPeriods] = useState<Period[]>([]);
   const [pv, setPv] = useState<any>(null); const [msg, setMsg] = useState<{ ok: boolean; t: string } | null>(null); const [busy, setBusy] = useState(false);
   const studios = (settings?.studios || []).filter((s: any) => s.is_active !== false);
@@ -56,7 +56,7 @@ export const VpPlanEditor = ({ cid, settings }: { cid: string; settings: any }) 
   useEffect(() => { setMsg(null); load(); }, [cid]); // eslint-disable-line
   const body = useMemo(() => ({ periods }), [periods]);
   const preview = async () => { setMsg(null); setBusy(true); try { setPv((await api.post(vp(`/contracts/${cid}/plan/preview`), body)).data); } catch (e) { setMsg({ ok: false, t: errOf(e) }); } finally { setBusy(false); } };
-  const save = async () => { setMsg(null); setBusy(true); try { const r = await api.put(vp(`/contracts/${cid}/plan`), body); setMsg({ ok: true, t: r.data.message }); await load(); } catch (e) { setMsg({ ok: false, t: errOf(e) }); } finally { setBusy(false); } };
+  const save = async () => { setMsg(null); setBusy(true); try { const r = await api.put(vp(`/contracts/${cid}/plan`), body); setMsg({ ok: true, t: r.data.message }); await load(); onSaved?.(); } catch (e) { setMsg({ ok: false, t: errOf(e) }); } finally { setBusy(false); } };
   const toggleSkip = (o: any) => { setPeriods(periods.map((p) => (p.id !== o.period_id ? p : { ...p, skip: p.skip.includes(o.key) ? p.skip.filter((k) => k !== o.key) : [...p.skip, o.key] }))); setPv(null); };
   const setP = (i: number, x: Period) => { setPeriods(periods.map((p, n) => (n === i ? x : p))); setPv(null); };
   if (!d) return <div style={{ color: '#94a3b8' }}>{msg?.t || 'جاري التحميل…'}</div>;

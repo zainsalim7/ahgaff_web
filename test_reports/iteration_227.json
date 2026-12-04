@@ -1,0 +1,32 @@
+{
+  "summary": "I tested only the frontend of the VP filming plan (برنامج التصوير), as admin, on desktop (1920x1080). I set up 2 contracts the teacher had accepted, TEST_UI_PLAN and TEST_UI_PLAN2 (teacher 222222), through the API, then deleted them and their 5 sessions afterwards. Every flow in the request passed: (1) The /vp-plan list, search and contract select open the editor. Adding a period (2028-12-01..21) with a weekly Monday 06:10/30min slot plus a single on 12-05 gave a preview of 4 occurrences and 0 conflicts. Save was disabled before the preview and enabled after it. Saving showed 'تم حفظ البرنامج — 4 موعد جديد، 0 أُلغي، 0 باقٍ', the upcoming badge went from 0 to 4, the sessions list showed 4 confirmed sessions, and the plan reloaded from the server. (2) A conflict in contract 2 at the same time showed a red row 'الأستوديو محجوز في هذا الوقت' with conflicts 1 and Save disabled. The skip button cleared the preview; after a new preview the row read 'مستبعد', conflicts were 0, and Save worked (created 1). (3) Removing the single in contract 1 gave a preview of '1 سيُلغى, 3 باقٍ'. Save showed '0 جديد، 1 أُلغي، 3 باقٍ', the upcoming count went to 3 and the removed session shows as ملغى. (4) The reminder checkbox went from false to true, stayed true after reload, and was set back to false. (5) /video-production: vp-open-plan goes to /vp-plan. The Studio tab has the 'البيانات' column with 'ناقصة' and '🗓️ من البرنامج'. In the session detail, editing and saving the title persisted, and the 'done' button switched the status to 'مكتملة' and the button to 'إلغاء التأشير'. The row updated, and the done filter showed 1 row while the missing filter showed 4 without that row. (6) /weekly-schedule renders normally. The vp-plan-btn button appears only after a faculty is chosen, and it goes to /vp-plan.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "weekly-schedule vp-plan-btn", "issue": "The data-testid prop on React Native TouchableOpacity does not reach the web DOM, so the button had no test hook. I fixed this by adding testID='vp-plan-btn'. Other buttons in this file that use only data-testid, such as availability-report-btn and export-btn, have the same problem.", "selector": "[data-testid=vp-plan-btn]", "priority": "LOW"}
+    ],
+    "integration_issues": [
+      {"flow": "vp-plan list after save", "issue": "The left list is not reloaded after a plan is saved, so the 'N فترة' badge on the card stays stale until the page is reloaded.", "affected_selectors": ["vp-plan-c-{id}"]}
+    ],
+    "design_issues": [
+      {"screen": "vp-plan list card", "issues": ["When a contract has no department_name, the card shows a dangling ' · ' after the course name, for example 'TEST_UI_PLAN ·'."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/ui_plan_setup.py"],
+  "action_items": [
+    "Optional: reload the vp-plan contracts list after save so the periods badge updates.",
+    "Optional: hide the ' · ' separator when department_name is empty.",
+    "Optional: wrap flipRem in vp-plan.tsx in try/catch and show the error, so a failed PUT is not an unhandled rejection."
+  ],
+  "critical_code_review_comments": [
+    "vp-plan.tsx flipRem has no error handling.",
+    "VpPlanEditor: busy is the only thing guarding the Save disabled state. A pv left over from an earlier contract is reset by load(), which is fine.",
+    "When the same teacher also has the studio booked, the conflict label shows the studio reason only. That is acceptable."
+  ],
+  "updated_files": ["/app/frontend/app/weekly-schedule.tsx (added testID to vp-plan-btn)", "/app/backend/tests/ui_plan_setup.py (setup/cleanup helper for UI tests)"],
+  "success_rate": {"backend": "skipped (frontend only)", "frontend": "100%"},
+  "seed_data_creation": "Created 2 contracts (TEST_UI_PLAN, TEST_UI_PLAN2) and 5 sessions. All were deleted by id using ui_plan_setup.py cleanup. The VP signature and stamp settings were already present and were not changed. title_reminder was set back to false.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Log in by filling the username and password placeholders, then click the text 'تسجيل الدخول' (Enter does not submit). Run python3 backend/tests/ui_plan_setup.py setup/cleanup with the frontend and backend .env files exported; it writes /tmp/ui_plan_state.json. On weekly-schedule, choose a faculty in the select with the option '-- الكلية --' before the toolbar buttons appear. Teacher-side UI (ready/details/cancel) was not tested."
+}

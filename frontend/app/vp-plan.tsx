@@ -10,7 +10,7 @@ export default function VpPlanPage() {
   const { hasPermission, user } = useAuth();
   const allowed = user?.role === 'admin' || hasPermission('vp_manage_plan');
   const [items, setItems] = useState<any[]>([]); const [q, setQ] = useState(''); const [sel, setSel] = useState(''); const [settings, setSettings] = useState<any>(null);
-  const [rem, setRem] = useState<boolean | null>(null); const [err, setErr] = useState('');
+  const [rem, setRem] = useState<boolean | null>(null); const [err, setErr] = useState(''); const [rk, setRk] = useState(0);
   useEffect(() => {
     if (!allowed) return;
     api.get(vp('/plan/settings')).then((r) => { setSettings(r.data); setRem(r.data.title_reminder); }).catch((e) => { setErr(errOf(e)); setSettings({ studios: [] }); });
@@ -27,13 +27,13 @@ export default function VpPlanPage() {
             {items.length === 0 ? <Empty text="لا توجد عقود وافق عليها المدرسون" /> : items.map((c) => (
               <div key={c.id} onClick={() => setSel(c.id)} style={{ padding: 8, borderRadius: 8, cursor: 'pointer', marginTop: 6, background: sel === c.id ? '#eef2ff' : '#fff', border: '1px solid #eef0f3' }} data-testid={`vp-plan-c-${c.id}`}>
                 <div style={{ fontWeight: 800, fontSize: 13 }}>{c.teacher_name}</div>
-                <div style={{ fontSize: 12, color: '#475569' }}>{c.course_name} · {c.department_name}</div>
+                <div style={{ fontSize: 12, color: '#475569' }}>{[c.course_name, c.department_name].filter(Boolean).join(' · ')}</div>
                 <div style={{ display: 'flex', gap: 6, marginTop: 4 }}><Badge text={c.status === 'issued' ? 'معتمد' : c.status === 'teacher_accepted' ? 'وافق المدرس' : 'مكتمل'} color={C_COLOR[c.status]} />{c.periods > 0 && <Badge text={`${c.periods} فترة`} color="#4f46e5" />}</div>
               </div>))}
             {rem !== null && <label style={{ display: 'flex', gap: 6, alignItems: 'flex-start', fontSize: 12, marginTop: 12, borderTop: '1px solid #eef0f3', paddingTop: 8 }}>
               <input type="checkbox" checked={rem} onChange={flipRem} data-testid="vp-plan-reminder" />إشعار واحد للمدرس بعد التصوير إن بقي عنوان المحاضرة فارغاً</label>}
           </div>
-          <div style={{ flex: 1, minWidth: 420 }}>{sel ? <VpPlanEditor cid={sel} settings={settings} /> : <Empty text="اختر عقداً لعرض برنامج تصويره" />}</div>
+          <div style={{ flex: 1, minWidth: 420 }}>{sel ? <VpPlanEditor cid={sel} settings={settings} onSaved={() => setRk((x) => x + 1)} /> : <Empty text="اختر عقداً لعرض برنامج تصويره" />}</div>
         </div>)}
     </CorrPage>
   );
