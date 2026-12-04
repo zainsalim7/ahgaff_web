@@ -53,6 +53,9 @@ def test_isolation(H):
     s1, s2 = st["studios"][0]["id"], st["studios"][1]["id"]
     uid, U = _user(A, ["vp_studio"])
     _, M = _user(A, ["vp_studio_manager"])
+    cu, _ = _user(A, [])
+    requests.put(f"{BASE_URL}/api/users/{cu}/custom-permissions", json={"custom_permissions": ["vp_studio"]}, headers=A)
+    assert any(x["id"] == cu for x in requests.get(f"{VP}/studio-staff", headers=A).json())
     # موظف الأستوديو لا يعدّل الإعدادات؛ مدير الأستوديو يعدّلها
     assert requests.put(f"{VP}/settings", json=st, headers=U).status_code == 403
     assert any(x["id"] == uid for x in requests.get(f"{VP}/studio-staff", headers=M).json())

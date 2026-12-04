@@ -1,0 +1,42 @@
+{
+  "summary": "Frontend E2E test of the VP studio-only view, studio staff isolation, settings permissions and contract app-collapse. Test data was set up through the API with backend/tests/ui_iso_setup.py: TEST_ emp (vp_studio), mgr (vp_studio_manager) and cust (vp_studio via custom_permissions only), 1 issued contract with 3 sessions (today and studio 0 confirmed, far-date studio 0 confirmed, far-date studio 1 pending) and 1 completed contract. All requested UI flows passed. One significant bug was found: users created with POST /api/users {permissions:[...]} get NO VP UI access (the frontend shows 'ليس لديك صلاحية'), and users given vp_studio the normal way (custom_permissions or role) are not listed in /studio-staff, so they cannot be assigned to a studio. All test data was cleaned up by id, studio staff_ids are back to [] and the teacher flags are unchanged.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "GET /api/video-production/studio-staff", "issue": "It queries only users.find({permissions:'vp_studio'}). The admin permissions UI (PUT /users/{id}/custom-permissions) saves to custom_permissions, and roles give permissions through role_id. A user who has vp_studio through custom_permissions does NOT appear in the list (confirmed: listed=False). So in real use the 👥 الموظفون panel shows 'لا يوجد مستخدمون…' or misses staff, and studio isolation cannot be assigned. Fix: match {$or:[{permissions:'vp_studio'},{custom_permissions:'vp_studio'},{role_id in roles having vp_studio}]} or filter in Python with deps.get_user_permissions plus role resolution.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "POST /api/auth/login, GET /api/auth/me (routes/auth.py ~L180-214 and ~L300-335)", "issue": "The permissions returned to the frontend merge the role defaults with custom_permissions but ignore user.permissions. deps.get_current_user (L324) DOES include user.permissions. So a user with users.permissions=['vp_studio'] passes the backend checks, but the frontend hasPermission('vp_studio') is false and the page shows 'ليس لديك صلاحية للوصول إلى الإنتاج المرئي'. This is why the review-request recipe (POST /api/users with permissions) does not work in the UI. Make the two code paths agree."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "ContractDetail collapsed hint", "issues": ["The hint text says 'الحقوق المالية مخفية' but the teacher's collapsed card summary includes total/accrued/paid amounts. Either the wording or the payload is inconsistent; confirm what is intended."]}
+    ]
+  },
+  "passed_flows": [
+    "Admin: vp-tab-contracts/studio/settings visible with the correct labels",
+    "Studio emp: only vp-tab-studio 'مواعيد الأستوديو'; no contracts or settings tab, no plan button; vp-today-strip shows today's session with a vp-s-rec button; table rows for confirmed sessions have vp-s-rec-{id} with href /vp-recorder?id=…; clicking it goes to the recorder without opening the modal; clicking the row opens vp-s-detail-modal with vp-sd-recorder (correct href)",
+    "Emp PUT /settings -> 403; mgr sees vp-tab-settings, saves 'تم الحفظ', the default_items section is hidden for the mgr and the backend keeps it",
+    "Settings as admin: vp-set-studio-staff-btn-{i} shows '(الكل)'; the panel lists vp_studio users; ticking changes the label to '(1)'; vp-set-save persists after reload",
+    "Isolation: the assigned emp sees only 'أستوديو 1' in vp-s-studio and only studio-0 sessions (the studio-1 session is hidden, KPIs too); the unassigned (custom-perm) emp sees both studios and all sessions; the mgr sees both",
+    "Collapse: vp-cd-collapse shows on completed; click -> vp-cd-collapsed-hint + vp-cd-uncollapse; list row vp-c-collapsed-{id} '🙈 ملخص فقط في التطبيق' persists after reload; teacher /my/contracts gives {collapsed:true, summary} with no items/payments, placed last; uncollapse restores (the hint and tag go away, the teacher card is full again)"
+  ],
+  "test_report_links": ["/app/backend/tests/ui_iso_setup.py", "/app/backend/tests/ui_iso_perms.py", "/app/backend/tests/ui_iso_teacher_check.py"],
+  "action_items": [
+    "Fix /api/video-production/studio-staff to include users with vp_studio through custom_permissions and role_id (the normal admin assignment path)",
+    "Make /auth/login and /auth/me include user.permissions (as deps.get_current_user does), or stop writing the permissions field in POST /api/users, so frontend and backend agree",
+    "Clarify the collapsed hint wording versus the financial summary in the teacher card"
+  ],
+  "critical_code_review_comments": [
+    "studio-staff query mismatch with the permission model (see above). Backend my_studios/studio_allowed probably use has_permission, which reads user.permissions + custom_permissions but not role_id permissions for non-advanced users; check that a role-based vp_studio user is also isolated correctly",
+    "TodayStrip uses the browser-local date while the backend uses KSA (UTC+3); a browser in another timezone near midnight would show the wrong day"
+  ],
+  "updated_files": ["/app/backend/tests/ui_iso_setup.py", "/app/backend/tests/ui_iso_perms.py", "/app/backend/tests/ui_iso_teacher_check.py"],
+  "success_rate": {"backend": "skipped (frontend only)", "frontend": "100% of requested UI flows (after giving the test users custom_permissions as a workaround)"},
+  "seed_data_creation": "None left behind. The TEST_uiiso_* users, 2 contracts and 3 sessions were created and deleted by id (ui_iso_setup.py cleanup). Studio staff_ids were restored to [].",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Setup: export the backend and frontend .env files, run `python3 backend/tests/ui_iso_setup.py`, then `python3 backend/tests/ui_iso_perms.py` (REQUIRED: it sets custom_permissions so the frontend sees the vp perms), and finish with `ui_iso_setup.py cleanup`. State is in /tmp/ui_iso_state.json. To log in, fill the first two inputs and click 'تسجيل الدخول'. Close modals with the '✕' text."
+}

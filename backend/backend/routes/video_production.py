@@ -356,9 +356,18 @@ async def get_settings(u: dict = Depends(get_current_user)):
 async def studio_staff(u: dict = Depends(get_current_user)):
     """موظفو الأستوديو لإسنادهم إلى الأستوديوهات (عزل الأستوديوهات)"""
     _need(u, Permission.VP_MANAGE_CONTRACTS, Permission.VP_STUDIO_MANAGER)
+    db = get_db()
+    roles = {}
+    async for r in db.roles.find({}, {"permissions": 1, "system_key": 1}):
+        roles[str(r["_id"])] = set(r.get("permissions") or [])
+        if r.get("system_key"):
+            roles[r["system_key"]] = roles[str(r["_id"])]
     out = []
-    async for x in get_db().users.find({"permissions": "vp_studio", "is_active": {"$ne": False}}, {"full_name": 1, "username": 1}).sort("full_name", 1):
-        out.append({"id": str(x["_id"]), "name": x.get("full_name") or x.get("username", "")})
+    q = {"is_active": {"$ne": False}, "role": {"$nin": ["admin", "student"]}}
+    async for x in db.users.find(q, {"full_name": 1, "username": 1, "role": 1, "role_id": 1, "permissions": 1, "custom_permissions": 1}).sort("full_name", 1):
+        base = roles.get(str(x.get("role_id") or "")) or roles.get(x.get("role") or "") or set()
+        if "vp_studio" in base | set(x.get("custom_permissions") or []) | set(x.get("permissions") or []):
+            out.append({"id": str(x["_id"]), "name": x.get("full_name") or x.get("username", "")})
     return out
 
 
