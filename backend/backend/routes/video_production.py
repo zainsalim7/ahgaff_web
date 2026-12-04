@@ -185,7 +185,7 @@ def _progress(c: dict, sessions: List[dict], fl: Flow) -> dict:
     done_parts = [s for s in sessions if s["status"] in DONE and s.get("materials_delivered")]
     by_lec = {}
     for s in sessions:
-        if s["status"] in ("rejected", "cancelled"):
+        if s["status"] in ("rejected", "cancelled") or s.get("reshoot_of"):
             continue
         L = by_lec.setdefault(s["lecture_no"], {"lecture_no": s["lecture_no"], "title": s["lecture_title"], "parts_count": s["parts_count"], "parts": []})
         L["parts_count"] = max(L["parts_count"], s["parts_count"])
@@ -199,7 +199,7 @@ def _progress(c: dict, sessions: List[dict], fl: Flow) -> dict:
         L["pct"] = round(sum(p["pct"] for p in L["parts"]) / max(L["parts_count"], 1), 1)
         completed += L["completed"]
     req_min = max(float(c.get("required_hours") or 0) * 60, 1)
-    live = [s for s in sessions if s["status"] not in ("rejected", "cancelled")]
+    live = [s for s in sessions if s["status"] not in ("rejected", "cancelled") and not s.get("reshoot_of")]
     rec_min = sum((s.get("actual_minutes") or s.get("est_minutes") or 0) for s in live if s["status"] in DONE)
     prod_min = sum((s.get("actual_minutes") or s.get("est_minutes") or 0) * fl.pct(s["status"]) / 100 for s in live)
     accrued, total = 0.0, 0.0
@@ -905,7 +905,7 @@ async def availability(date: str, start: str, minutes: int = 30, u: dict = Depen
     return {"studios": [s for s in await _free_studios(db, st, date, start, end) if ids is None or s["id"] in ids], "end": end}
 
 
-async def _create_session(db, body: SessionIn, u: dict, c: dict, by_teacher: bool) -> dict:
+async def _create_session(db, body: SessionIn, u: dict, c: dict, by_teacher: bool, reshoot: Optional[dict] = None) -> dict:
     st = await _settings(db)
     if c["status"] != "issued":
         raise HTTPException(status_code=400, detail="الحجز متاح فقط للعقود المعتمدة السارية")
@@ -923,8 +923,8 @@ async def _create_session(db, body: SessionIn, u: dict, c: dict, by_teacher: boo
         raise HTTPException(status_code=400, detail="التاريخ أو الوقت غير صالح")
     if by_teacher and when < _now() + timedelta(hours=st["min_notice_hours"]):
         raise HTTPException(status_code=400, detail=f"يجب تقديم طلب الحجز قبل الموعد بـ {st['min_notice_hours']:g} ساعة على الأقل")
-    dup = await db.vp_sessions.find_one({"contract_id": body.contract_id, "lecture_no": body.lecture_no, "part_no": body.part_no,
-                                         "status": {"$nin": ["rejected", "cancelled"]}})
+    dup = None if reshoot else await db.vp_sessions.find_one({"contract_id": body.contract_id, "lecture_no": body.lecture_no, "part_no": body.part_no,
+                                                              "status": {"$nin": ["rejected", "cancelled"]}, "reshoot_of": {"$in": [None, ""]}})
     if dup:
         raise HTTPException(status_code=400, detail=f"الجزء {body.part_no} من المحاضرة {body.lecture_no} محجوز/مسجل مسبقاً")
     end = _end(body.start, body.est_minutes)
@@ -938,6 +938,11 @@ async def _create_session(db, body: SessionIn, u: dict, c: dict, by_teacher: boo
          "department_name": c.get("department_name", ""), "status": "requested", "materials_delivered": False, "materials_note": "",
          "photographer_notes": "", "links": {}, "stalled": None, "created_at": _now().isoformat(),
          "updated_at": _now().isoformat(), "history": [_hist("طلب حجز من المعلم" if by_teacher else "إنشاء حجز من الأستوديو", u)]}
+    if reshoot:
+        d.update(reshoot)
+        d["history"] = [_hist(f"موعد إعادة تصوير لـ {reshoot['reshoot_of_ref']}", u, reshoot["reshoot_reason"])]
+        if body.studio_id:
+            d["status"] = "confirmed"
     r = await db.vp_sessions.insert_one(d)
     return {"id": str(r.inserted_id), "ref_no": d["ref_no"], "message": "تم إرسال طلب الحجز إلى الأستوديو"}
 

@@ -60,7 +60,7 @@ const ContractsTab = ({ settings, canManage, openSession }: any) => {
 };
 
 const todayStr = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
-const REC_OK = (s: any, settings: any) => s.status === 'confirmed' || ((settings?.pipeline_steps || []).findIndex((x: any) => x.key === s.status) === 0);
+const REC_OK = (s: any, _settings?: any) => s.status === 'confirmed';
 const recBtn = (s: any) => <a href={`/vp-recorder?id=${s.id}`} onClick={(e) => e.stopPropagation()} style={{ ...btn('#16a34a', { padding: '6px 10px', fontSize: 12 }), textDecoration: 'none', whiteSpace: 'nowrap' }} data-testid={`vp-s-rec-${s.id}`}>🎥 تصوير جارٍ</a>;
 
 const TodayStrip = ({ settings, openSession, reloadKey }: any) => {

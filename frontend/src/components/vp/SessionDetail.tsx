@@ -5,7 +5,8 @@ import { Badge, btn, card, inp, lbl } from '../corr/CorrUI';
 import { Bar, errOf, flowOf, pdf, sColor, stepsOf, vp } from './vpUi';
 
 export const SessionDetail = ({ id, settings, onChanged }: { id: string; settings: any; onChanged: () => void }) => {
-  const { hasPermission } = useAuth(); const can = hasPermission('vp_studio');
+  const { hasPermission } = useAuth(); const can = hasPermission('vp_studio'); const canRe = can || hasPermission('vp_studio_manager');
+  const [rs, setRs] = useState<any>(null);
   const [s, setS] = useState<any>(null); const [err, setErr] = useState('');
   const [x, setX] = useState({ note: '', studio_id: '', date: '', start: '', link: '', actual_minutes: '', photographer_notes: '', materials_note: '', lecture_no: '', lecture_title: '', teacher_notes: '' });
   const load = () => api.get(vp(`/sessions/${id}`)).then((r) => { setS(r.data); setX((p) => ({ ...p, studio_id: r.data.studio_id || '', date: r.data.date, start: r.data.start, photographer_notes: r.data.photographer_notes || '', materials_note: r.data.materials_note || '', lecture_no: String(r.data.lecture_no || ''), lecture_title: r.data.lecture_title || '', teacher_notes: r.data.teacher_notes || '' })); }).catch((e) => setErr(errOf(e)));
@@ -64,8 +65,22 @@ export const SessionDetail = ({ id, settings, onChanged }: { id: string; setting
             <button onClick={() => run(() => api.put(vp(`/sessions/${id}`), { photographer_notes: x.photographer_notes, materials_note: x.materials_note }))} style={btn('#0f2440')} data-testid="vp-sd-save-notes">حفظ</button>
           </div>
         </div>)}
-      {can && !['rejected', 'cancelled'].includes(s.status) && <div style={{ ...card, display: 'flex', gap: 8 }}>
-        <a href={`/vp-recorder?id=${id}`} style={{ ...btn('#16a34a'), textDecoration: 'none' }} data-testid="vp-sd-recorder">🎥 تصوير جارٍ / سجل الانقطاعات وتسليم المونتاج</a></div>}
+      {(s.reshoot_of_ref || (s.reshoots || []).length > 0) && <div style={{ ...card, background: '#f5f3ff', borderColor: '#ddd6fe', fontSize: 12.5 }} data-testid="vp-sd-reshoot-info">
+        {s.reshoot_of_ref && <div>🔁 موعد إعادة تصوير لـ <b>{s.reshoot_of_ref}</b> — السبب: {s.reshoot_reason}</div>}
+        {(s.reshoots || []).map((r: any) => <div key={r.id}>🔁 أُعيد تصويره في <b>{r.ref_no}</b> ({r.at?.slice(0, 10)}) — {r.reason}</div>)}</div>}
+      {can && !['rejected', 'cancelled'].includes(s.status) && <div style={{ ...card, display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+        <a href={`/vp-recorder?id=${id}`} style={{ ...btn('#16a34a'), textDecoration: 'none' }} data-testid="vp-sd-recorder">{s.status === 'confirmed' ? '🎥 تصوير جارٍ / سجل الانقطاعات وتسليم المونتاج' : '📋 سجل الانقطاعات وتسليم المونتاج'}</a></div>}
+      {canRe && inSteps && !s.reshoot_of && <div style={{ ...card, display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'flex-end' }} data-testid="vp-sd-reshoot">
+        {!rs ? <button onClick={() => setRs({ reason: '', studio_id: s.studio_id || '', date: '', start: '', est_minutes: s.est_minutes })} style={btn('#7c3aed')} data-testid="vp-sd-reshoot-open">🔁 إعادة تصوير (موعد جديد)</button> : <>
+          <div style={{ flex: 2, minWidth: 200 }}><span style={lbl}>السبب (إلزامي)</span><input style={inp} value={rs.reason} onChange={(e) => setRs({ ...rs, reason: e.target.value })} data-testid="vp-sd-rs-reason" /></div>
+          <select style={{ ...inp, width: 150 }} value={rs.studio_id} onChange={(e) => setRs({ ...rs, studio_id: e.target.value })} data-testid="vp-sd-rs-studio"><option value="">— الأستوديو —</option>{(settings?.studios || []).map((z: any) => <option key={z.id} value={z.id}>{z.name}</option>)}</select>
+          <input type="date" style={{ ...inp, width: 150 }} value={rs.date} onChange={(e) => setRs({ ...rs, date: e.target.value })} data-testid="vp-sd-rs-date" />
+          <input type="time" style={{ ...inp, width: 110 }} value={rs.start} onChange={(e) => setRs({ ...rs, start: e.target.value })} data-testid="vp-sd-rs-start" />
+          <input type="number" style={{ ...inp, width: 90 }} value={rs.est_minutes} onChange={(e) => setRs({ ...rs, est_minutes: +e.target.value })} data-testid="vp-sd-rs-min" />
+          <button onClick={() => run(async () => { await api.post(vp(`/sessions/${id}/reshoot`), rs); setRs(null); })} style={btn('#7c3aed')} data-testid="vp-sd-rs-save">إنشاء الموعد</button>
+          <button onClick={() => setRs(null)} style={btn('#f1f5f9', { color: '#0f2440' })} data-testid="vp-sd-rs-cancel">إلغاء</button>
+          <div style={{ width: '100%', fontSize: 11, color: '#64748b' }}>يبقى الموعد الأصلي كما هو بسجله، ولا تُحتسب دقائق الإعادة مرتين في ساعات العقد.</div></>}
+      </div>}
       {can && !['rejected', 'cancelled'].includes(s.status) && (
         <div style={{ ...card, display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'flex-end' }} data-testid="vp-sd-details">
           <b style={{ width: '100%', fontSize: 12.5 }}>تفاصيل المحاضرة {s.details_done ? <span style={{ color: '#16a34a' }}>· مكتملة</span> : <span style={{ color: '#b45309' }}>· يستطيع المدرس إكمالها حتى التأشير</span>}{s.teacher_ready ? ' · ✋ أكّد المدرس حضوره' : ''}</b>

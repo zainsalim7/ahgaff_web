@@ -114,3 +114,49 @@ def test_app_collapse(H):
     requests.post(f"{VP}/contracts/{cid}/status", json={"action": "reopen"}, headers=A)
     full = next(x for x in requests.get(f"{VP}/my/contracts", headers=T).json()["items"] if x["id"] == cid)
     assert not full.get("collapsed") and "items" in full
+
+
+def test_rec_lock_and_reshoot(H):
+    A, T = H["admin"], H["teacher"]
+    st = requests.get(f"{VP}/settings", headers=A).json()
+    s1 = st["studios"][0]["id"]
+    cid = requests.post(f"{VP}/contracts", json={"teacher_id": TRID, "course_name": "TEST_RESHOOT", "weekly_hours": 2, "start_date": datetime.now().date().isoformat()}, headers=A).json()["id"]
+    S["contracts"].append(cid)
+    requests.post(f"{VP}/contracts/{cid}/status", json={"action": "send"}, headers=A)
+    requests.post(f"{VP}/my/contracts/{cid}/accept", json=sig_payload(), headers=T)
+    requests.post(f"{VP}/contracts/{cid}/status", json={"action": "issue"}, headers=A)
+    d = (datetime.now(timezone(timedelta(hours=3))).date() + timedelta(days=920)).isoformat()
+    sid = requests.post(f"{VP}/sessions", json={"contract_id": cid, "lecture_no": 1, "lecture_title": "TEST", "studio_id": s1, "date": d, "start": "05:00", "est_minutes": 30}, headers=A).json()["id"]
+    assert requests.get(f"{VP}/sessions/{sid}/rec", headers=A).json()["lock"]["recording"] is True  # requested
+    requests.post(f"{VP}/sessions/{sid}/action", json={"action": "confirm"}, headers=A)
+    lk = requests.get(f"{VP}/sessions/{sid}/rec", headers=A).json()["lock"]
+    assert lk == {"recording": False, "editing": False, "reason": ""}
+    ev = {"id": "e1", "type": "cut", "press": 20, "at": 10, "end": 15, "reason": "", "note": ""}
+    assert requests.put(f"{VP}/sessions/{sid}/rec", json={"files": [{"no": 1, "events": [ev]}]}, headers=A).status_code == 200
+    assert requests.post(f"{VP}/sessions/{sid}/rec/end", headers=A).status_code == 200
+    assert requests.post(f"{VP}/sessions/{sid}/rec/end", headers=A).status_code == 400
+    g = requests.get(f"{VP}/sessions/{sid}/rec", headers=A).json()
+    assert g["lock"]["recording"] and not g["lock"]["editing"] and g["rec"]["ended_at"]
+    assert requests.put(f"{VP}/sessions/{sid}/rec", json={"files": [{"no": 1, "events": [{**ev, "at": 8}]}]}, headers=A).status_code == 200
+    assert requests.get(f"{VP}/sessions/{sid}/rec", headers=A).json()["rec"]["ended_at"]  # التصحيح لا يفتح القفل
+    # إعادة التصوير قبل التصوير مرفوضة
+    assert requests.post(f"{VP}/sessions/{sid}/reshoot", json={"reason": "x", "studio_id": s1, "date": d, "start": "08:00"}, headers=A).status_code == 400
+    requests.post(f"{VP}/sessions/{sid}/action", json={"action": "advance", "actual_minutes": 25}, headers=A)
+    assert requests.post(f"{VP}/sessions/{sid}/handoff", json={"note": "t"}, headers=A).status_code == 200
+    assert requests.get(f"{VP}/sessions/{sid}/rec", headers=A).json()["lock"]["editing"] is True
+    assert requests.put(f"{VP}/sessions/{sid}/rec", json={"files": [{"no": 1, "events": []}]}, headers=A).status_code == 400
+    h0 = requests.get(f"{VP}/contracts/{cid}", headers=A).json()["progress"]["recorded_hours"]
+    assert requests.post(f"{VP}/sessions/{sid}/reshoot", json={"reason": "", "studio_id": s1, "date": d, "start": "08:00"}, headers=A).status_code == 400
+    r = requests.post(f"{VP}/sessions/{sid}/reshoot", json={"reason": "مشكلة صوت", "studio_id": s1, "date": d, "start": "08:00"}, headers=A)
+    assert r.status_code == 200, r.text
+    nid = r.json()["id"]
+    n = requests.get(f"{VP}/sessions/{nid}", headers=A).json()
+    assert n["status"] == "confirmed" and n["reshoot_of"] == sid and n["lecture_no"] == 1
+    assert requests.get(f"{VP}/sessions/{nid}/rec", headers=A).json()["lock"]["recording"] is False
+    o = requests.get(f"{VP}/sessions/{sid}", headers=A).json()
+    assert o["reshoots"][0]["id"] == nid and o["status"] != "confirmed"
+    requests.post(f"{VP}/sessions/{nid}/action", json={"action": "advance", "actual_minutes": 25}, headers=A)
+    assert requests.get(f"{VP}/contracts/{cid}", headers=A).json()["progress"]["recorded_hours"] == h0
+    assert requests.post(f"{VP}/sessions/{nid}/reshoot", json={"reason": "x", "studio_id": s1, "date": d, "start": "09:00"}, headers=A).status_code == 400
+    # الحجز العادي للجزء نفسه ما زال ممنوعاً
+    assert requests.post(f"{VP}/sessions", json={"contract_id": cid, "lecture_no": 1, "lecture_title": "TEST", "studio_id": s1, "date": d, "start": "10:00", "est_minutes": 30}, headers=A).status_code == 400

@@ -9,7 +9,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel
 
 from .deps import get_current_user, get_db, has_permission, log_activity
-from .video_production import (UserRole, my_studios, studio_allowed, _flow, _hist, _in_scope, _my_tids, _now, _oid, _scope_q, _sess_out, _settings, _teacher_user_ids, notify_users)
+from .video_production import (UserRole, SessionIn, _contract, _create_session, my_studios, studio_allowed, _flow, _hist, _in_scope, _my_tids, _now, _oid, _scope_q, _sess_out, _settings, _teacher_user_ids, notify_users)
 
 router = APIRouter(prefix="/video-production", tags=["الإنتاج المرئي - الأستوديو والمونتاج"])
 P_MGR, P_EDIT, P_STUDIO = "vp_studio_manager", "vp_editor", "vp_studio"
@@ -249,6 +249,15 @@ class RecIn(BaseModel):
     manual: bool = False
 
 
+def _lock(s: dict, o: dict) -> dict:
+    """التسجيل مفتوح لموعد مؤكد لم يُنهَ تصويره؛ تصحيح السجل مفتوح حتى التسليم للمونتاج (أو بعد إرجاعه للأستوديو)"""
+    rec, h = o.get("rec") or {}, o.get("handoff") or {}
+    edit = bool(h) and h.get("status") != "returned"
+    recording = edit or bool(rec.get("ended_at")) or s["status"] != "confirmed"
+    why = "سُلِّم للمونتاج — السجل مقفل" if edit else ("انتهى التصوير — يمكن تصحيح السجل حتى تسليمه للمونتاج" if recording else "")
+    return {"recording": recording, "editing": edit, "reason": why}
+
+
 @router.get("/sessions/{sid}/rec")
 async def get_rec(sid: str, u: dict = Depends(get_current_user)):
     _need(u, P_STUDIO, P_MGR, P_EDIT)
@@ -256,8 +265,21 @@ async def get_rec(sid: str, u: dict = Depends(get_current_user)):
     s = await _sess(db, sid, u)
     o = await _ops(db, sid)
     return {"session": {"id": sid, "ref_no": s["ref_no"], "teacher_name": s["teacher_name"], "course_name": s["course_name"], "lecture_no": s["lecture_no"],
-                        "lecture_title": s.get("lecture_title", ""), "date": s["date"], "start": s["start"], "status": s["status"]},
-            "rec": o.get("rec") or {"files": [{"no": 1, "events": []}], "offset": 0}, "handoff": o.get("handoff"), "settings": await ops_settings(db)}
+                        "lecture_title": s.get("lecture_title", ""), "date": s["date"], "start": s["start"], "status": s["status"], "reshoot_of_ref": s.get("reshoot_of_ref", "")},
+            "rec": o.get("rec") or {"files": [{"no": 1, "events": []}], "offset": 0}, "handoff": o.get("handoff"), "lock": _lock(s, o), "settings": await ops_settings(db)}
+
+
+@router.post("/sessions/{sid}/rec/end")
+async def end_rec(sid: str, u: dict = Depends(get_current_user)):
+    """⏹ إنهاء التصوير نهائياً: يُقفل التسجيل، ويبقى تصحيح السجل حتى التسليم"""
+    _need(u, P_STUDIO, P_MGR)
+    db = get_db()
+    s = await _sess(db, sid, u)
+    if _lock(s, await _ops(db, sid))["recording"]:
+        raise HTTPException(status_code=400, detail="التسجيل مقفل لهذا الموعد")
+    await db.vp_session_ops.update_one({"_id": sid}, {"$set": {"rec.ended_at": _now().isoformat(), "rec.ended_by": u.get("full_name", "")}}, upsert=True)
+    await db.vp_sessions.update_one({"_id": s["_id"]}, {"$push": {"history": _hist("إنهاء التصوير (قفل التسجيل)", u)}})
+    return {"ok": True}
 
 
 @router.put("/sessions/{sid}/rec")
@@ -265,7 +287,10 @@ async def put_rec(sid: str, body: RecIn, u: dict = Depends(get_current_user)):
     """يُحفظ السجل كاملاً مع كل ضغطة (الأوقات بالثواني من بداية كل ملف)"""
     _need(u, P_STUDIO, P_MGR)
     db = get_db()
-    await _sess(db, sid, u)
+    s = await _sess(db, sid, u)
+    o = await _ops(db, sid)
+    if _lock(s, o)["editing"]:
+        raise HTTPException(status_code=400, detail="سُلِّم للمونتاج — السجل مقفل")
     if len(body.files) > 30 or sum(len(f.events) for f in body.files) > 500:
         raise HTTPException(status_code=400, detail="السجل كبير جداً")
     for f in body.files:
@@ -274,7 +299,9 @@ async def put_rec(sid: str, body: RecIn, u: dict = Depends(get_current_user)):
             if e.type not in ("cut", "mark") or e.at < 0 or (e.end is not None and e.end < e.at):
                 raise HTTPException(status_code=400, detail="وقت غير صالح في السجل")
             e.reason, e.note = e.reason[:40], e.note[:300]
-    rec = {**body.dict(), "updated_at": _now().isoformat(), "by": u.get("full_name", "")}
+    old = o.get("rec") or {}
+    rec = {**body.dict(), "started_at": old.get("started_at") or body.started_at, "ended_at": old.get("ended_at"), "ended_by": old.get("ended_by"),
+           "updated_at": _now().isoformat(), "by": u.get("full_name", "")}
     await db.vp_session_ops.update_one({"_id": sid}, {"$set": {"rec": rec}}, upsert=True)
     return {"ok": True}
 
@@ -407,3 +434,37 @@ async def migrate_vp_pipeline_v2(db):
                                                             "$push": {"history": {"action": f"تحديث المسيرة: مكتمل (كان: {names.get(s['status'], s['status'])})", "by": "النظام",
                                                                                   "by_id": "", "at": _now().isoformat(), "note": ""}}})
     await db.vp_settings.update_one({"_id": "main"}, {"$set": {"pipeline_steps": NEW_STEPS, "pipeline_v2": True}}, upsert=True)
+
+
+class ReshootIn(BaseModel):
+    reason: str
+    studio_id: str
+    date: str
+    start: str
+    est_minutes: Optional[int] = None
+
+
+@router.post("/sessions/{sid}/reshoot")
+async def reshoot(sid: str, body: ReshootIn, u: dict = Depends(get_current_user)):
+    """🔁 موعد إعادة تصوير جديد مرتبط بالأصلي (الأصلي يبقى كما هو بسجله). لا يُحتسب مرتين في ساعات العقد"""
+    _need(u, P_STUDIO, P_MGR)
+    db = get_db()
+    s = await _sess(db, sid, u)
+    if s["status"] not in (await _flow(db)).done:
+        raise HTTPException(status_code=400, detail="إعادة التصوير بعد التصوير فقط — قبل ذلك عدّل الموعد نفسه")
+    if s.get("reshoot_of"):
+        raise HTTPException(status_code=400, detail="هذا موعد إعادة تصوير — اطلب الإعادة من الموعد الأصلي")
+    if not body.reason.strip():
+        raise HTTPException(status_code=400, detail="سبب إعادة التصوير مطلوب")
+    ids = await my_studios(db, u)
+    if ids is not None and body.studio_id not in ids:
+        raise HTTPException(status_code=403, detail="اختر أحد أستوديوهاتك")
+    c = await _contract(db, s["contract_id"], u, staff_only=True)
+    sb = SessionIn(contract_id=s["contract_id"], lecture_no=s["lecture_no"], lecture_title=s.get("lecture_title") or "-", topic=s.get("topic", ""),
+                   parts_count=s.get("parts_count", 1), part_no=s.get("part_no", 1), est_minutes=body.est_minutes or s.get("est_minutes") or 30,
+                   studio_id=body.studio_id, date=body.date, start=body.start)
+    r = await _create_session(db, sb, u, c, by_teacher=False, reshoot={"reshoot_of": sid, "reshoot_of_ref": s["ref_no"], "reshoot_reason": body.reason.strip()[:300]})
+    await db.vp_sessions.update_one({"_id": s["_id"]}, {"$push": {"reshoots": {"id": r["id"], "ref_no": r["ref_no"], "reason": body.reason.strip()[:300], "at": _now().isoformat(), "by": u.get("full_name", "")},
+                                                                  "history": _hist(f"طلب إعادة تصوير ← {r['ref_no']}", u, body.reason.strip())}})
+    await log_activity(u, "vp_reshoot", "vp_sessions", sid, f"إعادة تصوير {s['ref_no']} ← {r['ref_no']}")
+    return {"id": r["id"], "ref_no": r["ref_no"]}
