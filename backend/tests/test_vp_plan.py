@@ -107,6 +107,9 @@ def test_plan_full(H):
     assert requests.post(f"{VP}/my/sessions/{first['id']}/ready", headers=H["teacher"]).json()["teacher_ready"] is True
     ag = requests.get(f"{VP}/my/agenda", params={"date": first["date"]}, headers=H["teacher"]).json()
     assert any(x["id"] == first["id"] and x["kind"] == "video_filming" and x["teacher_ready"] for x in ag["items"])
+    dd = requests.get(f"{VP}/my/agenda/days", params={"from": first["date"], "to": first["date"]}, headers=H["teacher"]).json()["days"]
+    assert dd[first["date"]]["count"] >= 1 and dd[first["date"]]["times"]
+
     # تأشير الأستوديو «مكتملة» يقفل تعديل المدرس
     assert requests.put(f"{VP}/sessions/{first['id']}/details", json={"done": True}, headers=H["admin"]).status_code == 200
     assert requests.put(f"{VP}/my/sessions/{first['id']}/details", json={"lecture_title": "x"}, headers=H["teacher"]).status_code == 400

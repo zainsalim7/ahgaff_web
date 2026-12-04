@@ -395,7 +395,7 @@ async def migrate_vp_pipeline_v2(db):
     if st.get("pipeline_v2"):
         return
     steps = st.get("pipeline_steps")
-    if steps and [x.get("key") for x in steps] != OLD_KEYS:
+    if steps and not ({"cloud", "published"} & {x.get("key") for x in steps}):
         await db.vp_settings.update_one({"_id": "main"}, {"$set": {"pipeline_v2": True}}, upsert=True)
         return
     names = {x["key"]: x["name"] for x in steps or []}

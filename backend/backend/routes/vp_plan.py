@@ -5,7 +5,7 @@ from datetime import date as Date, timedelta
 from typing import List, Optional
 
 from bson import ObjectId
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
 from .deps import get_current_user, get_db, has_permission, log_activity
@@ -382,6 +382,25 @@ async def my_agenda(date: str = "", u: dict = Depends(get_current_user)):
                       "course_name": o.get("course_name", ""), "lecture_no": o["lecture_no"], "lecture_title": o.get("lecture_title", ""), "status": o["status"],
                       "status_ar": o["status_ar"], "teacher_ready": bool(o.get("teacher_ready")), "details_done": bool(o.get("details_done")), "from_plan": o.get("source") == "plan"})
     return {"date": day, "items": items}
+
+
+@router.get("/my/agenda/days")
+async def my_agenda_days(date_from: str = Query(..., alias="from"), date_to: str = Query(..., alias="to"), u: dict = Depends(get_current_user)):
+    """الأيام التي فيها تصوير ضمن فترة — لشارة 🎬 فوق اليوم في شريط الأيام (بجانب شارة المحاضرات)"""
+    try:
+        a, b = Date.fromisoformat(date_from), Date.fromisoformat(date_to)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="صيغة التاريخ YYYY-MM-DD")
+    if b < a or (b - a).days > 62:
+        raise HTTPException(status_code=400, detail="الفترة لا تتجاوز 62 يوماً")
+    db = get_db()
+    days: dict = {}
+    q = {"teacher_id": {"$in": await _visible_tids(db, u)}, "date": {"$gte": a.isoformat(), "$lte": b.isoformat()}, "status": {"$nin": ["rejected", "cancelled"]}}
+    async for s in db.vp_sessions.find(q, {"date": 1, "start": 1, "end": 1}).sort([("date", 1), ("start", 1)]):
+        d = days.setdefault(s["date"], {"count": 0, "times": []})
+        d["count"] += 1
+        d["times"].append(f"{s['start']}–{s.get('end', '')}")
+    return {"from": a.isoformat(), "to": b.isoformat(), "days": days}
 
 
 # ---------------- إعدادات البرنامج + التذكير الواحد بعد التصوير ----------------
