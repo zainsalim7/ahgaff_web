@@ -47,7 +47,7 @@ const ContractsTab = ({ settings, canManage, openSession }: any) => {
                 <td style={td}>{c.end_date}<div style={{ fontSize: 10.5, color: late ? '#b91c1c' : '#64748b', fontWeight: late ? 800 : 400 }}>{p.days_left == null ? '' : late ? `متأخر ${-p.days_left} يوم` : `متبقٍ ${p.days_left} يوم`}</div></td>
                 <td style={{ ...td, minWidth: 150 }}><Bar pct={p.percent} color={late ? '#b91c1c' : '#16a34a'} /><div style={{ marginTop: 3 }}><Bar pct={p.production_percent} color="#7c3aed" /></div><div style={{ fontSize: 10.5, color: '#64748b', marginTop: 3 }}>{p.recorded_hours}/{p.required_hours} ساعة · إنتاج {p.production_percent}% · {p.items_accepted} بند مقبول{p.stalled ? ` · ⛔ ${p.stalled}` : ''}</div></td>
                 {data.can_finance && <td style={td}>{money(p.accrued)}<div style={{ fontSize: 10.5, color: '#16a34a' }}>استلم {money(p.paid)}{p.pending ? ` · معلّق ${money(p.pending)}` : ''}</div></td>}
-                <td style={td}><Badge text={c.status_ar} color={C_COLOR[c.status]} /></td>
+                <td style={td}><Badge text={c.status_ar} color={C_COLOR[c.status]} />{c.app_collapsed && c.status === 'completed' && <div style={{ fontSize: 10.5, color: '#7c3aed', marginTop: 3 }} data-testid={`vp-c-collapsed-${c.id}`}>🙈 ملخص فقط في التطبيق</div>}</td>
               </tr>); })}</tbody>
           </table></div>)}
       </div>
@@ -55,6 +55,27 @@ const ContractsTab = ({ settings, canManage, openSession }: any) => {
         <ContractForm initial={edit.id ? edit : undefined} settings={settings} onDone={() => { setEdit(null); load(); }} /></Modal>}
       {open && !edit && <Modal title="تفاصيل العقد ومتابعة التنفيذ" onClose={() => setOpen('')} width={980} testID="vp-c-detail-modal">
         <ContractDetail id={open} settings={settings} onEdit={(c) => setEdit(c)} onChanged={load} onOpenSession={openSession} /></Modal>}
+    </div>
+  );
+};
+
+const todayStr = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+const REC_OK = (s: any, settings: any) => s.status === 'confirmed' || ((settings?.pipeline_steps || []).findIndex((x: any) => x.key === s.status) === 0);
+const recBtn = (s: any) => <a href={`/vp-recorder?id=${s.id}`} onClick={(e) => e.stopPropagation()} style={{ ...btn('#16a34a', { padding: '6px 10px', fontSize: 12 }), textDecoration: 'none', whiteSpace: 'nowrap' }} data-testid={`vp-s-rec-${s.id}`}>🎥 تصوير جارٍ</a>;
+
+const TodayStrip = ({ settings, openSession, reloadKey }: any) => {
+  const [items, setItems] = useState<any[]>([]);
+  useEffect(() => { const d = todayStr(); api.get(vp('/sessions'), { params: { date_from: d, date_to: d } }).then((r) => setItems((r.data.items || []).filter((s: any) => !['rejected', 'cancelled'].includes(s.status)).sort((a: any, b: any) => a.start.localeCompare(b.start)))).catch(() => {}); }, [reloadKey]);
+  const sName = (id: string) => (settings?.studios || []).find((s: any) => s.id === id)?.name || '—';
+  return (
+    <div style={{ ...card, borderRight: '4px solid #16a34a' }} data-testid="vp-today-strip">
+      <strong>🎬 تصوير اليوم</strong>
+      {items.length === 0 ? <div style={{ color: '#64748b', fontSize: 13, marginTop: 6 }} data-testid="vp-today-empty">لا توجد مواعيد تصوير اليوم</div> : (
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 8 }}>{items.map((s) => (
+          <div key={s.id} onClick={() => openSession(s.id)} style={{ border: '1px solid #e2e8f0', borderRadius: 12, padding: '8px 12px', cursor: 'pointer', display: 'flex', gap: 10, alignItems: 'center' }} data-testid={`vp-today-${s.id}`}>
+            <div><div style={{ fontWeight: 800 }} dir="ltr">{s.start} – {s.end}</div><div style={{ fontSize: 12 }}>{sName(s.studio_id)} · {s.teacher_name}</div><div style={{ fontSize: 11, color: '#64748b' }}>م{s.lecture_no} {s.lecture_title} · {s.status_ar}</div></div>
+            {REC_OK(s, settings) && recBtn(s)}
+          </div>))}</div>)}
     </div>
   );
 };
@@ -68,6 +89,7 @@ const StudioTab = ({ settings, canStudio, openSession, reloadKey }: any) => {
   const c = data.counts;
   return (
     <div data-testid="vp-studio-tab">
+      {canStudio && <TodayStrip settings={settings} openSession={openSession} reloadKey={reloadKey} />}
       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 12 }}>
         {[...flowOf(settings), ['stalled', 'متوقف']].map(([k, l]) => <Kpi key={k} l={l} v={c[k] || 0} c={sColor(settings, k)} active={f.status === k} on={() => setF({ ...f, status: f.status === k ? '' : k })} testID={`vp-s-kpi-${k}`} />)}
       </div>
@@ -84,7 +106,7 @@ const StudioTab = ({ settings, canStudio, openSession, reloadKey }: any) => {
         {!!err && <div style={{ color: '#b91c1c' }} data-testid="vp-s-error">{err}</div>}
         {data.items.length === 0 ? <Empty text="لا توجد حجوزات بهذه الفلاتر" /> : (
           <div style={{ overflowX: 'auto' }}><table style={{ width: '100%', borderCollapse: 'collapse' }}>
-            <thead><tr>{['الموعد', 'الأستوديو', 'المعلم', 'المقرر', 'المحاضرة / الجزء', 'الملحقات', 'البيانات', 'المرحلة'].map((h) => <th key={h} style={th}>{h}</th>)}</tr></thead>
+            <thead><tr>{['الموعد', 'الأستوديو', 'المعلم', 'المقرر', 'المحاضرة / الجزء', 'الملحقات', 'البيانات', 'المرحلة', ...(canStudio ? [''] : [])].map((h) => <th key={h} style={th}>{h}</th>)}</tr></thead>
             <tbody>{data.items.map((s: any) => (
               <tr key={s.id} onClick={() => openSession(s.id)} style={{ cursor: 'pointer' }} data-testid={`vp-s-row-${s.id}`}>
                 <td style={{ ...td, fontWeight: 800 }}>{s.date}<div style={{ fontSize: 10.5, color: '#64748b' }} dir="ltr">{s.start} – {s.end}</div></td><td style={td}>{sName(s.studio_id)}</td>
@@ -92,6 +114,7 @@ const StudioTab = ({ settings, canStudio, openSession, reloadKey }: any) => {
                 <td style={td}>{s.materials_delivered ? '📎 مستلمة' : '—'}</td>
                 <td style={td} data-testid={`vp-s-details-${s.id}`}>{s.details_done ? <span style={{ color: '#16a34a', fontWeight: 800 }}>مكتملة</span> : <span style={{ color: '#b45309' }}>ناقصة</span>}{s.source === 'plan' && <div style={{ fontSize: 10.5, color: '#4f46e5' }}>🗓️ من البرنامج{s.teacher_ready ? ' · ✋ جاهز' : ''}</div>}</td>
                 <td style={{ ...td, minWidth: 140 }}><Badge text={s.status_ar} color={sColor(settings, s.status)} /><div style={{ marginTop: 4 }}><Bar pct={s.pct} color={sColor(settings, s.status)} /></div>{s.stalled && <div style={{ fontSize: 10.5, color: '#b91c1c', fontWeight: 800 }}>⛔ {s.stalled.reason}</div>}</td>
+                {canStudio && <td style={td}>{REC_OK(s, settings) && recBtn(s)}</td>}
               </tr>))}</tbody>
           </table></div>)}
       </div>
@@ -105,11 +128,13 @@ export default function VideoProductionPage() {
   const { hasPermission } = useAuth();
   const canManage = hasPermission('vp_manage_contracts'); const canStudio = hasPermission('vp_studio');
   const router = useRouter(); const canPlan = hasPermission('vp_manage_plan');
-  const allowed = canManage || canStudio || hasPermission('vp_view') || hasPermission('vp_payments');
-  const [tab, setTab] = useState<'contracts' | 'studio' | 'settings'>('contracts');
+  const canMgr = hasPermission('vp_studio_manager');
+  const allowed = canManage || canStudio || canMgr || hasPermission('vp_view') || hasPermission('vp_payments');
+  const studioOnly = canStudio && !canManage && !canMgr && !canPlan && !hasPermission('vp_view') && !hasPermission('vp_payments') && !hasPermission('vp_editor');
+  const [tab, setTab] = useState<'contracts' | 'studio' | 'settings'>(studioOnly ? 'studio' : 'contracts');
   const [settings, setSettings] = useState<any>(null); const [sess, setSess] = useState(''); const [rk, setRk] = useState(0);
   useEffect(() => { if (allowed) api.get(vp('/settings')).then((r) => setSettings(r.data)).catch(() => {}); }, [allowed]);
-  const tabs = [['contracts', 'العقود والمتابعة'], ['studio', 'الأستوديو ومسيرة التسجيل'], ...(canManage || canStudio ? [['settings', 'الإعدادات']] : [])] as [typeof tab, string][];
+  const tabs = (studioOnly ? [['studio', 'مواعيد الأستوديو']] : [['contracts', 'العقود والمتابعة'], ['studio', 'الأستوديو ومسيرة التسجيل'], ...(canManage || canMgr ? [['settings', 'الإعدادات']] : [])]) as [typeof tab, string][];
   return (
     <CorrPage title="🎬 الإنتاج المرئي" subtitle="عقود المعلمين للتسجيل المرئي — البنود والمستحقات، حجز الأستوديوهات، ومسيرة كل محاضرة من التصوير حتى النشر" testID="vp-page" hideNav loading={allowed && !settings}>
       {!allowed ? <Empty text="ليس لديك صلاحية للوصول إلى الإنتاج المرئي" /> : (<>
@@ -119,7 +144,7 @@ export default function VideoProductionPage() {
         </div>
         {tab === 'contracts' && <ContractsTab settings={settings} canManage={canManage} openSession={setSess} />}
         {tab === 'studio' && <StudioTab settings={settings} canStudio={canStudio} openSession={setSess} reloadKey={rk} />}
-        {tab === 'settings' && settings && <VpSettings settings={settings} onSaved={setSettings} />}
+        {tab === 'settings' && settings && (canManage || canMgr) && <VpSettings settings={settings} onSaved={setSettings} />}
         {sess && <Modal title="مسيرة تسجيل الجزء" onClose={() => setSess('')} width={900} testID="vp-s-detail-modal"><SessionDetail id={sess} settings={settings} onChanged={() => setRk((x) => x + 1)} /></Modal>}
       </>)}
     </CorrPage>

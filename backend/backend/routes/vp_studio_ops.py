@@ -9,7 +9,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel
 
 from .deps import get_current_user, get_db, has_permission, log_activity
-from .video_production import (UserRole, _flow, _hist, _in_scope, _my_tids, _now, _oid, _scope_q, _sess_out, _settings, _teacher_user_ids, notify_users)
+from .video_production import (UserRole, my_studios, studio_allowed, _flow, _hist, _in_scope, _my_tids, _now, _oid, _scope_q, _sess_out, _settings, _teacher_user_ids, notify_users)
 
 router = APIRouter(prefix="/video-production", tags=["الإنتاج المرئي - الأستوديو والمونتاج"])
 P_MGR, P_EDIT, P_STUDIO = "vp_studio_manager", "vp_editor", "vp_studio"
@@ -31,7 +31,7 @@ def _need(u, *perms):
 
 async def _sess(db, sid: str, u) -> dict:
     s = await db.vp_sessions.find_one({"_id": _oid(sid)})
-    if not s or not _in_scope(u, s):
+    if not s or not _in_scope(u, s) or not studio_allowed(await my_studios(db, u), s.get("studio_id")):
         raise HTTPException(status_code=404, detail="الموعد غير موجود")
     return s
 
@@ -85,7 +85,9 @@ async def put_ops_settings(body: OpsSettingsIn, u: dict = Depends(get_current_us
 # ---------------- مدير الأستوديو ----------------
 async def _rows(db, q: dict, u, limit=500) -> List[dict]:
     fl, days = await _flow(db), (await ops_settings(db))["delay_days"]
-    ss = await db.vp_sessions.find({**_scope_q(u), **q}).sort([("date", 1), ("start", 1)]).to_list(limit)
+    ids = await my_studios(db, u)
+    sq = {"studio_id": {"$in": [*ids, "", None]}} if ids is not None else {}
+    ss = await db.vp_sessions.find({**_scope_q(u), **q, **sq}).sort([("date", 1), ("start", 1)]).to_list(limit)
     ops = {o["_id"]: o async for o in db.vp_session_ops.find({"_id": {"$in": [str(s["_id"]) for s in ss]}})}
     return [_row(s, fl, ops.get(str(s["_id"]), {}), days) for s in ss]
 
@@ -98,7 +100,8 @@ async def board(date: str = "", u: dict = Depends(get_current_user)):
     from .video_production import TZ
     day = date or _now().astimezone(TZ).date().isoformat()
     st = await _settings(db)
-    return {"date": day, "studios": [{"id": s["id"], "name": s["name"]} for s in st["studios"]],
+    ids = await my_studios(db, u)
+    return {"date": day, "studios": [{"id": s["id"], "name": s["name"]} for s in st["studios"] if ids is None or s["id"] in ids],
             "items": await _rows(db, {"date": day, "status": {"$nin": ["rejected", "cancelled"]}}, u)}
 
 
@@ -385,7 +388,6 @@ NEW_STEPS = [
     {"key": "editing", "name": "قيد المونتاج", "is_filming": False, "requires_link": False, "link_label": "", "notify": False},
     {"key": "edited", "name": "أُنجز المونتاج", "is_filming": False, "requires_link": False, "link_label": "", "notify": True},
 ]
-OLD_KEYS = ["filmed", "editing", "cloud", "published"]
 
 
 async def migrate_vp_pipeline_v2(db):
@@ -399,7 +401,8 @@ async def migrate_vp_pipeline_v2(db):
         await db.vp_settings.update_one({"_id": "main"}, {"$set": {"pipeline_v2": True}}, upsert=True)
         return
     names = {x["key"]: x["name"] for x in steps or []}
-    async for s in db.vp_sessions.find({"status": {"$in": ["cloud", "published"]}}, {"status": 1}):
+    gone = list(({"cloud", "published"} | set(names)) - {x["key"] for x in NEW_STEPS})
+    async for s in db.vp_sessions.find({"status": {"$in": gone}}, {"status": 1}):
         await db.vp_sessions.update_one({"_id": s["_id"]}, {"$set": {"status": "edited", "legacy_status": s["status"]},
                                                             "$push": {"history": {"action": f"تحديث المسيرة: مكتمل (كان: {names.get(s['status'], s['status'])})", "by": "النظام",
                                                                                   "by_id": "", "at": _now().isoformat(), "note": ""}}})

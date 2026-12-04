@@ -56,8 +56,11 @@ export const ContractDetail = ({ id, settings, onEdit, onChanged, onOpenSession 
           {B(!['completed', 'terminated'].includes(c.status), 'إلغاء', '#b91c1c', () => act('terminate', 'سبب إلغاء العقد'), 'vp-cd-terminate')}
           {B(c.status === 'completed', 'إعادة فتح', '#64748b', () => act('reopen'), 'vp-cd-reopen')}
           {B(c.status === 'terminated', 'استعادة كمسودة', '#64748b', () => act('restore'), 'vp-cd-restore')}
+          {B(c.status === 'completed' && !c.app_collapsed, '🙈 إخفاء من تطبيق المدرس (ملخص فقط)', '#7c3aed', () => run(() => api.post(vp(`/contracts/${id}/app-collapse`), { collapsed: true })), 'vp-cd-collapse')}
+          {B(c.status === 'completed' && !!c.app_collapsed, '👁 إظهاره كاملاً في التطبيق', '#7c3aed', () => run(() => api.post(vp(`/contracts/${id}/app-collapse`), { collapsed: false })), 'vp-cd-uncollapse')}
         </>}
       </div>
+      {c.status === 'completed' && !!c.app_collapsed && <div style={{ ...card, background: '#f5f3ff', borderColor: '#ddd6fe', fontSize: 12.5, fontWeight: 700 }} data-testid="vp-cd-collapsed-hint">🙈 مخفي من تطبيق المدرس — يظهر له بطاقة ملخص فقط (المقرر، الإنجاز، الحقوق المالية مخفية، PDF العقد) في آخر القائمة.</div>}
       {!!c.teacher_signature && <SignatureCard id={id} s={c.teacher_signature} />}
       {FLOW_HINT[c.status] && <div style={{ ...card, background: '#fffbeb', borderColor: '#fde68a', fontSize: 12.5, fontWeight: 700 }} data-testid="vp-cd-hint">{FLOW_HINT[c.status]}{c.status === 'returned' && c.teacher_note ? ` — ملاحظة المدرس: «${c.teacher_note}»` : ''}</div>}
       {!!err && <div style={{ color: '#b91c1c', fontWeight: 700, marginBottom: 8 }} data-testid="vp-cd-error">{err}</div>}

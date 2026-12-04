@@ -133,7 +133,7 @@ export const MENU_ITEMS: MenuItem[] = [
   ]},
   { id: 'absence-justifications', label: 'تبرير غياب الأساتذة 🩺', icon: 'medkit', path: '/absence-justifications', category: 'academic', permissions: [], roles: ['admin', 'dean', 'department_head'] },
   { id: 'lecture-swaps', label: 'تبادل / إنابة المحاضرات 🔁', icon: 'swap-horizontal', path: '/lecture-swaps', category: 'academic', permissions: [PERMISSIONS.MANAGE_LECTURE_SWAPS] },
-  { id: 'video-production', label: 'الإنتاج المرئي 🎬', icon: 'videocam', path: '/video-production', category: 'academic', permissions: [PERMISSIONS.VP_VIEW, PERMISSIONS.VP_MANAGE_CONTRACTS, PERMISSIONS.VP_STUDIO, PERMISSIONS.VP_PAYMENTS] },
+  { id: 'video-production', label: 'الإنتاج المرئي 🎬', icon: 'videocam', path: '/video-production', category: 'academic', permissions: [PERMISSIONS.VP_VIEW, PERMISSIONS.VP_MANAGE_CONTRACTS, PERMISSIONS.VP_STUDIO, PERMISSIONS.VP_PAYMENTS, PERMISSIONS.VP_STUDIO_MANAGER] },
   { id: 'vp-plan', label: 'برنامج التصوير 🗓️', icon: 'calendar', path: '/vp-plan', category: 'academic', permissions: [PERMISSIONS.VP_MANAGE_PLAN] },
   { id: 'vp-studio-manager', label: 'مدير الأستوديو 🎬', icon: 'videocam', path: '/vp-studio-manager', category: 'academic', permissions: [PERMISSIONS.VP_STUDIO_MANAGER] },
   { id: 'vp-editing', label: 'المونتاج 🎞️', icon: 'film', path: '/vp-editing', category: 'academic', permissions: [PERMISSIONS.VP_EDITOR, PERMISSIONS.VP_STUDIO_MANAGER] },

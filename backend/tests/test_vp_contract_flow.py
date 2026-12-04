@@ -287,11 +287,10 @@ class TestFlow:
         assert full["required_hours"] and "recorded_hours" in full["progress"]
         st = requests.get(f"{VP}/settings", headers=h).json()
         assert "default_items" not in st
-        # PUT settings by studio cannot wipe default items
+        # موظف الأستوديو لا يعدّل الإعدادات (مسؤول العقود ومدير الأستوديو فقط)
         r = requests.put(f"{VP}/settings", json={**st, "default_items": []}, headers=h)
-        assert r.status_code == 200, r.text
-        assert "default_items" not in r.json() or r.json()["default_items"]  # response itself should not leak money ideally
-        S["studio_put_leak"] = "default_items" in r.json()
+        assert r.status_code == 403, r.text
+        S["studio_put_leak"] = False
         a = requests.get(f"{VP}/settings", headers=H["admin"]).json()
         assert [x["amount"] for x in a["default_items"]] == [x["amount"] for x in S["orig_settings"]["default_items"]]
         assert requests.post(f"{VP}/contracts", json={"teacher_id": TRID, "course_name": "x", "start_date": "2026-11-01"}, headers=h).status_code == 403

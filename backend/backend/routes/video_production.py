@@ -103,7 +103,27 @@ def _fin(u) -> bool:
 
 
 def _staff(u) -> bool:
-    return any(_p(u, x) for x in (Permission.VP_VIEW, Permission.VP_MANAGE_CONTRACTS, Permission.VP_STUDIO, Permission.VP_PAYMENTS))
+    return any(_p(u, x) for x in (Permission.VP_VIEW, Permission.VP_MANAGE_CONTRACTS, Permission.VP_STUDIO, Permission.VP_PAYMENTS, Permission.VP_STUDIO_MANAGER))
+
+
+_ALL_STUDIOS = (Permission.VP_VIEW, Permission.VP_MANAGE_CONTRACTS, Permission.VP_PAYMENTS, Permission.VP_MANAGE_PLAN, Permission.VP_STUDIO_MANAGER, Permission.VP_EDITOR)
+
+
+def studio_only(u) -> bool:
+    """موظف أستوديو فقط (بلا صلاحيات عقود/متابعة/إدارة)"""
+    return u["role"] != UserRole.ADMIN and _p(u, Permission.VP_STUDIO) and not any(_p(u, x) for x in _ALL_STUDIOS)
+
+
+async def my_studios(db, u) -> Optional[set]:
+    """عزل الأستوديوهات: موظف الأستوديو المُسنَد لأستوديوهات يرى أستوديوهاته فقط (+ الطلبات بلا أستوديو). None = الكل"""
+    if not studio_only(u):
+        return None
+    ids = {s["id"] for s in (await _settings(db))["studios"] if u["id"] in (s.get("staff_ids") or [])}
+    return ids or None
+
+
+def studio_allowed(ids: Optional[set], studio_id) -> bool:
+    return ids is None or not studio_id or studio_id in ids
 
 
 def _need(u, *perms):
@@ -142,14 +162,15 @@ async def _app_visible(db, teacher_id: str) -> bool:
     return (f or {}).get("app_visible", True)
 
 
-async def _contract(db, cid: str, u, staff_only=False) -> dict:
+async def _contract(db, cid: str, u, staff_only=False, allow_collapsed=False) -> dict:
     """مستند العقد الخام (للاستخدام الداخلي فقط — المخرجات تمر عبر _c_out)"""
     raw = await db.vp_contracts.find_one({"_id": _oid(cid)})
     if not raw:
         raise HTTPException(status_code=404, detail="العقد غير موجود")
     ok = _staff(u) and _in_scope(u, raw)
     if not ok and not staff_only:
-        ok = raw["teacher_id"] in await _my_tids(db, u) and raw["status"] in TEACHER_VISIBLE and await _app_visible(db, raw["teacher_id"])
+        ok = raw["teacher_id"] in await _my_tids(db, u) and raw["status"] in TEACHER_VISIBLE and await _app_visible(db, raw["teacher_id"]) \
+            and (allow_collapsed or not (raw.get("app_collapsed") and raw["status"] == "completed"))
     if not ok:
         raise HTTPException(status_code=403, detail="غير مصرح بالوصول إلى هذا العقد")
     return {**raw, "_id": str(raw["_id"])}
@@ -248,6 +269,7 @@ class StudioIn(BaseModel):
     name: str
     location: str = ""
     is_active: bool = True
+    staff_ids: List[str] = []
 
 
 class ItemIn(BaseModel):
@@ -318,17 +340,31 @@ async def vp_letterheads(u: dict = Depends(get_current_user)):
 
 @router.get("/settings")
 async def get_settings(u: dict = Depends(get_current_user)):
-    if not _staff(u):
+    if not (_staff(u) or _p(u, Permission.VP_EDITOR)):
         raise HTTPException(status_code=403, detail="غير مصرح")
-    st = await _settings(get_db())
+    db = get_db()
+    st = await _settings(db)
     if not _fin(u):
         st.pop("default_items", None)
+    ids = await my_studios(db, u)
+    if ids is not None:
+        st["studios"] = [s for s in st["studios"] if s["id"] in ids]
     return st
+
+
+@router.get("/studio-staff")
+async def studio_staff(u: dict = Depends(get_current_user)):
+    """موظفو الأستوديو لإسنادهم إلى الأستوديوهات (عزل الأستوديوهات)"""
+    _need(u, Permission.VP_MANAGE_CONTRACTS, Permission.VP_STUDIO_MANAGER)
+    out = []
+    async for x in get_db().users.find({"permissions": "vp_studio", "is_active": {"$ne": False}}, {"full_name": 1, "username": 1}).sort("full_name", 1):
+        out.append({"id": str(x["_id"]), "name": x.get("full_name") or x.get("username", "")})
+    return out
 
 
 @router.put("/settings")
 async def put_settings(body: SettingsIn, u: dict = Depends(get_current_user)):
-    _need(u, Permission.VP_STUDIO, Permission.VP_MANAGE_CONTRACTS)
+    _need(u, Permission.VP_STUDIO_MANAGER, Permission.VP_MANAGE_CONTRACTS)
     data = body.dict()
     if not _fin(u):
         cur = await _settings(get_db())
@@ -450,6 +486,8 @@ async def list_contracts(status: str = "", faculty_id: str = "", department_id: 
     if not _staff(u):
         raise HTTPException(status_code=403, detail="غير مصرح")
     query = _scope_q(u)
+    if studio_only(u):
+        status = "issued"
     for k, v in (("status", status), ("faculty_id", faculty_id), ("department_id", department_id)):
         if v:
             query[k] = v if k not in query else {"$in": [v] if v in query[k]["$in"] else []}
@@ -560,6 +598,10 @@ async def contract_status(cid: str, body: ActIn, u: dict = Depends(get_current_u
         sets["first_party_signature"] = None
     if body.action == "issue":
         sets["issued_at"] = _now().isoformat()
+    if body.action == "complete":
+        sets["completed_at"] = _now().isoformat()
+    if body.action == "reopen":
+        sets["app_collapsed"] = False
     if body.action in ("send", "recall", "restore"):
         sets["teacher_accepted_at"] = None
         sets["teacher_signature"] = None
@@ -568,6 +610,35 @@ async def contract_status(cid: str, body: ActIn, u: dict = Depends(get_current_u
         await notify_users(db, await _teacher_user_ids(db, c["teacher_id"]), "🎬 عقد الإنتاج المرئي",
                            f"{label}: {c['course_name']} ({c['ref_no']})", "video_production", {"type": "video_contract", "id": cid, "route": "/video-production"})
     return {"ok": True, "status": to}
+
+
+class CollapseIn(BaseModel):
+    collapsed: bool
+
+
+@router.post("/contracts/{cid}/app-collapse")
+async def contract_app_collapse(cid: str, body: CollapseIn, u: dict = Depends(get_current_user)):
+    """إخفاء العقد المكتمل من تطبيق المدرس: يبقى بطاقة ملخص فقط في آخر القائمة"""
+    _need(u, Permission.VP_MANAGE_CONTRACTS)
+    db = get_db()
+    c = await _contract(db, cid, u, staff_only=True)
+    if body.collapsed and c["status"] != "completed":
+        raise HTTPException(status_code=400, detail="الإخفاء متاح للعقود المكتملة فقط")
+    if body.collapsed and any(p.get("status") in ("pending", "disputed") for p in c.get("payments", [])):
+        raise HTTPException(status_code=400, detail="توجد دفعة بانتظار تأكيد المدرس أو معترض عليها — عالجها قبل الإخفاء")
+    label = "إخفاء العقد من تطبيق المدرس (ملخص فقط)" if body.collapsed else "إظهار العقد كاملاً في تطبيق المدرس"
+    await db.vp_contracts.update_one({"_id": ObjectId(c["_id"])}, {"$set": {"app_collapsed": body.collapsed}, "$push": {"history": _hist(label, u)}})
+    return {"ok": True, "app_collapsed": body.collapsed}
+
+
+def _collapsed_card(c: dict, o: dict) -> dict:
+    p = o.get("progress") or {}
+    done = c.get("completed_at") or next((h["at"] for h in reversed(c.get("history", [])) if h.get("action", "").startswith("إنهاء العقد")), "")
+    return {"id": o["id"], "ref_no": c["ref_no"], "course_name": c["course_name"], "department_name": c.get("department_name", ""), "status": c["status"],
+            "status_ar": o.get("status_ar", ""), "collapsed": True, "completed_at": (done or "")[:10], "start_date": c.get("start_date", ""),
+            "pdf_url": f"/api/video-production/contracts/{o['id']}/pdf",
+            "summary": {"lectures_completed": p.get("lectures_completed", 0), "recorded_hours": p.get("recorded_hours", 0), "required_hours": p.get("required_hours", 0),
+                        "percent": p.get("percent", 0), "total": p.get("total", 0), "accrued": p.get("accrued", 0), "paid": p.get("paid", 0)}}
 
 
 class ItemAct(BaseModel):
@@ -655,7 +726,7 @@ async def contract_pdf(cid: str, request: Request, token: Optional[str] = None):
     from services.vp_pdf import contract_pdf as build
     u = await _dl_user(request, token)
     db = get_db()
-    c = await _contract(db, cid, u)
+    c = await _contract(db, cid, u, allow_collapsed=True)
     if _staff(u) and not _fin(u) and c["teacher_id"] not in await _my_tids(db, u):
         raise HTTPException(status_code=403, detail="العقد يتضمن بيانات مالية — غير مصرح")
     st = await _settings(db)
@@ -821,7 +892,8 @@ async def availability(date: str, start: str, minutes: int = 30, u: dict = Depen
     if not (_staff(u) or await db.vp_contracts.find_one({"teacher_id": {"$in": await _visible_tids(db, u)}, "status": "issued"}, {"_id": 1})):
         raise HTTPException(status_code=403, detail="غير مصرح")
     end = _end(start, minutes)
-    return {"studios": await _free_studios(db, st, date, start, end), "end": end}
+    ids = await my_studios(db, u)
+    return {"studios": [s for s in await _free_studios(db, st, date, start, end) if ids is None or s["id"] in ids], "end": end}
 
 
 async def _create_session(db, body: SessionIn, u: dict, c: dict, by_teacher: bool) -> dict:
@@ -868,6 +940,11 @@ async def list_sessions(date_from: str = "", date_to: str = "", studio_id: str =
         raise HTTPException(status_code=403, detail="غير مصرح")
     db = get_db()
     query = _scope_q(u)
+    ids = await my_studios(db, u)
+    if ids is not None:
+        if studio_id and studio_id not in ids:
+            studio_id = "__none__"
+        query["studio_id"] = {"$in": [*ids, "", None]}
     if date_from or date_to:
         query["date"] = {k: v for k, v in (("$gte", date_from), ("$lte", date_to)) if v}
     for k, v in (("studio_id", studio_id), ("contract_id", contract_id)):
@@ -896,6 +973,9 @@ async def staff_create_session(body: SessionIn, u: dict = Depends(get_current_us
     _need(u, Permission.VP_STUDIO)
     db = get_db()
     c = await _contract(db, body.contract_id, u, staff_only=True)
+    ids = await my_studios(db, u)
+    if ids is not None and body.studio_id not in ids:
+        raise HTTPException(status_code=403, detail="اختر أحد أستوديوهاتك")
     return await _create_session(db, body, u, c, by_teacher=False)
 
 
@@ -903,7 +983,7 @@ async def _session(db, sid: str, u: dict, staff_only=True) -> dict:
     s = await db.vp_sessions.find_one({"_id": _oid(sid)})
     if not s:
         raise HTTPException(status_code=404, detail="الحجز غير موجود")
-    if _staff(u) and _in_scope(u, s):
+    if _staff(u) and _in_scope(u, s) and studio_allowed(await my_studios(db, u), s.get("studio_id")):
         return s
     if not staff_only and s["teacher_id"] in await _my_tids(db, u):
         return s
@@ -941,6 +1021,9 @@ async def session_action(sid: str, body: SessAct, u: dict = Depends(get_current_
         start = _hhmm(_mins(body.start or s["start"]))
         if not studio:
             raise HTTPException(status_code=400, detail="اختر الأستوديو")
+        ids = await my_studios(db, u)
+        if ids is not None and studio not in ids:
+            raise HTTPException(status_code=403, detail="لا يمكنك النقل إلى أستوديو غير مسند إليك")
         end = _end(start, s["est_minutes"])
         if await _conflict(db, studio, date, start, end, skip=sid):
             raise HTTPException(status_code=400, detail="الأستوديو محجوز في هذا الوقت")
@@ -1052,6 +1135,9 @@ async def my_contracts(u: dict = Depends(get_current_user)):
     out = []
     for c in cs:
         o = _c_out(c, await _sessions(db, {"contract_id": str(c["_id"])}, fl), fl, full=True)
+        if c.get("app_collapsed") and c["status"] == "completed":
+            out.append(_collapsed_card(c, o))
+            continue
         o.pop("history", None)
         base = f"/api/video-production/contracts/{o['id']}"
         o["pdf_url"], o["statement_url"] = f"{base}/pdf", f"{base}/statement"
@@ -1059,6 +1145,7 @@ async def my_contracts(u: dict = Depends(get_current_user)):
             p_["receipt_url"] = f"{base}/payments/{p_['id']}/receipt" if p_["status"] == "received" else None
         out.append(o)
     st = await _settings(db)
+    out.sort(key=lambda x: bool(x.get("collapsed")))
     return {"items": out, "prefs": await _my_prefs(db, u),
             "settings": {"min_notice_hours": st["min_notice_hours"], "max_part_minutes": st["max_part_minutes"],
                          "steps": [{k: x[k] for k in ("key", "name", "is_filming")} for x in st["pipeline_steps"]],

@@ -1,0 +1,113 @@
+# عزل الأستوديوهات + صفحة موظف الأستوديو: لا عقود (إلا السارية للحجز) ولا إعدادات، ويرى أستوديوهاته فقط
+import os
+import sys
+import uuid
+from datetime import datetime, timedelta, timezone
+
+import pytest
+import requests
+
+sys.path.insert(0, os.path.dirname(__file__))
+from conftest_vp import cleanup_ids  # noqa: E402
+from vp_sig import ensure_first_party, sig_payload  # noqa: E402
+
+BASE_URL = os.environ["REACT_APP_BACKEND_URL"].rstrip("/")
+VP = f"{BASE_URL}/api/video-production"
+TRID = "698ad3da31ab437a06176e2a"
+S = {"contracts": [], "users": []}
+
+
+def _login(u, p):
+    return {"Authorization": f"Bearer {requests.post(f'{BASE_URL}/api/auth/login', json={'username': u, 'password': p}).json()['access_token']}"}
+
+
+def _user(h, perms):
+    un = f"TEST_iso_{uuid.uuid4().hex[:6]}"
+    r = requests.post(f"{BASE_URL}/api/users", json={"username": un, "full_name": f"TEST_ {un}", "password": "test1234", "role": "employee", "permissions": perms}, headers=h)
+    assert r.status_code == 200, r.text
+    S["users"].append(r.json()["id"])
+    return r.json()["id"], _login(un, "test1234")
+
+
+@pytest.fixture(scope="module")
+def H():
+    h = {"admin": _login("admin", "admin123"), "teacher": _login("222222", "teacher123")}
+    restore = ensure_first_party(VP, h["admin"])
+    prev = requests.get(f"{VP}/teachers/{TRID}/flags", headers=h["admin"]).json()
+    requests.put(f"{VP}/teachers/{TRID}/flags", json={**prev, "app_visible": True}, headers=h["admin"])
+    st0 = requests.get(f"{VP}/settings", headers=h["admin"]).json()
+    yield h
+    requests.put(f"{VP}/settings", json=st0, headers=h["admin"])
+    requests.put(f"{VP}/teachers/{TRID}/flags", json=prev, headers=h["admin"])
+    restore()
+    cleanup_ids(S["contracts"], users=S["users"])
+
+
+def test_isolation(H):
+    A = H["admin"]
+    st = requests.get(f"{VP}/settings", headers=A).json()
+    added = len(st["studios"]) < 2
+    if added:
+        st["studios"].append({"name": "TEST_أستوديو ب", "location": "", "is_active": True})
+        st = requests.put(f"{VP}/settings", json=st, headers=A).json()
+    s1, s2 = st["studios"][0]["id"], st["studios"][1]["id"]
+    uid, U = _user(A, ["vp_studio"])
+    _, M = _user(A, ["vp_studio_manager"])
+    # موظف الأستوديو لا يعدّل الإعدادات؛ مدير الأستوديو يعدّلها
+    assert requests.put(f"{VP}/settings", json=st, headers=U).status_code == 403
+    assert any(x["id"] == uid for x in requests.get(f"{VP}/studio-staff", headers=M).json())
+    st["studios"][0]["staff_ids"] = [uid]
+    r = requests.put(f"{VP}/settings", json=st, headers=M)
+    assert r.status_code == 200, r.text
+    assert requests.get(f"{VP}/settings", headers=A).json()["studios"][0]["staff_ids"] == [uid]
+    # موظف الأستوديو يرى أستوديوهه فقط
+    assert [x["id"] for x in requests.get(f"{VP}/settings", headers=U).json()["studios"]] == [s1]
+    cid = requests.post(f"{VP}/contracts", json={"teacher_id": TRID, "course_name": "TEST_ISO", "weekly_hours": 2, "start_date": datetime.now().date().isoformat()}, headers=A).json()["id"]
+    S["contracts"].append(cid)
+    requests.post(f"{VP}/contracts/{cid}/status", json={"action": "send"}, headers=A)
+    requests.post(f"{VP}/my/contracts/{cid}/accept", json=sig_payload(), headers=H["teacher"])
+    requests.post(f"{VP}/contracts/{cid}/status", json={"action": "issue"}, headers=A)
+    d = (datetime.now(timezone(timedelta(hours=3))).date() + timedelta(days=910)).isoformat()
+    mk = lambda sid_, no, start, h: requests.post(f"{VP}/sessions", json={"contract_id": cid, "lecture_no": no, "lecture_title": "TEST", "studio_id": sid_, "date": d, "start": start, "est_minutes": 30}, headers=h)
+    a = mk(s1, 1, "05:00", A).json()["id"]
+    b = mk(s2, 2, "06:00", A).json()["id"]
+    ids = [x["id"] for x in requests.get(f"{VP}/sessions", params={"date_from": d, "date_to": d}, headers=U).json()["items"]]
+    assert a in ids and b not in ids
+    assert requests.get(f"{VP}/sessions/{b}", headers=U).status_code == 403
+    assert requests.post(f"{VP}/sessions/{b}/action", json={"action": "confirm"}, headers=U).status_code == 403
+    assert requests.get(f"{VP}/sessions/{b}/rec", headers=U).status_code == 404
+    assert mk(s2, 3, "07:00", U).status_code == 403
+    assert mk(s1, 3, "07:00", U).status_code == 200
+    assert requests.post(f"{VP}/sessions/{a}/action", json={"action": "confirm", "studio_id": s2}, headers=U).status_code == 403
+    assert requests.post(f"{VP}/sessions/{a}/action", json={"action": "confirm"}, headers=U).status_code == 200
+    assert [x["id"] for x in requests.get(f"{VP}/availability", params={"date": d, "start": "10:00"}, headers=U).json()["studios"]] == [s1]
+    # العقود: السارية فقط (لاختيار العقد عند الحجز) وبلا مبالغ
+    cs = requests.get(f"{VP}/contracts", params={"status": "draft"}, headers=U).json()
+    assert all(c["status"] == "issued" for c in cs["items"]) and not cs["can_finance"]
+    # المدير يرى الكل
+    ids = [x["id"] for x in requests.get(f"{VP}/sessions", params={"date_from": d, "date_to": d}, headers=M).json()["items"]]
+    assert a in ids and b in ids
+
+
+def test_app_collapse(H):
+    A, T = H["admin"], H["teacher"]
+    cid = requests.post(f"{VP}/contracts", json={"teacher_id": TRID, "course_name": "TEST_COLLAPSE", "weekly_hours": 2, "start_date": datetime.now().date().isoformat()}, headers=A).json()["id"]
+    S["contracts"].append(cid)
+    requests.post(f"{VP}/contracts/{cid}/status", json={"action": "send"}, headers=A)
+    requests.post(f"{VP}/my/contracts/{cid}/accept", json=sig_payload(), headers=T)
+    requests.post(f"{VP}/contracts/{cid}/status", json={"action": "issue"}, headers=A)
+    assert requests.post(f"{VP}/contracts/{cid}/app-collapse", json={"collapsed": True}, headers=A).status_code == 400
+    requests.post(f"{VP}/contracts/{cid}/status", json={"action": "complete"}, headers=A)
+    _, U = _user(A, ["vp_studio"])
+    assert requests.post(f"{VP}/contracts/{cid}/app-collapse", json={"collapsed": True}, headers=U).status_code == 403
+    assert requests.post(f"{VP}/contracts/{cid}/app-collapse", json={"collapsed": True}, headers=A).status_code == 200
+    items = requests.get(f"{VP}/my/contracts", headers=T).json()["items"]
+    card = next(x for x in items if x["id"] == cid)
+    assert card["collapsed"] and "summary" in card and "items" not in card and "payments" not in card and card["completed_at"]
+    assert [bool(x.get("collapsed")) for x in items] == sorted(bool(x.get("collapsed")) for x in items)
+    assert requests.get(f"{VP}/contracts/{cid}", headers=T).status_code == 403
+    assert requests.get(f"{VP}/contracts/{cid}/pdf", headers=T).status_code == 200
+    assert requests.get(f"{VP}/contracts/{cid}", headers=A).json()["app_collapsed"] is True
+    requests.post(f"{VP}/contracts/{cid}/status", json={"action": "reopen"}, headers=A)
+    full = next(x for x in requests.get(f"{VP}/my/contracts", headers=T).json()["items"] if x["id"] == cid)
+    assert not full.get("collapsed") and "items" in full
