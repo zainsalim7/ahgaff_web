@@ -64,6 +64,8 @@ export const SessionDetail = ({ id, settings, onChanged }: { id: string; setting
             <button onClick={() => run(() => api.put(vp(`/sessions/${id}`), { photographer_notes: x.photographer_notes, materials_note: x.materials_note }))} style={btn('#0f2440')} data-testid="vp-sd-save-notes">حفظ</button>
           </div>
         </div>)}
+      {can && !['rejected', 'cancelled'].includes(s.status) && <div style={{ ...card, display: 'flex', gap: 8 }}>
+        <a href={`/vp-recorder?id=${id}`} style={{ ...btn('#16a34a'), textDecoration: 'none' }} data-testid="vp-sd-recorder">🎥 تصوير جارٍ / سجل الانقطاعات وتسليم المونتاج</a></div>}
       {can && !['rejected', 'cancelled'].includes(s.status) && (
         <div style={{ ...card, display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'flex-end' }} data-testid="vp-sd-details">
           <b style={{ width: '100%', fontSize: 12.5 }}>تفاصيل المحاضرة {s.details_done ? <span style={{ color: '#16a34a' }}>· مكتملة</span> : <span style={{ color: '#b45309' }}>· يستطيع المدرس إكمالها حتى التأشير</span>}{s.teacher_ready ? ' · ✋ أكّد المدرس حضوره' : ''}</b>

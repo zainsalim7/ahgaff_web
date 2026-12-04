@@ -166,6 +166,9 @@ export default function RootLayout() {
           <Stack.Screen name="student-requests" options={{ title: 'طلبات الطلاب' }} />
           <Stack.Screen name="video-production" options={{ title: 'الإنتاج المرئي' }} />
           <Stack.Screen name="vp-plan" options={{ title: 'برنامج التصوير' }} />
+          <Stack.Screen name="vp-studio-manager" options={{ title: 'مدير الأستوديو' }} />
+          <Stack.Screen name="vp-editing" options={{ title: 'المونتاج' }} />
+          <Stack.Screen name="vp-recorder" options={{ title: 'تصوير جارٍ' }} />
           <Stack.Screen name="lecture-swaps" options={{ title: 'تبادل / إنابة المحاضرات' }} />
           <Stack.Screen name="attendance-locations" options={{ title: 'مواقع تحضير المحاضرات' }} />
           <Stack.Screen name="grades" options={{ title: 'نظام الدرجات', headerShown: false }} />

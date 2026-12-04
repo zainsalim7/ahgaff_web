@@ -25,9 +25,9 @@ MONEY_KEYS = ("items", "payments", "total_amount")
 BASE_STATUS = {"requested": "طلب حجز", "confirmed": "حجز مؤكد", "rejected": "مرفوض", "cancelled": "ملغى"}
 DEFAULT_STEPS = [
     {"key": "filmed", "name": "تم التصوير", "is_filming": True, "requires_link": False, "link_label": "", "notify": True},
+    {"key": "raw", "name": "تسليم الخام للمونتاج", "is_filming": False, "requires_link": False, "link_label": "", "notify": False},
     {"key": "editing", "name": "قيد المونتاج", "is_filming": False, "requires_link": False, "link_label": "", "notify": False},
-    {"key": "cloud", "name": "مرفوع للسحابة", "is_filming": False, "requires_link": True, "link_label": "رابط الملف على السحابة", "notify": False},
-    {"key": "published", "name": "منشور على المنصة", "is_filming": False, "requires_link": True, "link_label": "رابط المحاضرة على منصة التعليم", "notify": True},
+    {"key": "edited", "name": "أُنجز المونتاج", "is_filming": False, "requires_link": False, "link_label": "", "notify": True},
 ]
 
 

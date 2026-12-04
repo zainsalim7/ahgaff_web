@@ -167,6 +167,8 @@ class Permission:
     VP_STUDIO = "vp_studio"
     VP_PAYMENTS = "vp_payments"
     VP_MANAGE_PLAN = "vp_manage_plan"
+    VP_STUDIO_MANAGER = "vp_studio_manager"
+    VP_EDITOR = "vp_editor"
     MANAGE_LECTURE_SWAPS = "manage_lecture_swaps"      # 🔁 تبادل/إنابة المحاضرات بين الأساتذة
     USE_ASSISTANT = "use_assistant"  # 🤖 استخدام مرشد الأحقاف (المساعد الإرشادي)  # 📄 مراجعة أعذار غياب الطلاب والبت فيها (حسب مسار التوجيه)
 
@@ -442,6 +444,8 @@ ALL_PERMISSIONS = [
     {"key": Permission.VP_MANAGE_CONTRACTS, "label": "عقد عقود الإنتاج المرئي وتعميدها وقبول بنودها وإظهارها في تطبيق المدرس", "category": "الإنتاج المرئي"},
     {"key": Permission.VP_STUDIO, "label": "موظف الأستوديو: الحجوزات ومسيرة التسجيل والإنجاز (لا يطّلع على أي مبالغ)", "category": "الإنتاج المرئي"},
     {"key": Permission.VP_PAYMENTS, "label": "صرف مستحقات الإنتاج المرئي ومتابعة تأكيد الاستلام", "category": "الإنتاج المرئي"},
+    {"key": Permission.VP_STUDIO_MANAGER, "label": "مدير الأستوديو: لوحة اليوم، متابعة الإنجاز، ملاحظات للمدرس، التقييم الداخلي", "category": "الإنتاج المرئي"},
+    {"key": Permission.VP_EDITOR, "label": "موظف المونتاج: استلام الخام وسجلات الانقطاع وإنجاز المونتاج", "category": "الإنتاج المرئي"},
     {"key": Permission.VP_MANAGE_PLAN, "label": "إدارة برنامج التصوير (مسؤول الجدول / الإنتاج المرئي) — لا يطّلع على المبالغ", "category": "الإنتاج المرئي"},
     {"key": Permission.MANAGE_LECTURE_SWAPS, "label": "تبادل/إنابة المحاضرات بين الأساتذة", "category": "الحضور"},
     {"key": Permission.MANAGE_ENROLLMENTS, "label": "إدارة كاملة للتسجيل", "category": "التسجيل"},

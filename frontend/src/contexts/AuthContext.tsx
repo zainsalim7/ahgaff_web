@@ -115,6 +115,8 @@ export const PERMISSIONS = {
   VP_MANAGE_CONTRACTS: 'vp_manage_contracts',
   VP_STUDIO: 'vp_studio',
   VP_MANAGE_PLAN: 'vp_manage_plan',
+  VP_STUDIO_MANAGER: 'vp_studio_manager',
+  VP_EDITOR: 'vp_editor',
   VP_PAYMENTS: 'vp_payments',
   MANAGE_LECTURE_SWAPS: 'manage_lecture_swaps',
   USE_ASSISTANT: 'use_assistant',

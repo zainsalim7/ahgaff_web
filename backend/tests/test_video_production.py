@@ -13,7 +13,7 @@ VP = f"{BASE_URL}/api/video-production"
 TEACHER_RID = "698ad3da31ab437a06176e2a"
 TZ = timezone(timedelta(hours=3))
 S = {}  # shared state across ordered tests
-DEFAULT_KEYS = ["filmed", "editing", "cloud", "published"]
+DEFAULT_KEYS = ["filmed", "raw", "editing", "edited"]
 
 
 def _login(u, p):
@@ -87,7 +87,7 @@ class TestVideoProduction:
         assert st["max_part_minutes"] == 60
         base = _default_steps(st)
         assert [x["key"] for x in base] == DEFAULT_KEYS
-        assert base[0]["is_filming"] and base[2]["requires_link"] and base[3]["requires_link"]
+        assert base[0]["is_filming"] and not any(x["requires_link"] for x in base)
         put = lambda steps, h="admin": requests.put(f"{VP}/settings", json={**st, "pipeline_steps": steps}, headers=H[h])
         # validations
         r = put([{**base[0]}, {**base[1], "name": "  "}, base[2], base[3]])
@@ -174,18 +174,15 @@ class TestVideoProduction:
         assert _act(H, sid, "back").status_code == 200
         assert _get_s(H, sid)["status"] == "filmed"
         assert _act(H, sid, "advance", link="https://review.example/TEST2").status_code == 200
-        assert _act(H, sid, "advance").status_code == 200  # editing (no link)
+        assert _act(H, sid, "advance").status_code == 200  # raw (no link)
         assert _get_s(H, sid)["pct"] == 60.0
+        assert _act(H, sid, "advance").status_code == 200  # editing
         assert _act(H, sid, "stall", note="TEST stall").status_code == 200
         assert _get_s(H, sid)["stalled"]["stage"] == "editing"
-        assert _act(H, sid, "advance").status_code == 400  # cloud requires link
-        assert _act(H, sid, "advance", link="https://cloud.example/TEST").status_code == 200
+        assert _act(H, sid, "advance").status_code == 200  # edited (no link)
         s = _get_s(H, sid)
-        assert s["status"] == "cloud" and s["pct"] == 80.0 and s["stalled"] is None
-        assert _act(H, sid, "advance", link="https://lms.example/TEST").status_code == 200
-        s = _get_s(H, sid)
-        assert s["status"] == "published" and s["pct"] == 100.0
-        assert set(s["links"]) >= {ck, "cloud", "published"}
+        assert s["status"] == "edited" and s["pct"] == 100.0 and s["stalled"] is None
+        assert set(s["links"]) >= {ck}
         assert _act(H, sid, "advance", link="x").status_code == 400  # last step
         assert _act(H, sid, "stall", note="x").status_code == 400  # stall on last step
 

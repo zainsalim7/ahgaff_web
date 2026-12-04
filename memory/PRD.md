@@ -325,3 +325,9 @@
 - المدرس (اختياري): /my/sessions/{id}/details حتى details_done، /ready، الإلغاء الفوري يُشعر المسؤولين، /my/contracts/{id}/lecture-titles، /my/agenda لبطاقة الجدول اليومي.
 - الأستوديو: PUT /sessions/{id}/details (+done)، عمود وفلتر «البيانات». تذكير واحد اختياري بعد التصوير (vp_plan_settings.title_reminder، افتراضياً موقوف).
 - الواجهة: app/vp-plan.tsx + VpPlanEditor، زر في الإنتاج المرئي والجدول الأسبوعي والقائمة الجانبية. وثيقة تطبيق المعلم محدثة. iteration_227 (100%).
+
+## 2026-12-04 — مدير الأستوديو + المونتاج + سجل الانقطاعات
+- المسيرة الافتراضية: filmed → raw (تسليم الخام) → editing → edited؛ ترحيل لمرة واحدة (migrate_vp_pipeline_v2 في startup) فقط إن كانت المحفوظة هي القديمة؛ cloud/published ← edited (legacy_status محفوظ).
+- routes/vp_studio_ops.py + صلاحيتان: vp_studio_manager، vp_editor. البيانات الداخلية في vp_session_ops (rec/handoff/review/internal_note) — لا تصل للمدرس.
+- صفحات: /vp-studio-manager (لوحة اليوم، الإنجاز، المتأخرات 7 أيام، الإعدادات: الإرجاع 10ث، أسباب الانقطاع، ملاحظات جاهزة)، /vp-recorder?id= (تصوير جارٍ بالضغط + تعديل ±، ملفات متعددة، فرق البداية، يدوي، تسليم للمونتاج)، /vp-editing (استلمت/بدأت/أنجزت/إرجاع، CSV/EDL للعلامات). النقل في المسيرة يدوي.
+- ملاحظات للمدرس vp_studio_notes (تنبيه/فنية/شكر، موعد أو عقد، حذف ناعم، seen_at). وثيقة تطبيق المعلم محدثة.
