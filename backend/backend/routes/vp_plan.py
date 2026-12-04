@@ -141,8 +141,14 @@ async def _lectures_by_date(db, tid: str, dates: List[str]) -> dict:
 
 
 async def _check(db, c: dict, occ: List[dict], keep_ids: List[ObjectId]) -> List[dict]:
-    """يملأ conflict لكل موعد: محاضرة للمدرس / أستوديو محجوز / تصوير آخر للمدرس"""
+    """يملأ conflict لكل موعد: محاضرة للمدرس / أستوديو محجوز / تصوير آخر للمدرس.
+    الموعد المطابق لموعد من البرنامج نفسه بدأت مراحله (تم التصوير…) يُعدّ «منفَّذاً» — لا يتعارض مع نفسه ولا يُنشأ ثانية"""
     today = _now().date().isoformat()
+    fixed = await db.vp_sessions.find({"contract_id": str(c["_id"]), "source": "plan", "status": {"$nin": [*OPEN, "rejected", "cancelled"]}},
+                                      {"date": 1, "start": 1, "end": 1, "studio_id": 1}).to_list(2000)
+    for o in occ:
+        if not o["skipped"] and any(_same(x, o) for x in fixed):
+            o["past"], o["done"] = True, True
     live = [o for o in occ if not o["skipped"] and o["date"] >= today]
     lec = await _lectures_by_date(db, c["teacher_id"], list({o["date"] for o in live}))
     busy = list((await _flow(db)).busy)
@@ -153,7 +159,7 @@ async def _check(db, c: dict, occ: List[dict], keep_ids: List[ObjectId]) -> List
         if o["skipped"]:
             o["conflict"] = ""
             continue
-        if o["date"] < today:
+        if o["date"] < today or o.get("done"):
             o["conflict"], o["past"] = "", True
             continue
         hit = next((x for x in lec.get(o["date"], []) if x[0] < o["end"] and x[1] > o["start"]), None)

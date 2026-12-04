@@ -115,8 +115,9 @@ def studio_only(u) -> bool:
 
 
 async def my_studios(db, u) -> Optional[set]:
-    """عزل الأستوديوهات: موظف الأستوديو المُسنَد لأستوديوهات يرى أستوديوهاته فقط (+ الطلبات بلا أستوديو). None = الكل"""
-    if not studio_only(u):
+    """عزل الأستوديوهات: من أُسنِد لأستوديوهات يرى أستوديوهاته فقط (+ الطلبات بلا أستوديو) أياً كانت صلاحياته الأخرى،
+    عدا المدير العام ومدير الأستوديو والمونتاج. None = الكل"""
+    if u["role"] == UserRole.ADMIN or _p(u, Permission.VP_STUDIO_MANAGER) or _p(u, Permission.VP_EDITOR):
         return None
     ids = {s["id"] for s in (await _settings(db))["studios"] if u["id"] in (s.get("staff_ids") or [])}
     return ids or None

@@ -18,7 +18,9 @@ const Kpi = ({ l, v, c, on, active, testID }: any) => (
 
 const ContractsTab = ({ settings, canManage, openSession }: any) => {
   const [f, setF] = useState({ status: '', q: '' }); const [data, setData] = useState<any>({ items: [], kpis: {} });
-  const [edit, setEdit] = useState<any>(null); const [open, setOpen] = useState(''); const [err, setErr] = useState('');
+  const [edit, setEdit] = useState<any>(null); const [open, setOpen] = useState(''); const [err, setErr] = useState(''); const [pg, setPg] = useState(0);
+  useEffect(() => setPg(0), [f]);
+  const PER = 10; const pages = Math.max(1, Math.ceil(data.items.length / PER)); const shown = data.items.slice(pg * PER, pg * PER + PER);
   const load = useCallback(() => api.get(vp('/contracts'), { params: f }).then((r) => { setData(r.data); setErr(''); }).catch((e) => setErr(errOf(e))), [f]);
   useEffect(() => { const t = setTimeout(load, 250); return () => clearTimeout(t); }, [load]);
   const k = data.kpis;
@@ -40,7 +42,7 @@ const ContractsTab = ({ settings, canManage, openSession }: any) => {
         {data.items.length === 0 ? <Empty text="لا توجد عقود" /> : (
           <div style={{ overflowX: 'auto' }}><table style={{ width: '100%', borderCollapse: 'collapse' }}>
             <thead><tr>{['رقم العقد', 'المدرس', 'المقرر / القسم', 'المهلة', 'الإنجاز', ...(data.can_finance ? ['المستحق / المستلم'] : []), 'الحالة'].map((h) => <th key={h} style={th}>{h}</th>)}</tr></thead>
-            <tbody>{data.items.map((c: any) => { const p = c.progress; const late = c.status === 'issued' && p.days_left < 0; return (
+            <tbody>{shown.map((c: any) => { const p = c.progress; const late = c.status === 'issued' && p.days_left < 0; return (
               <tr key={c.id} onClick={() => setOpen(c.id)} style={{ cursor: 'pointer' }} data-testid={`vp-c-row-${c.id}`}>
                 <td style={{ ...td, fontWeight: 800 }}>{c.ref_no}</td><td style={td}>{c.teacher_name}</td>
                 <td style={td}>{c.course_name}<div style={{ fontSize: 10.5, color: '#64748b' }}>{c.department_name}</div></td>
@@ -49,7 +51,13 @@ const ContractsTab = ({ settings, canManage, openSession }: any) => {
                 {data.can_finance && <td style={td}>{money(p.accrued)}<div style={{ fontSize: 10.5, color: '#16a34a' }}>استلم {money(p.paid)}{p.pending ? ` · معلّق ${money(p.pending)}` : ''}</div></td>}
                 <td style={td}><Badge text={c.status_ar} color={C_COLOR[c.status]} />{c.app_collapsed && c.status === 'completed' && <div style={{ fontSize: 10.5, color: '#7c3aed', marginTop: 3 }} data-testid={`vp-c-collapsed-${c.id}`}>🙈 ملخص فقط في التطبيق</div>}</td>
               </tr>); })}</tbody>
-          </table></div>)}
+          </table>
+          {pages > 1 && <div style={{ display: 'flex', gap: 4, justifyContent: 'center', alignItems: 'center', marginTop: 10, flexWrap: 'wrap' }} data-testid="vp-c-pager">
+            <button disabled={pg === 0} onClick={() => setPg(pg - 1)} style={btn('#f1f5f9', { color: '#0f2440', opacity: pg === 0 ? 0.4 : 1, padding: '4px 10px' })} data-testid="vp-c-prev">السابق</button>
+            {Array.from({ length: pages }, (_, i) => <button key={i} onClick={() => setPg(i)} style={btn(i === pg ? '#0f2440' : '#f1f5f9', { color: i === pg ? '#fff' : '#0f2440', padding: '4px 10px', minWidth: 34 })} data-testid={`vp-c-page-${i + 1}`}>{i + 1}</button>)}
+            <button disabled={pg >= pages - 1} onClick={() => setPg(pg + 1)} style={btn('#f1f5f9', { color: '#0f2440', opacity: pg >= pages - 1 ? 0.4 : 1, padding: '4px 10px' })} data-testid="vp-c-next">التالي</button>
+            <span style={{ fontSize: 12, color: '#64748b', marginInlineStart: 8 }}>{data.items.length} عقد</span>
+          </div>}</div>)}
       </div>
       {edit && <Modal title={edit.id ? `تعديل العقد ${edit.ref_no}` : 'عقد إنتاج مرئي جديد'} onClose={() => setEdit(null)} width={900} testID="vp-c-form-modal" closeOnOverlay={false}>
         <ContractForm initial={edit.id ? edit : undefined} settings={settings} onDone={() => { setEdit(null); load(); }} /></Modal>}

@@ -59,10 +59,11 @@ def test_isolation(H):
     # موظف الأستوديو لا يعدّل الإعدادات؛ مدير الأستوديو يعدّلها
     assert requests.put(f"{VP}/settings", json=st, headers=U).status_code == 403
     assert any(x["id"] == uid for x in requests.get(f"{VP}/studio-staff", headers=M).json())
-    st["studios"][0]["staff_ids"] = [uid]
+    vid, V = _user(A, ["vp_studio", "vp_view", "vp_manage_plan"])
+    st["studios"][0]["staff_ids"] = [uid, vid]
     r = requests.put(f"{VP}/settings", json=st, headers=M)
     assert r.status_code == 200, r.text
-    assert requests.get(f"{VP}/settings", headers=A).json()["studios"][0]["staff_ids"] == [uid]
+    assert requests.get(f"{VP}/settings", headers=A).json()["studios"][0]["staff_ids"] == [uid, vid]
     # موظف الأستوديو يرى أستوديوهه فقط
     assert [x["id"] for x in requests.get(f"{VP}/settings", headers=U).json()["studios"]] == [s1]
     cid = requests.post(f"{VP}/contracts", json={"teacher_id": TRID, "course_name": "TEST_ISO", "weekly_hours": 2, "start_date": datetime.now().date().isoformat()}, headers=A).json()["id"]
@@ -76,6 +77,8 @@ def test_isolation(H):
     b = mk(s2, 2, "06:00", A).json()["id"]
     ids = [x["id"] for x in requests.get(f"{VP}/sessions", params={"date_from": d, "date_to": d}, headers=U).json()["items"]]
     assert a in ids and b not in ids
+    vids = [x["id"] for x in requests.get(f"{VP}/sessions", params={"date_from": d, "date_to": d}, headers=V).json()["items"]]
+    assert a in vids and b not in vids  # الإسناد يعزل حتى مع صلاحيات أخرى
     assert requests.get(f"{VP}/sessions/{b}", headers=U).status_code == 403
     assert requests.post(f"{VP}/sessions/{b}/action", json={"action": "confirm"}, headers=U).status_code == 403
     assert requests.get(f"{VP}/sessions/{b}/rec", headers=U).status_code == 404
@@ -161,3 +164,27 @@ def test_rec_lock_and_reshoot(H):
     assert requests.post(f"{VP}/sessions/{nid}/reshoot", json={"reason": "x", "studio_id": s1, "date": d, "start": "09:00"}, headers=A).status_code == 400
     # الحجز العادي للجزء نفسه ما زال ممنوعاً
     assert requests.post(f"{VP}/sessions", json={"contract_id": cid, "lecture_no": 1, "lecture_title": "TEST", "studio_id": s1, "date": d, "start": "10:00", "est_minutes": 30}, headers=A).status_code == 400
+
+
+def test_plan_with_filmed_sessions(H):
+    A, T = H["admin"], H["teacher"]
+    s1 = requests.get(f"{VP}/settings", headers=A).json()["studios"][0]["id"]
+    cid = requests.post(f"{VP}/contracts", json={"teacher_id": TRID, "course_name": "TEST_PLANFIX", "weekly_hours": 2, "start_date": datetime.now().date().isoformat()}, headers=A).json()["id"]
+    S["contracts"].append(cid)
+    requests.post(f"{VP}/contracts/{cid}/status", json={"action": "send"}, headers=A)
+    requests.post(f"{VP}/my/contracts/{cid}/accept", json=sig_payload(), headers=T)
+    d1 = (datetime.now(timezone(timedelta(hours=3))).date() + timedelta(days=930)).isoformat()
+    d2 = (datetime.now(timezone(timedelta(hours=3))).date() + timedelta(days=931)).isoformat()
+    plan = {"periods": [{"name": "", "date_from": d1, "date_to": d1, "slots": [], "singles": [{"date": d1, "start": "04:00", "minutes": 30, "studio_id": s1}]}]}
+    r = requests.put(f"{VP}/contracts/{cid}/plan", json=plan, headers=A)
+    assert r.status_code == 200 and r.json()["created"] == 1, r.text
+    sid = requests.get(f"{VP}/contracts/{cid}/plan", headers=A).json()["sessions"][0]["id"]
+    requests.post(f"{VP}/sessions/{sid}/action", json={"action": "advance", "actual_minutes": 30}, headers=A)
+    plan = requests.get(f"{VP}/contracts/{cid}/plan", headers=A).json()["plan"]
+    pv = requests.post(f"{VP}/contracts/{cid}/plan/preview", json=plan, headers=A).json()
+    assert pv["summary"]["conflicts"] == 0 and pv["items"][0]["done"], pv
+    plan["periods"].append({"name": "مفردة", "date_from": d2, "date_to": d2, "slots": [], "singles": [{"date": d2, "start": "04:00", "minutes": 30, "studio_id": s1}]})
+    r = requests.put(f"{VP}/contracts/{cid}/plan", json=plan, headers=A)
+    assert r.status_code == 200 and r.json()["created"] == 1, r.text
+    g = requests.get(f"{VP}/contracts/{cid}/plan", headers=A).json()
+    assert len(g["plan"]["periods"]) == 2 and len([s for s in g["sessions"] if s["status"] != "cancelled"]) == 2

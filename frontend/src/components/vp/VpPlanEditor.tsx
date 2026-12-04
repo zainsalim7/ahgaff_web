@@ -87,7 +87,7 @@ export const VpPlanEditor = ({ cid, settings, onSaved }: { cid: string; settings
           <tbody>{pv.items.map((o: any, k: number) => (
             <tr key={k} style={{ background: o.conflict ? '#fef2f2' : o.skipped || o.past ? '#f8fafc' : undefined }} data-testid={`vp-pl-occ-${k}`}>
               <td style={td}>{o.date}</td><td style={td}>{o.weekday_ar}</td><td style={td} dir="ltr">{o.start}–{o.end}</td><td style={td}>{o.studio_name}</td>
-              <td style={{ ...td, color: o.conflict ? '#b91c1c' : '#475569', fontWeight: o.conflict ? 800 : 500 }}>{o.past ? 'مضى (لا يُنشأ)' : o.skipped ? 'مستبعد' : o.conflict || '✓'}</td>
+              <td style={{ ...td, color: o.conflict ? '#b91c1c' : '#475569', fontWeight: o.conflict ? 800 : 500 }}>{o.done ? '✓ منفَّذ (بدأت مراحله)' : o.past ? 'مضى (لا يُنشأ)' : o.skipped ? 'مستبعد' : o.conflict || '✓'}</td>
               <td style={td}>{!o.past && <button onClick={() => toggleSkip(o)} style={btn('#f1f5f9', { color: '#0f2440', padding: '3px 10px' })} data-testid={`vp-pl-skip-${k}`}>{o.skipped ? 'إرجاع' : 'استبعاد'}</button>}</td>
             </tr>))}</tbody>
         </table></div>
