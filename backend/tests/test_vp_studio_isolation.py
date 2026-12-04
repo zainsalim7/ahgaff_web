@@ -137,6 +137,7 @@ def test_rec_lock_and_reshoot(H):
     assert requests.post(f"{VP}/sessions/{sid}/rec/end", headers=A).status_code == 400
     g = requests.get(f"{VP}/sessions/{sid}/rec", headers=A).json()
     assert g["lock"]["recording"] and not g["lock"]["editing"] and g["rec"]["ended_at"]
+    assert requests.get(f"{VP}/sessions/{sid}", headers=A).json()["rec_ended"] is True
     assert requests.put(f"{VP}/sessions/{sid}/rec", json={"files": [{"no": 1, "events": [{**ev, "at": 8}]}]}, headers=A).status_code == 200
     assert requests.get(f"{VP}/sessions/{sid}/rec", headers=A).json()["rec"]["ended_at"]  # التصحيح لا يفتح القفل
     # إعادة التصوير قبل التصوير مرفوضة

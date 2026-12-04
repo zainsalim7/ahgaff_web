@@ -1,0 +1,27 @@
+{
+  "summary": "Frontend-only E2E (admin, desktop 1920x1080) of VP recording lock + reshoot. Test data created via API (contract VC-2026-0171 TEST_UI_RECLOCK, teacher 222222 accepted with sig_payload, session VS-2026-00178 confirmed TODAY 22:00 studio 0). Every requested check passed. Today strip showed the session with the vp-s-rec button. Recorder: start/cut/resume/mark/stop worked; the confirm dialog appeared and was accepted; vp-rec-msg said 'انتهى التصوير — راجع السجل ثم سلّمه للمونتاج'; vp-rec-locked showed 'انتهى التصوير — يمكن تصحيح السجل...'; vp-rec-start stayed hidden after reload. The at/del/manual/handoff controls were still present, and edits to the note and 'at' time were still there after reload. After vp-sd-next -> تم التصوير the vp-s-rec button was gone and vp-sd-recorder read '📋 سجل الانقطاعات وتسليم المونتاج'. After handoff: lock text 'سُلِّم للمونتاج — السجل مقفل'; no del/at inputs/manual/handoff; note and offset inputs disabled; CSV/EDL visible and the CSV download worked. Reshoot: form fields present; an empty reason gave vp-sd-error 'سبب إعادة التصوير مطلوب'; reason + 2029-03-14 08:00 created VS-2026-00179. The original's vp-sd-reshoot-info lists the new ref. The new session's details show 'موعد إعادة تصوير لـ VS-2026-00178' and no vp-sd-reshoot-open. Its recorder shows vp-rec-reshoot and the start button. All created data was cleaned up by id.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "video-production.tsx REC_OK / SessionDetail vp-sd-recorder", "issue": "After '⏹ إنهاء' (rec.ended_at set) the session is still 'confirmed' until it is advanced. Until then the list and today strip still show the '🎥 تصوير جارٍ' button (vp-s-rec-{id}), and vp-sd-recorder still reads '🎥 تصوير جارٍ / ...', even though recording is locked. REC_OK only checks status==='confirmed'. Suggestion: also hide the button or change its label when the session's recording has ended (expose ended_at in the list). The user said 'shows only for confirmed sessions not yet filmed', so check which behaviour is intended.", "selector": "[data-testid^=vp-s-rec-], [data-testid=vp-sd-recorder]", "priority": "LOW"},
+      {"component": "vp-recorder page title", "issue": "The page title stays '🎥 تصوير جارٍ' even when locked (ended or handed off). Consider a view-only title such as '📋 سجل الانقطاعات' when lock.recording is true.", "selector": "[data-testid=vp-rec-page]", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/ui_setup_rec_lock.py"],
+  "action_items": [
+    "Optional: hide or relabel the vp-s-rec button and the vp-sd-recorder label once rec.ended_at is set while status is still confirmed",
+    "Optional: switch the recorder title to a view-only label when locked"
+  ],
+  "critical_code_review_comments": [
+    "SessionDetail: canRe = vp_studio || vp_studio_manager, but the recorder link and the action panel need vp_studio only. That matches the spec (manager can create a reshoot). The original session still shows vp-sd-reshoot-open after a reshoot exists, so more than one reshoot is allowed. Looks intended.",
+    "Recording handoff from the recorder does not advance the pipeline status; the session stayed 'تم التصوير'. This is not a regression, just noted."
+  ],
+  "updated_files": ["/app/backend/tests/ui_setup_rec_lock.py (new helper for UI test data setup/cleanup)"],
+  "success_rate": {"backend": "N/A (skipped as requested)", "frontend": "100% (all 5 requested flows passed)"},
+  "seed_data_creation": "Created contract 6b1322e67dbe274673b17b8e plus sessions 6b1322e67dbe274673b17b97 and 6b1323a77dbe274673b17baa (reshoot), with their vp_session_ops and notifications. All deleted by id. Teacher flags and first-party settings were restored by the setup script.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Login via localStorage: POST /api/auth/login then set 'token' and 'user'. Setup helper: python backend/tests/ui_setup_rec_lock.py setup (needs REACT_APP_BACKEND_URL, MONGO_URL, DB_NAME env); cleanup with 'cleanup <cid>'. The helper's cleanup does not remove vp_session_ops; delete those by session id."
+}

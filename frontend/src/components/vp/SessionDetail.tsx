@@ -69,7 +69,7 @@ export const SessionDetail = ({ id, settings, onChanged }: { id: string; setting
         {s.reshoot_of_ref && <div>🔁 موعد إعادة تصوير لـ <b>{s.reshoot_of_ref}</b> — السبب: {s.reshoot_reason}</div>}
         {(s.reshoots || []).map((r: any) => <div key={r.id}>🔁 أُعيد تصويره في <b>{r.ref_no}</b> ({r.at?.slice(0, 10)}) — {r.reason}</div>)}</div>}
       {can && !['rejected', 'cancelled'].includes(s.status) && <div style={{ ...card, display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-        <a href={`/vp-recorder?id=${id}`} style={{ ...btn('#16a34a'), textDecoration: 'none' }} data-testid="vp-sd-recorder">{s.status === 'confirmed' ? '🎥 تصوير جارٍ / سجل الانقطاعات وتسليم المونتاج' : '📋 سجل الانقطاعات وتسليم المونتاج'}</a></div>}
+        <a href={`/vp-recorder?id=${id}`} style={{ ...btn('#16a34a'), textDecoration: 'none' }} data-testid="vp-sd-recorder">{s.status === 'confirmed' && !s.rec_ended ? '🎥 تصوير جارٍ / سجل الانقطاعات وتسليم المونتاج' : '📋 سجل الانقطاعات وتسليم المونتاج'}</a></div>}
       {canRe && inSteps && !s.reshoot_of && <div style={{ ...card, display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'flex-end' }} data-testid="vp-sd-reshoot">
         {!rs ? <button onClick={() => setRs({ reason: '', studio_id: s.studio_id || '', date: '', start: '', est_minutes: s.est_minutes })} style={btn('#7c3aed')} data-testid="vp-sd-reshoot-open">🔁 إعادة تصوير (موعد جديد)</button> : <>
           <div style={{ flex: 2, minWidth: 200 }}><span style={lbl}>السبب (إلزامي)</span><input style={inp} value={rs.reason} onChange={(e) => setRs({ ...rs, reason: e.target.value })} data-testid="vp-sd-rs-reason" /></div>

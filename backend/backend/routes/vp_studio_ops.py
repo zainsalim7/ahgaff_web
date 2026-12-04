@@ -278,7 +278,7 @@ async def end_rec(sid: str, u: dict = Depends(get_current_user)):
     if _lock(s, await _ops(db, sid))["recording"]:
         raise HTTPException(status_code=400, detail="التسجيل مقفل لهذا الموعد")
     await db.vp_session_ops.update_one({"_id": sid}, {"$set": {"rec.ended_at": _now().isoformat(), "rec.ended_by": u.get("full_name", "")}}, upsert=True)
-    await db.vp_sessions.update_one({"_id": s["_id"]}, {"$push": {"history": _hist("إنهاء التصوير (قفل التسجيل)", u)}})
+    await db.vp_sessions.update_one({"_id": s["_id"]}, {"$set": {"rec_ended": True}, "$push": {"history": _hist("إنهاء التصوير (قفل التسجيل)", u)}})
     return {"ok": True}
 
 

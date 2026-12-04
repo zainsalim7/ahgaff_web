@@ -52,7 +52,7 @@ export default function VpRecorder() {
   const dl = async (f: string) => { const r = await api.get(vp(`/sessions/${id}/markers`), { params: { fmt: f }, responseType: 'blob' }); const { downloadBlob } = await import('../src/utils/exportName'); const { serverName } = await import('../src/components/vp/vpUi'); downloadBlob(r.data, serverName(r, `markers.${f}`), f === 'csv' ? 'text/csv' : 'text/plain'); };
   const s = d?.session; const lk = d?.lock || {}; const ro = !!lk.editing;
   return (
-    <CorrPage title="🎥 تصوير جارٍ" subtitle={s ? `${s.teacher_name} · ${s.course_name} · م${s.lecture_no} ${s.lecture_title || ''} · ${s.date} ${s.start}` : ''} testID="vp-rec-page" hideNav loading={!d && !msg}>
+    <CorrPage title={d?.lock?.recording ? '📋 سجل الانقطاعات' : '🎥 تصوير جارٍ'} subtitle={s ? `${s.teacher_name} · ${s.course_name} · م${s.lecture_no} ${s.lecture_title || ''} · ${s.date} ${s.start}` : ''} testID="vp-rec-page" hideNav loading={!d && !msg}>
       {msg && <div style={{ ...card, color: msg.ok ? '#166534' : '#b91c1c', fontWeight: 700 }} data-testid="vp-rec-msg">{msg.t}</div>}
       {d && <div style={{ direction: 'rtl' }}>
         <div style={{ ...card, textAlign: 'center' }}>
