@@ -13,10 +13,10 @@ const Log = ({ sid }: { sid: string }) => {
   if (!r) return <div style={{ color: '#94a3b8' }}>…</div>;
   const off = r.offset || 0; const rows = (r.files || []).flatMap((f: any) => (f.events || []).map((e: any) => ({ ...e, no: f.no })));
   if (!rows.length) return <div style={{ color: '#94a3b8', fontSize: 12 }}>لا توجد انقطاعات مسجلة</div>;
-  return <table style={{ width: '100%', borderCollapse: 'collapse' }}><tbody>{rows.map((e: any) => (
+  return <div style={{ overflowX: 'auto' }}><table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 560 }}><thead><tr>{['الملف', 'النوع', 'من → إلى', 'وقت الضغط', 'السبب', 'ملاحظة'].map((h) => <th key={h} style={th}>{h}</th>)}</tr></thead><tbody>{rows.map((e: any) => (
     <tr key={e.id}><td style={td}>ملف {e.no}</td><td style={td}>{e.type === 'cut' ? '⏸ انقطاع' : '📍 علامة'}</td>
       <td style={{ ...td, direction: 'ltr', fontWeight: 800 }}>{e.type === 'cut' ? `${fmt(e.at + off)} → ${fmt(e.end == null ? null : e.end + off)}` : fmt(e.at + off)}</td>
-      <td style={{ ...td, fontSize: 11, color: '#94a3b8', direction: 'ltr' }}>ضُغط {fmt(e.press + off)}</td><td style={td}>{e.reason}</td><td style={td}>{e.note}</td></tr>))}</tbody></table>;
+      <td style={{ ...td, fontSize: 11, color: '#94a3b8', direction: 'ltr' }}>ضُغط {fmt(e.press + off)}</td><td style={td}>{e.reason}</td><td style={td}>{e.note}</td></tr>))}</tbody></table></div>;
 };
 
 /** 🎞️ المونتاج — الوارد من الأستوديو مع الرابط والملاحظات وسجل الانقطاعات */

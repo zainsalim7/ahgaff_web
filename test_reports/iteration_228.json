@@ -1,0 +1,41 @@
+{
+  "summary": "Frontend-only E2E test of VP Studio Manager (/vp-studio-manager), Recorder (/vp-recorder) and Editing (/vp-editing) as admin, using a TEST_UI_OPS contract and 2 sessions set up through the API. All requested flows passed: the board row shows under its studio; the notes modal works (choose kind alert, template prefills, send lists the note as 'لم يطّلع', delete with confirm removes it, after the teacher marks a note seen it shows 'اطّلع <time>', the contract-level notes modal from Progress has only the contract scope); the internal rating 'redo' with reason and note saves, the button shows 'يحتاج إعادة تصوير', reopening prefills, and the teacher APIs do not expose the review or internal note; 'بدأ التصوير' opens /vp-recorder?id=. Recorder: clock runs; a cut pressed at 00:16 is logged at 00:06 (10s rewind); -5 gives 00:01; reason chip, resume, mark, +5 and new file work (clock resets to 0, file 2); stop closes the open cut; editing a time to 00:03 on blur persists; manual row added; note and offset persist after reload; CSV downloads with an Arabic filename and correct offset times. Board 'تم التصوير' prompt (default est 30, entered 25) sets status تم التصوير and the button becomes 'السجل (4)'. Handoff rejects an ftp link with an error message, and a valid handoff shows success in vp-rec-msg. Editing: the row shows 'سُلِّم للمونتاج', files 2, note, the 'تسليم مباشر (بلا رابط)' label, and the log with offset-adjusted times; CSV and EDL download; receive → start → done update the badge (استلمه المونتاج → قيد المونتاج → أُنجز المونتاج); all filters are correct. Return flow on session 2 (prompt reason) gives status أُعيد للأستوديو with the reason shown, and the returned filter works; the cloud link href renders. Progress row counts and % are correct (0.8h of 21.33 = 4%) and search works. Delays tab renders. Settings rewind 10 → 12 saved, the recorder hint shows 12, it persists after reload, and it was restored to 10. Regression: /video-production and the studio tab load, SessionDetail shows vp-sd-recorder (href /vp-recorder?id=) and it navigates. Mobile 390px recorder checked.",
+  "backend_issues": {"critical": [], "minor": [
+    {"endpoint": "DELETE /api/video-production/studio/notes/{nid}", "issue": "Deleting a studio note does not remove the teacher notification created for it. The notification text stays in the teacher's notifications even though the confirm says 'تختفي من تطبيق المدرس'."}
+  ]},
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "vp-recorder handoff 'عدد الملفات'", "issue": "ho.files_count starts at 1, so `ho.files_count || files.length` always shows 1 even when the recorder has 2+ files. The user must correct it by hand or the wrong count is sent.", "selector": "[data-testid=vp-rec-ho-files]", "priority": "MEDIUM"},
+      {"component": "vp-recorder", "issue": "After a reload or stop, pressing 'بدء التسجيل' restarts the clock at 00:00 and keeps appending to the last file (cur = last file). New events can overlap the earlier times of the same file. Consider automatically starting a new file, or asking the user.", "selector": "[data-testid=vp-rec-start]", "priority": "LOW"},
+      {"component": "vp-recorder handoff badge", "issue": "The 'سبق التسليم · status' badge does not refresh after a successful handoff (d is not reloaded). It only appears after a page reload.", "selector": "[data-testid=vp-rec-handoff]", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "vp-recorder mobile (390px)", "issues": ["The log table overflows horizontally and the السبب/ملاحظة/حذف columns are cut off. Wrap it in overflow-x:auto."]},
+      {"screen": "vp-editing log", "issues": ["The expanded interruption log table has no header row (file/type/from→to/pressed/reason/note)."]},
+      {"screen": "SessionDetail", "issues": ["The pipeline button '← تسليم الخام للمونتاج' (manual stage advance) has almost the same label as the recorder handoff. Users may think it sends the handoff to editing."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/ui_ops_setup.py"],
+  "action_items": [
+    "vp-recorder: default the handoff files_count to files.length (e.g., init ho.files_count = 0, or set it when the files load)",
+    "vp-recorder: reload d (or set d.handoff) after a successful handoff",
+    "vp-recorder: on start after stop/reload, start a new file (or warn) to avoid overlapping timestamps",
+    "Make the recorder log table scroll horizontally on mobile",
+    "Optional: delete or mark the teacher notification when a studio note is deleted"
+  ],
+  "critical_code_review_comments": [
+    "vp-studio-manager Board: `today = new Date().toISOString().slice(0,10)` is a UTC date, while d.date is server-local (+03). Between 00:00 and 03:00 local time the stale highlighting ('مضى وقته') is disabled or wrong. Use a local date string.",
+    "vp-recorder mutate/setF use the `files` value from render. Very fast successive presses (cut, then adjust within the same frame) could overwrite each other. Prefer functional setFiles(prev => ...).",
+    "vp-recorder persist is debounced by 400ms with no flush on unmount. Navigating away right after a press can lose the last event.",
+    "vp-sm Settings save has no try/catch. A backend error is unhandled and no error message is shown.",
+    "The template button data-testid uses the raw Arabic template text (vp-sm-n-tpl-<text>), which is fragile for tests.",
+    "Visiting deep links such as /vp-studio-manager directly returns HTTP 404 from the static host before the SPA renders (a console 404 error). The page still works; this appears to be pre-existing Expo web routing behaviour."
+  ],
+  "updated_files": ["/app/backend/tests/ui_ops_setup.py"],
+  "success_rate": {"backend": "N/A (frontend only)", "frontend": "100% of requested flows passed; 3 minor UI bugs"},
+  "seed_data_creation": "Created contract TEST_UI_OPS (VC-2026-0118, id 6b12d595e2fb124b66f9cd1b) with sessions 6b12d595e2fb124b66f9cd23 and 6b12d6d7e2fb124b66f9cd43. Cleanup done: contract, sessions, vp_session_ops, vp_studio_notes and the 5 notifications this run created were deleted by id. Teacher flags restored and ops rewind_sec restored to 10. First-party signature/stamp already existed, so they were unchanged.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "To set up data, run `python3 backend/tests/ui_ops_setup.py` with backend/.env and frontend/.env exported; it writes /tmp/ui_ops_state.json. Run it with `cleanup` to remove the data (also delete the notifications created for notes and contract events by id). To log in, fill the first two inputs and click the text 'تسجيل الدخول'. Close modals with the '✕' text inside the modal (there is no close testid). Expo keeps earlier screens hidden in the DOM, so use page.goto rather than clicking testids that also exist on hidden previous screens. Teacher-app UI for studio notes was checked only through the API (/my/studio-notes, /seen), not in the UI."
+}

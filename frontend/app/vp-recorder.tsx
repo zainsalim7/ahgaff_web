@@ -22,7 +22,8 @@ export default function VpRecorder() {
   const [d, setD] = useState<any>(null); const [files, setFiles] = useState<File[]>([{ no: 1, events: [] }]); const [offset, setOffset] = useState(0);
   const [cur, setCur] = useState(0); const [run, setRun] = useState(false); const [t0, setT0] = useState(0); const [now, setNow] = useState(Date.now());
   const [openCut, setOpenCut] = useState(''); const [last, setLast] = useState(''); const [msg, setMsg] = useState<{ ok: boolean; t: string } | null>(null);
-  const [ho, setHo] = useState({ link: '', files_count: 1, note: '' }); const saveT = useRef<any>(null);
+  const [ho, setHo] = useState({ link: '', files_count: 0, note: '' }); const saveT = useRef<any>(null);
+  const reload = () => api.get(vp(`/sessions/${id}/rec`)).then((r) => setD(r.data)).catch(() => {});
   useEffect(() => { api.get(vp(`/sessions/${id}/rec`)).then((r) => { setD(r.data); setFiles(r.data.rec.files?.length ? r.data.rec.files : [{ no: 1, events: [] }]); setOffset(r.data.rec.offset || 0); setCur(Math.max(0, (r.data.rec.files?.length || 1) - 1)); }).catch((e) => setMsg({ ok: false, t: errOf(e) })); }, [id]);
   useEffect(() => { if (!run) return; const t = setInterval(() => setNow(Date.now()), 250); return () => clearInterval(t); }, [run]);
   const el = run ? (now - t0) / 1000 : 0; const rw = d?.settings?.rewind_sec ?? 10;
@@ -30,7 +31,10 @@ export default function VpRecorder() {
   const setF = (fs: File[]) => { setFiles(fs); persist(fs); };
   const mutate = (fi: number, fn: (evs: Ev[]) => Ev[]) => setF(files.map((f, i) => (i === fi ? { ...f, events: fn(f.events) } : f)));
   const e0 = () => (Date.now() - t0) / 1000;
-  const start = () => { setT0(Date.now()); setNow(Date.now()); setRun(true); setMsg(null); };
+  const start = () => {
+    if (files[cur]?.events.length) { const fs = [...files, { no: files.length + 1, events: [] }]; setF(fs); setCur(fs.length - 1); setLast(''); }
+    setT0(Date.now()); setNow(Date.now()); setRun(true); setMsg(null);
+  };
   const cut = () => { const p = e0(); const ev: Ev = { id: uid(), type: 'cut', press: p, at: Math.max(0, p - rw), end: null, reason: '', note: '' }; mutate(cur, (x) => [...x, ev]); setOpenCut(ev.id); setLast(ev.id); };
   const resume = () => { const p = e0(); mutate(cur, (x) => x.map((e) => (e.id === openCut ? { ...e, end: Math.max(e.at, p) } : e))); setOpenCut(''); };
   const mark = () => { const p = e0(); const ev: Ev = { id: uid(), type: 'mark', press: p, at: Math.max(0, p - rw), end: null, reason: '', note: '' }; mutate(cur, (x) => [...x, ev]); setLast(ev.id); };
@@ -40,7 +44,7 @@ export default function VpRecorder() {
   const adjust = (delta: number) => mutate(cur, (x) => x.map((e) => (e.id === last ? { ...e, at: Math.max(0, e.at + delta) } : e)));
   const setReason = (r: string) => mutate(cur, (x) => x.map((e) => (e.id === last ? { ...e, reason: e.reason === r ? '' : r } : e)));
   const lastEv = files[cur]?.events.find((e) => e.id === last);
-  const handoff = async () => { try { await api.post(vp(`/sessions/${id}/handoff`), { ...ho, files_count: ho.files_count || files.length }); setMsg({ ok: true, t: 'تم التسليم للمونتاج مع سجل الانقطاعات' }); } catch (e) { setMsg({ ok: false, t: errOf(e) }); } };
+  const handoff = async () => { try { await api.post(vp(`/sessions/${id}/handoff`), { ...ho, files_count: ho.files_count || files.length }); setMsg({ ok: true, t: 'تم التسليم للمونتاج مع سجل الانقطاعات' }); reload(); } catch (e) { setMsg({ ok: false, t: errOf(e) }); } };
   const dl = async (f: string) => { const r = await api.get(vp(`/sessions/${id}/markers`), { params: { fmt: f }, responseType: 'blob' }); const { downloadBlob } = await import('../src/utils/exportName'); const { serverName } = await import('../src/components/vp/vpUi'); downloadBlob(r.data, serverName(r, `markers.${f}`), f === 'csv' ? 'text/csv' : 'text/plain'); };
   const s = d?.session;
   return (
@@ -71,14 +75,14 @@ export default function VpRecorder() {
             <span style={lbl}>فرق البداية (ث)</span><input type="number" style={{ ...inp, width: 80 }} value={offset} onChange={(e) => { const o = +e.target.value || 0; setOffset(o); persist(files, o); }} data-testid="vp-rec-offset" />
             <button onClick={() => mutate(cur, (x) => [...x, { id: uid(), type: 'cut', press: 0, at: 0, end: 0, reason: '', note: '' }])} style={btn('#eef2ff', { color: '#3730a3' })} data-testid="vp-rec-manual">+ يدوي</button>
             <button onClick={() => dl('csv')} style={btn('#475569')} data-testid="vp-rec-csv">CSV</button><button onClick={() => dl('edl')} style={btn('#475569')} data-testid="vp-rec-edl">EDL</button></div>
-          <table style={{ width: '100%', borderCollapse: 'collapse' }}><thead><tr>{['الملف', 'النوع', 'من', 'إلى', 'السبب', 'ملاحظة', ''].map((h) => <th key={h} style={th}>{h}</th>)}</tr></thead>
+          <div style={{ overflowX: 'auto' }}><table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 640 }}><thead><tr>{['الملف', 'النوع', 'من', 'إلى', 'السبب', 'ملاحظة', ''].map((h) => <th key={h} style={th}>{h}</th>)}</tr></thead>
             <tbody>{files.flatMap((f, fi) => f.events.map((e) => (
               <tr key={e.id} data-testid={`vp-rec-ev-${e.id}`}><td style={td}>{f.no}</td><td style={td}>{e.type === 'cut' ? '⏸ انقطاع' : '📍 علامة'}</td>
                 <td style={td}><TimeInput v={e.at} onSet={(x) => x != null && mutate(fi, (l) => l.map((y) => (y.id === e.id ? { ...y, at: x } : y)))} testID={`vp-rec-at-${e.id}`} /></td>
                 <td style={td}>{e.type === 'cut' ? <TimeInput v={e.end} onSet={(x) => mutate(fi, (l) => l.map((y) => (y.id === e.id ? { ...y, end: x } : y)))} testID={`vp-rec-end-${e.id}`} /> : '—'}</td>
                 <td style={td}>{e.reason || '—'}</td>
                 <td style={td}><input style={{ ...inp, width: 160 }} defaultValue={e.note} onBlur={(ev) => mutate(fi, (l) => l.map((y) => (y.id === e.id ? { ...y, note: ev.target.value } : y)))} data-testid={`vp-rec-note-${e.id}`} /></td>
-                <td style={td}><button onClick={() => mutate(fi, (l) => l.filter((y) => y.id !== e.id))} style={btn('#fee2e2', { color: '#b91c1c', padding: '3px 8px' })} data-testid={`vp-rec-del-${e.id}`}>حذف</button></td></tr>)))}</tbody></table>
+                <td style={td}><button onClick={() => mutate(fi, (l) => l.filter((y) => y.id !== e.id))} style={btn('#fee2e2', { color: '#b91c1c', padding: '3px 8px' })} data-testid={`vp-rec-del-${e.id}`}>حذف</button></td></tr>)))}</tbody></table></div>
         </div>
         <div style={{ ...card, display: 'flex', gap: 8, alignItems: 'flex-end', flexWrap: 'wrap' }} data-testid="vp-rec-handoff">
           <b style={{ width: '100%' }}>تسليم للمونتاج {d.handoff && <Badge text={`سبق التسليم · ${d.handoff.status}`} color="#0891b2" />}</b>
