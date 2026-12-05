@@ -1,0 +1,33 @@
+{
+  "summary": "Frontend E2E test of /video-production (admin, desktop 1920x1080). Since the DB had 0 contracts, I created 15 TEST_UI234 contracts through the API: 2 draft, 10 sent, 1 teacher_accepted, 2 issued (one past its deadline). One issued contract also got an accepted 'spec' item (50,000) and a pending payment (1,000). Results: (1) Contracts tab: there is no vp-kpi-accrued or vp-kpi-paid, and the table header is رقم العقد/المدرس/المقرر/المهلة/الإنجاز/الحالة with no amounts. vp-kpi-pending is highlighted on first load: 11 rows (sent + teacher_accepted only), and the pager reads '1 2 · 11 عقد' (page 2 has 1 row). active shows 2 issued rows and no pager. late shows 1 row. stalled shows 0 rows with the empty hint. all shows 15 rows with pager '15 عقد'. Clicking an active KPI again goes back to all. Search and the status select work together with the KPI filter. PASS. (2) Statement tab is visible to admin. It shows 2 live rows plus vp-st-total (900,000 / 50,000 / 0 / 1,000 / 49,000), and the sums are correct. The vp-st-status options are live/issued/completed/all (all = 15 rows). vp-st-search filters, and a no-match search shows the empty state. vp-st-csv downloads a UTF-8 CSV with a totals line. vp-st-pdf-{id} downloads a PDF, with no vp-st-error and no page errors. PASS. (3) A TEST_vpview_* employee with only custom_permissions ['vp_view'] sees only the contracts and studio tabs: no vp-tab-statement and no money KPIs. PASS. The user was deleted afterwards (checked in the DB, count 0). (4) Settings: + أستوديو with a blank row then save shows 'اسم الأستوديو مطلوب — اكتب الاسم أو احذف السطر الفارغ'. Saving the name 'TEST_أستوديو' shows 'تم الحفظ' and it persists after reload. Renaming to 'TEST_أستوديو معدل' persists after reload. ✕ حذف (confirm accepted) then save shows 'تم الحفظ' and the row is gone after reload. The final studios list matches the original exactly (أستوديو 1, أستوديو 2). PASS. All requested checks passed.",
+  "backend_issues": {"critical": [], "minor": [
+    {"endpoint": "GET /api/video-production/contracts, GET /contracts/{id}", "issue": "_fin() returns True for vp_view and vp_manage_contracts as well as vp_payments, so a vp_view-only user still gets can_finance=true, kpis.accrued/paid and progress.total/accrued/paid/balance in the API response. Only the UI tab is hidden. If the amounts are meant only for admin/vp_payments, _fin should be narrowed (or the UI rule canStmt should match _fin)."}
+  ]},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Contracts tab", "issues": [
+        "The contract detail modal (opened from a row in the contracts tab) still shows the money section to admin and to vp_view users: إجمالي العقد, items amount/accrued, المستحق/المستلم/المتبقي للصرف, payments. Check whether the user's 'no money on the contracts tab' also covers this modal.",
+        "The KPI group filter and the status <select> stack: with the default 'pending' KPI active, choosing status=مسودة gives an empty list while 'كل العقود' shows 2. The hint explains it, but drafts are hidden on first open. Consider clearing grp when a status is picked."
+      ]},
+      {"screen": "Statement tab", "issues": ["There is no 'terminated' (ملغى) option in vp-st-status, although terminated contracts can carry payments. They only show under 'كل العقود', which also adds draft/sent contract values to the قيمة العقد total."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/vp_ui_setup_234.py"],
+  "action_items": [
+    "Optional: decide whether vp_view users should get money fields from the API (_fin). Today only the UI hides the statement tab.",
+    "Optional: decide whether the contract detail modal should hide the money section for users who are not admin/vp_payments.",
+    "Optional: reset the KPI filter when the status dropdown changes, and add a terminated option to the statement status filter."
+  ],
+  "critical_code_review_comments": [
+    "video-production.tsx: canStmt (admin || vp_payments) does not match backend _fin (vp_view || vp_manage_contracts || vp_payments). The UI and API finance rules are different.",
+    "VpSettings: the React key for new studio rows is the index (s.id || i). After deleting an unsaved row, inputs can be reused with stale state. This is minor and the save path is correct."
+  ],
+  "updated_files": ["/app/backend/tests/vp_ui_setup_234.py"],
+  "success_rate": {"backend": "N/A (frontend only)", "frontend": "100%"},
+  "seed_data_creation": "15 TEST_UI234 contracts (teacher 222222), 1 TEST_vpview user, and 1 temporary TEST_أستوديو studio. All were removed by id: contracts via vp_ui_setup_234.py cleanup, the user via DELETE /api/users/{id}, the studio via the UI delete + save. The first-party signature/stamp IDs already existed and were left unchanged.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Login by injecting localStorage token/user from POST /api/auth/login. To get contracts in every status: run 'python3 backend/tests/vp_ui_setup_234.py setup' with MONGO_URL/DB_NAME/REACT_APP_BACKEND_URL exported, and 'cleanup' afterwards (ids are stored in /tmp/vp234_ids.json). Real studios: أستوديو 1 (6b0adb4a72cedd652bf21e84) and أستوديو 2 (6b0adb4a72cedd652bf21e85). Do not delete them."
+}

@@ -41,7 +41,7 @@ const ContractsTab = ({ settings, canManage, openSession }: any) => {
       <div style={card}>
         <div style={{ display: 'flex', gap: 8, marginBottom: 10, flexWrap: 'wrap' }}>
           <input style={{ ...inp, width: 260 }} placeholder="بحث بالمعلم / المقرر / رقم العقد" value={f.q} onChange={(e) => setF({ ...f, q: e.target.value })} data-testid="vp-c-search" />
-          <select style={{ ...inp, width: 170 }} value={f.status} onChange={(e) => setF({ ...f, status: e.target.value })} data-testid="vp-c-status"><option value="">كل الحالات</option><option value="draft">مسودة</option><option value="sent">بانتظار موافقة المدرس</option><option value="returned">أعاده المدرس</option><option value="teacher_accepted">بانتظار التعميد</option><option value="issued">معمّد / ساري</option><option value="completed">منتهٍ</option><option value="terminated">ملغى</option></select>
+          <select style={{ ...inp, width: 170 }} value={f.status} onChange={(e) => { setF({ ...f, status: e.target.value }); if (e.target.value) setGrp(''); }} data-testid="vp-c-status"><option value="">كل الحالات</option><option value="draft">مسودة</option><option value="sent">بانتظار موافقة المدرس</option><option value="returned">أعاده المدرس</option><option value="teacher_accepted">بانتظار التعميد</option><option value="issued">معمّد / ساري</option><option value="completed">منتهٍ</option><option value="terminated">ملغى</option></select>
           <span style={{ flex: 1 }} />
           {canManage && <button onClick={() => setEdit({})} style={btn('#16a34a')} data-testid="vp-c-new">+ عقد جديد</button>}
         </div>
