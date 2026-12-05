@@ -1030,6 +1030,8 @@ async def session_action(sid: str, body: SessAct, u: dict = Depends(get_current_
     s = await _session(db, sid, u)
     a, st = body.action, s["status"]
     fl = await _flow(db)
+    if a in ("advance", "back") and st in fl.done and u["role"] != UserRole.ADMIN and not _p(u, Permission.VP_STUDIO_MANAGER):
+        raise HTTPException(status_code=403, detail="مراحل ما بعد التصوير تتبع التسليم والمونتاج تلقائياً")
     sets, label, notify = {}, "", a in ("confirm", "reschedule", "reject", "cancel", "stall")
     if a in ("confirm", "reschedule"):
         if st not in ("requested", "confirmed"):

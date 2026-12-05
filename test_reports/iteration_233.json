@@ -1,0 +1,38 @@
+{
+  "summary": "Frontend E2E test of the VP recorder's photographer tasks, the pipeline in session details and the editing page (admin, desktop 1920x1080). Setup was done via API: contract TEST_UI233, accepted by teacher 222222, and 2 confirmed sessions in studio 0 on 2029-07-22. Recorder: before start and while recording there is no vp-rec-log and no vp-rec-task-* (PASS). Start → cut → resume → stop with confirm then shows vp-rec-task-filmed. vp-rec-net reads 'مدة التسجيل 0 د 11 ث − الانقطاعات 0 د 8 ث = المدة الفعلية 0 د 3 ث', vp-rec-actual is prefilled with 1, and the log is editable (PASS). Filmed (edited to 2 min) → vp-rec-task-handoff. Cloud shows vp-rec-ho-link; direct hides it. Send → vp-rec-task-wait shows '⏳ بانتظار استلام المونتاج' and the log becomes read-only (no del/manual buttons). API status is raw with actual_minutes=2 (PASS). Session details: the 6 pipeline boxes are in the right order with the right names, current = 'مرفوع للسحابة / مُسلَّم' (50%), and there is no vp-sd-next (PASS). /vp-editing: vp-ed-f-sent is active by default and the session is listed. Receive → status editing; done → status edited and 100%. Details show 'تم المونتاج' highlighted; recorder shows '✓ تم المونتاج' (PASS). Return flow on session 2 (filmed/handoff via API): vp-ed-return with a prompt reason → status filmed. Recorder shows vp-rec-returned 'أعاده المونتاج: TEST_صوت ناقص', the handoff choice again and an editable log. Resend via cloud → raw (PASS). FAIL: the 'إرجاع مرحلة' button (vp-sd-back) is still shown in session details for steps filmed/raw/editing/edited. Its backend action, and 'advance' past confirmed, still move the status by hand. This breaks the sync with handoff/editing (shown via API on session 2).",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/video-production/sessions/{sid}/action (back/advance)", "issue": "Status moves by hand even after filming. Starting from raw with handoff=sent: back → filmed, back → confirmed, advance → filmed → raw → editing, all 200 while handoff stays 'sent'. Status and handoff/editing state drift apart. back to 'confirmed' also re-opens the recorder's 'تم التصوير' task on an already filmed session, with a risk that after_filming runs twice or minutes are counted twice. Fix: reject advance when the current status is in steps, and reject back (or limit it to manager/admin) for filmed and later; it should never go back past confirmed once the recording has ended."},
+      {"endpoint": "GET /api/video-production/editing/queue (H_STATUS)", "issue": "The handoff status label for done is 'أُنجز المونتاج', while the filter button and pipeline use 'تم المونتاج'. The wording is inconsistent."},
+      {"endpoint": "vp_studio_ops.py editing_action docstring", "issue": "The docstring still says 'لا ينقل مرحلة المسيرة (النقل يدوي)', but the code now syncs the status automatically. The comment is out of date."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "SessionDetail", "issue": "'إرجاع مرحلة' (vp-sd-back) is shown whenever the status is in steps (filmed/raw/editing/edited) to anyone with vp_studio. A photographer can still move the status back by hand, which goes against requirement (3). Hide it for statuses after confirmed, or show it only to vp_studio_manager/admin, and have the backend enforce the same rule.", "selector": "[data-testid='vp-sd-back']", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/vp-recorder", "issues": ["The top app bar title stays 'تصوير جارٍ' after recording ends; only the page header changes to 'سجل الانقطاعات'.", "When you fix a time in the log after ending, the vp-rec-net text and the prefilled vp-rec-actual do not recalculate: persist() never calls reload(), and Tasks takes its initial minutes only once."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/vp_ui_setup_233.py"],
+  "action_items": [
+    "Hide vp-sd-back in SessionDetail when the status is in steps (or restrict it to managers). In video_production.py session_action, block 'advance' when the status is past confirmed and block 'back' after filming, so the status only follows handoff and editing.",
+    "Optional: make the H_STATUS label for done read 'تم المونتاج' so it matches the UI; update the editing_action docstring.",
+    "Optional: when the log is corrected after ending, recalculate net and actual minutes (reload after persist, or compute them on the client)."
+  ],
+  "critical_code_review_comments": [
+    "SessionDetail.tsx line 56: `inSteps && <vp-sd-back>` conflicts with the automatic status sync.",
+    "vp-recorder.tsx Tasks: `useState(n?.net_minutes)` is set once and does not refresh after log corrections.",
+    "vp-recorder.tsx: the handoff payload sends ho.link even when mode=direct; the backend drops it correctly (verified), so no defect."
+  ],
+  "updated_files": ["/app/backend/tests/vp_ui_setup_233.py (new setup helper only)"],
+  "success_rate": {"backend": "skipped (frontend only)", "frontend": "~92% (all 5 requested flows pass; 1 requirement violation: the manual back button)"},
+  "seed_data_creation": "Created contract 6b140e64aae3de001eb14001 and sessions 6b140e65aae3de001eb14009 and 6b140e65aae3de001eb1400d (2029-07-22). All of them, plus their vp_session_ops and notifications, were deleted by id.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Login by injecting localStorage token/user from POST /api/auth/login. Pipeline step keys: filmed, raw, editing, edited. The studio tab rows are vp-s-row-{sid}; filter by date with vp-s-from/vp-s-to. Editing return uses window.prompt, so accept the dialog with text. Setup script: backend/tests/vp_ui_setup_233.py.",
+  "rca of the issue": "SessionDetail still renders the generic 'back' action for every pipeline step, and the backend session_action still allows advance/back for steps that are now driven by handoff and editing_action (_sync_status). Manual moves therefore bypass the handoff state machine."
+}

@@ -5,7 +5,7 @@ import { Badge, btn, card, inp, lbl } from '../corr/CorrUI';
 import { Bar, errOf, flowOf, pdf, sColor, stepsOf, vp } from './vpUi';
 
 export const SessionDetail = ({ id, settings, onChanged }: { id: string; settings: any; onChanged: () => void }) => {
-  const { hasPermission } = useAuth(); const can = hasPermission('vp_studio'); const canRe = can || hasPermission('vp_studio_manager');
+  const { hasPermission, user } = useAuth(); const can = hasPermission('vp_studio'); const canRe = can || hasPermission('vp_studio_manager');
   const [rs, setRs] = useState<any>(null);
   const [s, setS] = useState<any>(null); const [err, setErr] = useState('');
   const [x, setX] = useState({ note: '', studio_id: '', date: '', start: '', link: '', actual_minutes: '', photographer_notes: '', materials_note: '', lecture_no: '', lecture_title: '', teacher_notes: '' });
@@ -53,7 +53,7 @@ export const SessionDetail = ({ id, settings, onChanged }: { id: string; setting
               {next.requires_link && <input style={{ ...inp, flex: 1 }} placeholder={next.link_label || 'الرابط'} value={x.link} onChange={(e) => setX({ ...x, link: e.target.value })} data-testid="vp-sd-link" />}
               <button onClick={() => act('advance', { link: x.link, actual_minutes: x.actual_minutes ? +x.actual_minutes : null })} style={btn(sColor(settings, next.key))} data-testid="vp-sd-next">← {next.name}</button>
             </div>)}
-          {inSteps && <button onClick={() => act('back')} style={btn('#f1f5f9', { color: '#0f2440', alignSelf: 'flex-start' })} data-testid="vp-sd-back">إرجاع مرحلة</button>}
+          {inSteps && (user?.role === 'admin' || hasPermission('vp_studio_manager')) && <button onClick={() => act('back')} style={btn('#f1f5f9', { color: '#0f2440', alignSelf: 'flex-start' })} data-testid="vp-sd-back">إرجاع مرحلة</button>}
           {idx >= 1 && !isLast && (s.stalled ? <button onClick={() => act('unstall')} style={btn('#16a34a', { alignSelf: 'flex-start' })} data-testid="vp-sd-unstall">استئناف</button>
             : <button onClick={() => act('stall')} style={btn('#fee2e2', { color: '#b91c1c', alignSelf: 'flex-start' })} data-testid="vp-sd-stall">تسجيل توقف (اكتب السبب)</button>)}
           <div style={{ borderTop: '1px solid #eef0f3', paddingTop: 8, display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
