@@ -566,6 +566,8 @@ async def update_contract(cid: str, body: ContractIn, u: dict = Depends(get_curr
         raise HTTPException(status_code=400, detail="لا يمكن التعديل والعقد بانتظار المدرس/التعميد أو منتهٍ — استرجعه أولاً")
     d = await _norm_contract(db, body)
     _guard_scope(u, d)
+    if d.get("teacher_id") != c.get("teacher_id") and c["status"] not in ("draft", "returned"):
+        raise HTTPException(status_code=400, detail="تغيير المدرس متاح في المسودة فقط — للعقد الساري: ألغِ العقد وأنشئ عقداً جديداً للمدرس الآخر")
     old = {it["key"]: it for it in c.get("items", [])}
     for it in d["items"]:
         if it["key"] in old:
