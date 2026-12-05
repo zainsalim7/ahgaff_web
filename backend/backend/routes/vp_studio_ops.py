@@ -15,7 +15,7 @@ router = APIRouter(prefix="/video-production", tags=["الإنتاج المرئ�
 P_MGR, P_EDIT, P_STUDIO = "vp_studio_manager", "vp_editor", "vp_studio"
 KINDS = {"alert": "تنبيه", "tech": "ملاحظة فنية", "thanks": "شكر"}
 RATINGS = {"excellent": "ممتاز", "good": "جيد", "redo": "يحتاج إعادة تصوير"}
-H_STATUS = {"sent": "سُلِّم للمونتاج", "received": "استلمه المونتاج", "editing": "قيد المونتاج", "done": "أُنجز المونتاج", "returned": "أُعيد للأستوديو"}
+H_STATUS = {"sent": "بانتظار استلام المونتاج", "received": "استلمه المونتاج", "editing": "قيد المونتاج", "done": "أُنجز المونتاج", "returned": "أُعيد للأستوديو"}
 DEF_OPS = {"rewind_sec": 10, "delay_days": 7, "cut_reasons": ["توقف المدرس", "انقطاع كهرباء", "خطأ في الشرح", "إعادة مقطع", "ضجيج", "مشكلة صوت"],
            "note_templates": ["يرجى الحضور قبل الموعد بـ 10 دقائق", "الملحقات لم تُستلم", "يرجى إحضار العرض قبل الموعد بيوم", "شكراً على الأداء المتميز"]}
 
@@ -239,6 +239,18 @@ class Ev(BaseModel):
 class RecFile(BaseModel):
     no: int = 1
     events: List[Ev] = []
+    dur: Optional[float] = None  # مدة الملف (ث) حتى «ملف جديد» أو «إنهاء»
+
+
+def _net(rec: dict) -> Optional[dict]:
+    """مدة التصوير الفعلية = مدة الملفات − الانقطاعات"""
+    fs = rec.get("files") or []
+    if not any(f.get("dur") for f in fs):
+        return None
+    total = sum(f.get("dur") or 0 for f in fs)
+    cuts = sum(max(0, (e.get("end") or e["at"]) - e["at"]) for f in fs for e in f.get("events") or [] if e.get("type") == "cut")
+    net = max(0, total - cuts)
+    return {"total_sec": round(total), "cuts_sec": round(cuts), "net_sec": round(net), "net_minutes": max(1, round(net / 60))}
 
 
 class RecIn(BaseModel):
@@ -266,7 +278,24 @@ async def get_rec(sid: str, u: dict = Depends(get_current_user)):
     o = await _ops(db, sid)
     return {"session": {"id": sid, "ref_no": s["ref_no"], "teacher_name": s["teacher_name"], "course_name": s["course_name"], "lecture_no": s["lecture_no"],
                         "lecture_title": s.get("lecture_title", ""), "date": s["date"], "start": s["start"], "status": s["status"], "reshoot_of_ref": s.get("reshoot_of_ref", "")},
-            "rec": o.get("rec") or {"files": [{"no": 1, "events": []}], "offset": 0}, "handoff": o.get("handoff"), "lock": _lock(s, o), "settings": await ops_settings(db)}
+            "rec": o.get("rec") or {"files": [{"no": 1, "events": []}], "offset": 0}, "handoff": o.get("handoff"), "lock": _lock(s, o), "settings": await ops_settings(db),
+            "net": _net(o.get("rec") or {}), "actual_minutes": s.get("actual_minutes"), "steps": {k: (await _flow(db)).names.get(k, k) for k in ("filmed", "raw", "editing", "edited")}}
+
+
+class FilmedIn(BaseModel):
+    actual_minutes: int
+
+
+@router.post("/sessions/{sid}/filmed")
+async def mark_filmed(sid: str, body: FilmedIn, u: dict = Depends(get_current_user)):
+    """✓ تم التصوير من صفحة المصور: بالمدة الفعلية (بعد خصم الانقطاعات) — تُحتسب من ساعات العقد ولو تجاوزتها"""
+    from .video_production import SessAct, session_action
+    if body.actual_minutes < 1 or body.actual_minutes > 600:
+        raise HTTPException(status_code=400, detail="المدة الفعلية بين 1 و600 دقيقة")
+    s = await _sess(get_db(), sid, u)
+    if s["status"] != "confirmed":
+        raise HTTPException(status_code=400, detail="الموعد ليس «حجز مؤكد»")
+    return await session_action(sid, SessAct(action="advance", actual_minutes=body.actual_minutes), u)
 
 
 @router.post("/sessions/{sid}/rec/end")
@@ -347,6 +376,7 @@ async def markers(sid: str, fmt: str = "csv", u: dict = Depends(get_current_user
 
 # ---------------- التسليم للمونتاج + صفحة المونتاج ----------------
 class HandoffIn(BaseModel):
+    mode: str = "cloud"  # cloud | direct
     link: str = ""
     files_count: int = 1
     note: str = ""
@@ -360,14 +390,26 @@ async def handoff(sid: str, body: HandoffIn, u: dict = Depends(get_current_user)
     fl = await _flow(db)
     if s["status"] not in fl.done:
         raise HTTPException(status_code=400, detail="التسليم بعد التصوير فقط")
+    prev = (await _ops(db, sid)).get("handoff") or {}
+    if prev and prev.get("status") != "returned":
+        raise HTTPException(status_code=400, detail="سُلِّم للمونتاج مسبقاً")
+    if body.mode not in ("cloud", "direct"):
+        raise HTTPException(status_code=400, detail="اختر: رفع للسحابة أو تسليم مباشر")
     if body.link and not body.link.strip().lower().startswith(("http://", "https://")):
         raise HTTPException(status_code=400, detail="الرابط يجب أن يبدأ بـ http")
     o = await _ops(db, sid)
-    h = {"status": "sent", "link": body.link.strip(), "files_count": max(1, min(body.files_count, 50)), "note": body.note.strip()[:1500], "sent_at": _now().isoformat(),
+    h = {"status": "sent", "mode": body.mode, "link": body.link.strip() if body.mode == "cloud" else "", "files_count": max(1, min(body.files_count, 50)), "note": body.note.strip()[:1500], "sent_at": _now().isoformat(),
          "sent_by": u.get("full_name", ""), "log": ((o.get("handoff") or {}).get("log") or []) + [{"at": _now().isoformat(), "by": u.get("full_name", ""), "action": "تسليم للمونتاج"}]}
     await db.vp_session_ops.update_one({"_id": sid}, {"$set": {"handoff": h}}, upsert=True)
-    await db.vp_sessions.update_one({"_id": s["_id"]}, {"$push": {"history": _hist("تسليم الخام للمونتاج", u)}})
+    await _sync_status(db, s, "raw", "رفع للسحابة" if body.mode == "cloud" else "تسليم مباشر للمونتاج", u)
     return {"ok": True}
+
+
+async def _sync_status(db, s: dict, key: str, label: str, u: dict, note: str = ""):
+    """مرحلة المسيرة تتبع التسليم والمونتاج تلقائياً (إن كانت المرحلة موجودة في المسيرة)"""
+    fl = await _flow(db)
+    sets = {"status": key, "updated_at": _now().isoformat()} if key in fl.keys and s["status"] != key else {}
+    await db.vp_sessions.update_one({"_id": s["_id"]}, {**({"$set": sets} if sets else {}), "$push": {"history": _hist(label, u, note)}})
 
 
 @router.get("/editing/queue")
@@ -404,17 +446,26 @@ async def editing_action(sid: str, body: EditIn, u: dict = Depends(get_current_u
     now = _now().isoformat()
     sets = {"handoff.status": to, f"handoff.{to}_at": now, **({"handoff.return_reason": body.note.strip()} if body.action == "return" else {})}
     await db.vp_session_ops.update_one({"_id": sid}, {"$set": sets, "$push": {"handoff.log": {"at": now, "by": u.get("full_name", ""), "action": label, "note": body.note.strip()}}})
-    await db.vp_sessions.update_one({"_id": s["_id"]}, {"$push": {"history": _hist(label, u, body.note.strip())}})
+    await _sync_status(db, s, {"receive": "editing", "start": "editing", "done": "edited", "return": "filmed"}[body.action], label, u, body.note.strip())
     await log_activity(u, "vp_editing", "vp_sessions", sid, label)
     return {"ok": True, "status": to}
 
 
 NEW_STEPS = [
     {"key": "filmed", "name": "تم التصوير", "is_filming": True, "requires_link": False, "link_label": "", "notify": True},
-    {"key": "raw", "name": "تسليم الخام للمونتاج", "is_filming": False, "requires_link": False, "link_label": "", "notify": False},
+    {"key": "raw", "name": "مرفوع للسحابة / مُسلَّم", "is_filming": False, "requires_link": False, "link_label": "", "notify": False},
     {"key": "editing", "name": "قيد المونتاج", "is_filming": False, "requires_link": False, "link_label": "", "notify": False},
-    {"key": "edited", "name": "أُنجز المونتاج", "is_filming": False, "requires_link": False, "link_label": "", "notify": True},
+    {"key": "edited", "name": "تم المونتاج", "is_filming": False, "requires_link": False, "link_label": "", "notify": True},
 ]
+
+
+async def migrate_vp_pipeline_v3(db):
+    """اسم مرحلة raw: «مرفوع للسحابة / مُسلَّم» (إن بقي الاسم الافتراضي السابق)"""
+    st = await db.vp_settings.find_one({"_id": "main"}) or {}
+    steps = st.get("pipeline_steps") or []
+    ren = {("raw", "تسليم الخام للمونتاج"): "مرفوع للسحابة / مُسلَّم", ("edited", "أُنجز المونتاج"): "تم المونتاج"}
+    if any((x.get("key"), x.get("name")) in ren for x in steps):
+        await db.vp_settings.update_one({"_id": "main"}, {"$set": {"pipeline_steps": [{**x, "name": ren.get((x.get("key"), x.get("name")), x["name"])} for x in steps]}})
 
 
 async def migrate_vp_pipeline_v2(db):

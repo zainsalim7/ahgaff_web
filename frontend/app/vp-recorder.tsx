@@ -5,7 +5,7 @@ import { CorrPage, Badge, btn, card, inp, lbl, td, th } from '../src/components/
 import { errOf, vp } from '../src/components/vp/vpUi';
 
 type Ev = { id: string; type: 'cut' | 'mark'; press: number; at: number; end: number | null; reason: string; note: string };
-type File = { no: number; events: Ev[] };
+type File = { no: number; events: Ev[]; dur?: number | null };
 const uid = () => Math.random().toString(36).slice(2, 10);
 const fmt = (s: number | null | undefined) => { if (s == null) return '—'; const v = Math.max(0, Math.round(s)); const h = Math.floor(v / 3600), m = Math.floor((v % 3600) / 60), x = v % 60; return `${h ? `${h}:` : ''}${String(m).padStart(2, '0')}:${String(x).padStart(2, '0')}`; };
 const parse = (t: string) => { const p = t.trim().split(':').map(Number); if (p.some(isNaN)) return null; return p.reduce((a, b) => a * 60 + b, 0); };
@@ -16,13 +16,48 @@ const TimeInput = ({ v, onSet, testID }: { v: number | null; onSet: (x: number |
   return <input style={{ ...inp, width: 90, direction: 'ltr' }} value={t} onChange={(e) => setT(e.target.value)} onBlur={() => { const x = t.trim() === '—' || !t.trim() ? null : parse(t); onSet(x); }} data-testid={testID} />;
 };
 
+const secs = (x: number) => `${Math.floor(x / 60)} د ${x % 60} ث`;
+const H_AR: Record<string, string> = { sent: '⏳ بانتظار استلام المونتاج', received: '🎞️ قيد المونتاج (استلمه المونتاج)', editing: '🎞️ قيد المونتاج', done: '✓ تم المونتاج' };
+
+/** مهام المصور بعد الإنهاء: ✓ تم التصوير (بالمدة الفعلية) ← رفع للسحابة أو تسليم مباشر ← بانتظار المونتاج */
+const Tasks = ({ d, files, id, reload, setMsg }: any) => {
+  const st = d.session.status; const h = d.handoff; const n = d.net;
+  const [min, setMin] = useState<any>(n?.net_minutes || ''); const [ho, setHo] = useState({ mode: '', link: '', files_count: 0, note: '' });
+  const go = async (fn: () => Promise<any>, ok: string) => { try { await fn(); setMsg({ ok: true, t: ok }); reload(); } catch (e) { setMsg({ ok: false, t: errOf(e) }); } };
+  const box = { ...card, borderColor: '#bbf7d0', background: '#f0fdf4' };
+  if (st === 'confirmed') return (
+    <div style={box} data-testid="vp-rec-task-filmed">
+      <b>١) تم التصوير</b>
+      {n ? <div style={{ fontSize: 13, margin: '6px 0' }} data-testid="vp-rec-net">مدة التسجيل {secs(n.total_sec)} − الانقطاعات {secs(n.cuts_sec)} = <b>المدة الفعلية {secs(n.net_sec)}</b></div>
+        : <div style={{ fontSize: 12, color: '#64748b', margin: '6px 0' }}>اكتب المدة الفعلية يدوياً</div>}
+      <div style={{ display: 'flex', gap: 8, alignItems: 'flex-end', flexWrap: 'wrap' }}>
+        <div><span style={lbl}>المدة الفعلية (دقيقة) — تُحتسب من ساعات العقد</span><input type="number" min={1} style={{ ...inp, width: 160 }} value={min} onChange={(e) => setMin(e.target.value)} data-testid="vp-rec-actual" /></div>
+        <button disabled={!min} onClick={() => go(() => api.post(vp(`/sessions/${id}/filmed`), { actual_minutes: +min }), 'تم التصوير ✓ — الآن: رفع للسحابة أو تسليم مباشر')} style={btn('#16a34a', { fontSize: 16, padding: '12px 22px' })} data-testid="vp-rec-filmed-btn">✓ تم التصوير</button>
+      </div>
+    </div>);
+  if (!h || h.status === 'returned') return (
+    <div style={box} data-testid="vp-rec-task-handoff">
+      <b>٢) تسليم للمونتاج</b>{h?.status === 'returned' && <div style={{ color: '#b91c1c', fontSize: 13, marginTop: 4 }} data-testid="vp-rec-returned">أعاده المونتاج: {h.return_reason}</div>}
+      <div style={{ display: 'flex', gap: 10, margin: '8px 0' }}>
+        {[['cloud', '☁️ تم الرفع للسحابة'], ['direct', '🤝 تسليم مباشر']].map(([k, t]) => <button key={k} onClick={() => setHo({ ...ho, mode: k })} style={btn(ho.mode === k ? '#0891b2' : '#fff', { color: ho.mode === k ? '#fff' : '#0f2440', border: '1px solid #67e8f9', fontSize: 15, padding: '12px 18px', flex: 1 })} data-testid={`vp-rec-mode-${k}`}>{t}</button>)}
+      </div>
+      {!!ho.mode && <div style={{ display: 'flex', gap: 8, alignItems: 'flex-end', flexWrap: 'wrap' }}>
+        {ho.mode === 'cloud' && <div style={{ flex: 2, minWidth: 220 }}><span style={lbl}>رابط السحابة (اختياري)</span><input style={inp} value={ho.link} onChange={(e) => setHo({ ...ho, link: e.target.value })} data-testid="vp-rec-ho-link" /></div>}
+        <div><span style={lbl}>عدد الملفات</span><input type="number" style={{ ...inp, width: 90 }} value={ho.files_count || files.length} onChange={(e) => setHo({ ...ho, files_count: +e.target.value })} data-testid="vp-rec-ho-files" /></div>
+        <div style={{ flex: 2, minWidth: 220 }}><span style={lbl}>ملاحظات للمونتاج</span><input style={inp} value={ho.note} onChange={(e) => setHo({ ...ho, note: e.target.value })} data-testid="vp-rec-ho-note" /></div>
+        <button onClick={() => go(() => api.post(vp(`/sessions/${id}/handoff`), { ...ho, files_count: ho.files_count || files.length }), 'سُلِّم للمونتاج مع سجل الانقطاعات — بانتظار الاستلام')} style={btn('#0891b2')} data-testid="vp-rec-ho-send">تسليم للمونتاج</button>
+      </div>}
+    </div>);
+  return <div style={{ ...box, fontWeight: 800, fontSize: 15 }} data-testid="vp-rec-task-wait">{H_AR[h.status] || h.status_ar}<div style={{ fontSize: 12, fontWeight: 500, color: '#64748b' }}>{h.mode === 'direct' ? '🤝 تسليم مباشر' : '☁️ سحابة'}{h.link ? ` · ${h.link}` : ''} · {h.files_count} ملف — مرحلة المونتاج يحدّثها قسم المونتاج</div></div>;
+};
+
 /** 🎥 تصوير جارٍ — موظف الأستوديو يسجّل الانقطاعات والعلامات بالضغط (مع إرجاع تلقائي) ثم يسلّم للمونتاج */
 export default function VpRecorder() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const [d, setD] = useState<any>(null); const [files, setFiles] = useState<File[]>([{ no: 1, events: [] }]); const [offset, setOffset] = useState(0);
   const [cur, setCur] = useState(0); const [run, setRun] = useState(false); const [t0, setT0] = useState(0); const [now, setNow] = useState(Date.now());
   const [openCut, setOpenCut] = useState(''); const [last, setLast] = useState(''); const [msg, setMsg] = useState<{ ok: boolean; t: string } | null>(null);
-  const [ho, setHo] = useState({ link: '', files_count: 0, note: '' }); const saveT = useRef<any>(null);
+  const saveT = useRef<any>(null);
   const reload = () => api.get(vp(`/sessions/${id}/rec`)).then((r) => setD(r.data)).catch(() => {});
   useEffect(() => { api.get(vp(`/sessions/${id}/rec`)).then((r) => { setD(r.data); setFiles(r.data.rec.files?.length ? r.data.rec.files : [{ no: 1, events: [] }]); setOffset(r.data.rec.offset || 0); setCur(Math.max(0, (r.data.rec.files?.length || 1) - 1)); }).catch((e) => setMsg({ ok: false, t: errOf(e) })); }, [id]);
   useEffect(() => { if (!run) return; const t = setInterval(() => setNow(Date.now()), 250); return () => clearInterval(t); }, [run]);
@@ -38,17 +73,16 @@ export default function VpRecorder() {
   const cut = () => { const p = e0(); const ev: Ev = { id: uid(), type: 'cut', press: p, at: Math.max(0, p - rw), end: null, reason: '', note: '' }; mutate(cur, (x) => [...x, ev]); setOpenCut(ev.id); setLast(ev.id); };
   const resume = () => { const p = e0(); mutate(cur, (x) => x.map((e) => (e.id === openCut ? { ...e, end: Math.max(e.at, p) } : e))); setOpenCut(''); };
   const mark = () => { const p = e0(); const ev: Ev = { id: uid(), type: 'mark', press: p, at: Math.max(0, p - rw), end: null, reason: '', note: '' }; mutate(cur, (x) => [...x, ev]); setLast(ev.id); };
-  const closeOpen = (fs: File[]) => fs.map((f, i) => (i !== cur ? f : { ...f, events: f.events.map((e) => (e.id === openCut ? { ...e, end: Math.max(e.at, e0()) } : e)) }));
+  const closeOpen = (fs: File[]) => fs.map((f, i) => (i !== cur ? f : { ...f, dur: e0(), events: f.events.map((e) => (e.id === openCut ? { ...e, end: Math.max(e.at, e0()) } : e)) }));
   const newFile = () => { const fs = [...closeOpen(files), { no: files.length + 1, events: [] }]; setF(fs); setCur(fs.length - 1); setOpenCut(''); setLast(''); setT0(Date.now()); };
   const stop = async () => {
     if (!window.confirm('إنهاء التصوير نهائياً؟ بعد الإنهاء يُقفل التسجيل لهذا الموعد، ويبقى تصحيح السجل متاحاً حتى التسليم للمونتاج.')) return;
     const fs = closeOpen(files); setFiles(fs); setOpenCut(''); setRun(false); clearTimeout(saveT.current);
-    try { await api.put(vp(`/sessions/${id}/rec`), { files: fs, offset }); await api.post(vp(`/sessions/${id}/rec/end`)); setMsg({ ok: true, t: 'انتهى التصوير — راجع السجل ثم سلّمه للمونتاج' }); reload(); } catch (e) { setMsg({ ok: false, t: errOf(e) }); }
+    try { await api.put(vp(`/sessions/${id}/rec`), { files: fs, offset }); await api.post(vp(`/sessions/${id}/rec/end`)); setMsg({ ok: true, t: 'انتهى التصوير — راجع السجل ثم اضغط «تم التصوير»' }); reload(); } catch (e) { setMsg({ ok: false, t: errOf(e) }); }
   };
   const adjust = (delta: number) => mutate(cur, (x) => x.map((e) => (e.id === last ? { ...e, at: Math.max(0, e.at + delta) } : e)));
   const setReason = (r: string) => mutate(cur, (x) => x.map((e) => (e.id === last ? { ...e, reason: e.reason === r ? '' : r } : e)));
   const lastEv = files[cur]?.events.find((e) => e.id === last);
-  const handoff = async () => { try { await api.post(vp(`/sessions/${id}/handoff`), { ...ho, files_count: ho.files_count || files.length }); setMsg({ ok: true, t: 'تم التسليم للمونتاج مع سجل الانقطاعات' }); reload(); } catch (e) { setMsg({ ok: false, t: errOf(e) }); } };
   const dl = async (f: string) => { const r = await api.get(vp(`/sessions/${id}/markers`), { params: { fmt: f }, responseType: 'blob' }); const { downloadBlob } = await import('../src/utils/exportName'); const { serverName } = await import('../src/components/vp/vpUi'); downloadBlob(r.data, serverName(r, `markers.${f}`), f === 'csv' ? 'text/csv' : 'text/plain'); };
   const s = d?.session; const lk = d?.lock || {}; const ro = !!lk.editing;
   return (
@@ -76,7 +110,8 @@ export default function VpRecorder() {
               {(d.settings.cut_reasons || []).map((r: string) => <button key={r} onClick={() => setReason(r)} style={btn(lastEv.reason === r ? '#0f2440' : '#fff', { color: lastEv.reason === r ? '#fff' : '#0f2440', border: '1px solid #cbd5e1' })} data-testid={`vp-rec-reason-${r}`}>{r}</button>)}</div>
           </div>}
         </div>
-        <div style={card} data-testid="vp-rec-log">
+        {lk.recording && !run && <Tasks d={d} files={files} id={id} reload={reload} setMsg={setMsg} />}
+        {lk.recording && !run && <div style={card} data-testid="vp-rec-log">
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginBottom: 6 }}><b>السجل</b><span style={{ flex: 1 }} />
             <span style={lbl}>فرق البداية (ث)</span><input type="number" disabled={ro} style={{ ...inp, width: 80 }} value={offset} onChange={(e) => { const o = +e.target.value || 0; setOffset(o); persist(files, o); }} data-testid="vp-rec-offset" />
             {!ro && <button onClick={() => mutate(cur, (x) => [...x, { id: uid(), type: 'cut', press: 0, at: 0, end: 0, reason: '', note: '' }])} style={btn('#eef2ff', { color: '#3730a3' })} data-testid="vp-rec-manual">+ يدوي</button>}
@@ -89,13 +124,6 @@ export default function VpRecorder() {
                 <td style={td}>{e.reason || '—'}</td>
                 <td style={td}><input disabled={ro} style={{ ...inp, width: 160 }} defaultValue={e.note} onBlur={(ev) => mutate(fi, (l) => l.map((y) => (y.id === e.id ? { ...y, note: ev.target.value } : y)))} data-testid={`vp-rec-note-${e.id}`} /></td>
                 <td style={td}>{!ro && <button onClick={() => mutate(fi, (l) => l.filter((y) => y.id !== e.id))} style={btn('#fee2e2', { color: '#b91c1c', padding: '3px 8px' })} data-testid={`vp-rec-del-${e.id}`}>حذف</button>}</td></tr>)))}</tbody></table></div>
-        </div>
-        {!ro && <div style={{ ...card, display: 'flex', gap: 8, alignItems: 'flex-end', flexWrap: 'wrap' }} data-testid="vp-rec-handoff">
-          <b style={{ width: '100%' }}>تسليم للمونتاج {d.handoff && <Badge text={`سبق التسليم · ${d.handoff.status}`} color="#0891b2" />}</b>
-          <div style={{ flex: 2, minWidth: 220 }}><span style={lbl}>رابط الكلاود (اختياري)</span><input style={inp} value={ho.link} onChange={(e) => setHo({ ...ho, link: e.target.value })} data-testid="vp-rec-ho-link" /></div>
-          <div><span style={lbl}>عدد الملفات</span><input type="number" style={{ ...inp, width: 90 }} value={ho.files_count || files.length} onChange={(e) => setHo({ ...ho, files_count: +e.target.value })} data-testid="vp-rec-ho-files" /></div>
-          <div style={{ flex: 2, minWidth: 220 }}><span style={lbl}>ملاحظات للمونتاج</span><input style={inp} value={ho.note} onChange={(e) => setHo({ ...ho, note: e.target.value })} data-testid="vp-rec-ho-note" /></div>
-          <button onClick={handoff} style={btn('#0891b2')} data-testid="vp-rec-ho-send">تسليم</button>
         </div>}
       </div>}
     </CorrPage>

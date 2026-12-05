@@ -21,7 +21,7 @@ const Log = ({ sid }: { sid: string }) => {
 
 /** 🎞️ المونتاج — الوارد من الأستوديو مع الرابط والملاحظات وسجل الانقطاعات */
 export default function VpEditing() {
-  const [items, setItems] = useState<any[]>([]); const [st, setSt] = useState(''); const [open, setOpen] = useState(''); const [err, setErr] = useState(''); const [busy, setBusy] = useState(true);
+  const [items, setItems] = useState<any[]>([]); const [st, setSt] = useState('sent'); const [open, setOpen] = useState(''); const [err, setErr] = useState(''); const [busy, setBusy] = useState(true);
   const load = () => api.get(vp('/editing/queue'), { params: { status: st } }).then((r) => setItems(r.data.items)).catch((e) => setErr(errOf(e))).finally(() => setBusy(false));
   useEffect(() => { load(); }, [st]); // eslint-disable-line
   const act = async (sid: string, action: string) => {
@@ -33,7 +33,7 @@ export default function VpEditing() {
   return (
     <CorrPage title="🎞️ المونتاج" subtitle="المواعيد المسلّمة من الأستوديو — الرابط والملاحظات وسجل الانقطاعات (لا يراها المدرس)" testID="vp-editing-page" hideNav loading={busy}>
       <div style={{ display: 'flex', gap: 6, marginBottom: 10, direction: 'rtl', flexWrap: 'wrap' }}>
-        {[['', 'الكل'], ['sent', 'وارد'], ['received', 'مستلم'], ['editing', 'قيد المونتاج'], ['returned', 'مُعاد'], ['done', 'أُنجز']].map(([k, l]) => (
+        {[['sent', '⏳ منتظر الاستلام'], ['received', 'مستلم'], ['editing', 'قيد المونتاج'], ['done', 'تم المونتاج'], ['returned', 'مُعاد للأستوديو'], ['', 'الكل']].map(([k, l]) => (
           <button key={k} onClick={() => setSt(k)} style={btn(st === k ? '#0f2440' : '#fff', { color: st === k ? '#fff' : '#0f2440', border: '1px solid #cbd5e1' })} data-testid={`vp-ed-f-${k || 'all'}`}>{l}</button>))}
       </div>
       {!!err && <div style={{ ...card, color: '#b91c1c' }}>{err}</div>}

@@ -47,7 +47,7 @@ export const SessionDetail = ({ id, settings, onChanged }: { id: string; setting
               {s.status === 'requested' && <button onClick={() => act('reject')} style={btn('#b91c1c')} data-testid="vp-sd-reject">اعتذار (اكتب السبب/البديل)</button>}
               <button onClick={() => act('cancel')} style={btn('#94a3b8')} data-testid="vp-sd-cancel">إلغاء</button>
             </div>)}
-          {next && (
+          {next && s.status === 'confirmed' && (
             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
               {next.is_filming && <input type="number" style={{ ...inp, width: 150 }} placeholder="المدة الفعلية (د)" value={x.actual_minutes} onChange={(e) => setX({ ...x, actual_minutes: e.target.value })} data-testid="vp-sd-actual" />}
               {next.requires_link && <input style={{ ...inp, flex: 1 }} placeholder={next.link_label || 'الرابط'} value={x.link} onChange={(e) => setX({ ...x, link: e.target.value })} data-testid="vp-sd-link" />}

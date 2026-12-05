@@ -258,7 +258,7 @@ from routes.student_excuses import router as student_excuses_router, excused_stu
 from routes.student_requests import router as student_requests_router
 from routes.video_production import router as video_production_router
 from routes.vp_plan import router as vp_plan_router
-from routes.vp_studio_ops import router as vp_studio_ops_router, migrate_vp_pipeline_v2
+from routes.vp_studio_ops import router as vp_studio_ops_router, migrate_vp_pipeline_v2, migrate_vp_pipeline_v3
 from routes.vp_files import router as vp_files_router
 from routes.hr_contracts import router as hr_contracts_router
 from routes.hr_contracts_sign import router as hr_contracts_sign_router
@@ -20197,6 +20197,7 @@ async def _startup_db_tasks():
         ("rollback_indexes", lambda: _ensure_rollback_indexes(db)),
         ("review_indexes", lambda: _ensure_review_indexes(db)),
         ("migrate_vp_pipeline_v2", lambda: migrate_vp_pipeline_v2(db)),
+        ("migrate_vp_pipeline_v3", lambda: migrate_vp_pipeline_v3(db)),
     ]
     t0 = asyncio.get_event_loop().time()
     for name, fn in steps:

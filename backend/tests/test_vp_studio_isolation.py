@@ -145,8 +145,15 @@ def test_rec_lock_and_reshoot(H):
     assert requests.get(f"{VP}/sessions/{sid}/rec", headers=A).json()["rec"]["ended_at"]  # التصحيح لا يفتح القفل
     # إعادة التصوير قبل التصوير مرفوضة
     assert requests.post(f"{VP}/sessions/{sid}/reshoot", json={"reason": "x", "studio_id": s1, "date": d, "start": "08:00"}, headers=A).status_code == 400
-    requests.post(f"{VP}/sessions/{sid}/action", json={"action": "advance", "actual_minutes": 25}, headers=A)
+    assert requests.post(f"{VP}/sessions/{sid}/filmed", json={"actual_minutes": 25}, headers=A).status_code == 200
+    assert requests.get(f"{VP}/sessions/{sid}", headers=A).json()["actual_minutes"] == 25
+    assert requests.post(f"{VP}/sessions/{sid}/filmed", json={"actual_minutes": 25}, headers=A).status_code == 400
     assert requests.post(f"{VP}/sessions/{sid}/handoff", json={"note": "t"}, headers=A).status_code == 200
+    assert requests.get(f"{VP}/sessions/{sid}", headers=A).json()["status"] == "raw"
+    requests.post(f"{VP}/sessions/{sid}/editing", json={"action": "return", "note": "ناقص"}, headers=A)
+    assert requests.get(f"{VP}/sessions/{sid}", headers=A).json()["status"] == "filmed"
+    assert requests.get(f"{VP}/sessions/{sid}/rec", headers=A).json()["lock"]["editing"] is False
+    assert requests.post(f"{VP}/sessions/{sid}/handoff", json={"mode": "cloud", "link": "https://drive.x/y"}, headers=A).status_code == 200
     assert requests.get(f"{VP}/sessions/{sid}/rec", headers=A).json()["lock"]["editing"] is True
     assert requests.put(f"{VP}/sessions/{sid}/rec", json={"files": [{"no": 1, "events": []}]}, headers=A).status_code == 400
     h0 = requests.get(f"{VP}/contracts/{cid}", headers=A).json()["progress"]["recorded_hours"]

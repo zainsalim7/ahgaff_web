@@ -57,27 +57,31 @@ def test_ops_flow(H):
     requests.post(f"{VP}/sessions/{sid}/action", json={"action": "confirm"}, headers=A)
     assert requests.post(f"{VP}/sessions/{sid}/action", json={"action": "advance", "actual_minutes": 30}, headers=A).status_code == 200
     # سجل الانقطاعات
-    rec = {"files": [{"no": 1, "events": [{"type": "cut", "press": 750, "at": 740, "end": 785, "reason": "توقف المدرس"}, {"type": "mark", "press": 900, "at": 890}]},
+    rec = {"files": [{"no": 1, "dur": 1800, "events": [{"type": "cut", "press": 750, "at": 740, "end": 785, "reason": "توقف المدرس"}, {"type": "mark", "press": 900, "at": 890}]},
                      {"no": 2, "events": [{"type": "cut", "press": 60, "at": 50, "end": 70}]}], "offset": 2}
     assert requests.put(f"{VP}/sessions/{sid}/rec", json=rec, headers=A).status_code == 200
     assert requests.put(f"{VP}/sessions/{sid}/rec", json={"files": [{"no": 1, "events": [{"type": "cut", "at": 10, "end": 5}]}]}, headers=A).status_code == 400
     g = requests.get(f"{VP}/sessions/{sid}/rec", headers=A).json()
     assert len(g["rec"]["files"]) == 2 and g["settings"]["rewind_sec"] == 10
+    assert g["net"] == {"total_sec": 1800, "cuts_sec": 65, "net_sec": 1735, "net_minutes": 29}
     csv = requests.get(f"{VP}/sessions/{sid}/markers", params={"fmt": "csv"}, headers=A)
     assert csv.status_code == 200 and "00:12:22:00" in csv.text and "توقف المدرس" in csv.text
     edl = requests.get(f"{VP}/sessions/{sid}/markers", params={"fmt": "edl"}, headers=A)
     assert "|M:" in edl.text and "ResolveColorRed" in edl.text
     # تسليم ومونتاج
     assert requests.post(f"{VP}/sessions/{sid}/handoff", json={"link": "ftp://x"}, headers=A).status_code == 400
-    assert requests.post(f"{VP}/sessions/{sid}/handoff", json={"link": "", "files_count": 2, "note": "TEST"}, headers=A).status_code == 200
+    assert requests.post(f"{VP}/sessions/{sid}/handoff", json={"mode": "x"}, headers=A).status_code == 400
+    assert requests.post(f"{VP}/sessions/{sid}/handoff", json={"mode": "direct", "link": "", "files_count": 2, "note": "TEST"}, headers=A).status_code == 200
+    assert requests.post(f"{VP}/sessions/{sid}/handoff", json={"mode": "direct"}, headers=A).status_code == 400  # سُلِّم مسبقاً
+    assert requests.get(f"{VP}/sessions/{sid}", headers=A).json()["status"] == "raw"
     q = requests.get(f"{VP}/editing/queue", headers=A).json()["items"]
     row = next(x for x in q if x["id"] == sid)
     assert row["handoff"]["status"] == "sent" and row["rec_events"] == 3
     assert requests.post(f"{VP}/sessions/{sid}/editing", json={"action": "done"}, headers=A).status_code == 400
     assert requests.post(f"{VP}/sessions/{sid}/editing", json={"action": "return"}, headers=A).status_code == 400
-    for a in ("receive", "start", "done"):
+    for a, want in (("receive", "editing"), ("start", "editing"), ("done", "edited")):
         assert requests.post(f"{VP}/sessions/{sid}/editing", json={"action": a}, headers=A).status_code == 200
-    assert requests.get(f"{VP}/sessions/{sid}", headers=A).json()["status"] == "filmed"  # المسيرة يدوية
+        assert requests.get(f"{VP}/sessions/{sid}", headers=A).json()["status"] == want  # المرحلة تتبع المونتاج
     # تقييم داخلي + ملاحظات للمدرس
     assert requests.put(f"{VP}/sessions/{sid}/review", json={"rating": "redo", "reason": "TEST", "internal_note": "سري"}, headers=A).status_code == 200
     n = requests.post(f"{VP}/studio/notes", json={"contract_id": cid, "session_id": sid, "kind": "alert", "text": "TEST الصوت منخفض"}, headers=A).json()["id"]
