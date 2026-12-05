@@ -392,7 +392,14 @@ async def put_settings(body: SettingsIn, u: dict = Depends(get_current_user)):
             raise HTTPException(status_code=400, detail="أضف مادة واحدة على الأقل (حتى 40 مادة)")
         t["signatures"] = [x for x in t["signatures"] if x.strip()][:8]
     for s in data["studios"]:
+        s["name"] = (s.get("name") or "").strip()
+        if not s["name"]:
+            raise HTTPException(status_code=400, detail="اسم الأستوديو مطلوب — اكتب الاسم أو احذف السطر الفارغ")
         s["id"] = s.get("id") or str(ObjectId())
+    cur_st = (await _settings(get_db()))["studios"]
+    for x in cur_st:
+        if x["id"] not in {s["id"] for s in data["studios"]} and await get_db().vp_sessions.count_documents({"studio_id": x["id"], "status": {"$nin": ["rejected", "cancelled"]}}):
+            raise HTTPException(status_code=400, detail=f"لا يمكن حذف «{x['name']}» لأن عليه مواعيد — أوقفه بإلغاء «يعمل» بدلاً من الحذف")
     for i, it in enumerate(data["default_items"]):
         it["key"] = it.get("key") or f"i{i}_{ObjectId()}"[:12]
         if it["kind"] not in ("fixed", "recording"):

@@ -272,3 +272,27 @@ def test_week_planner(H):
     assert requests.put(f"{VP}/contracts/{cid}/plan", json=plan, headers=A).json()["cancelled"] == 1
     wk = requests.get(f"{VP}/plan/week", params={"start": (sat + timedelta(days=7)).isoformat()}, headers=A).json()["items"]
     assert [x["status"] for x in wk if x["contract_id"] == cid] == ["cancelled"]
+
+
+def test_studio_delete_rename(H):
+    A = H["admin"]
+    st = requests.get(f"{VP}/settings", headers=A).json()
+    blank = {**st, "studios": st["studios"] + [{"name": " ", "location": "", "is_active": True}]}
+    assert requests.put(f"{VP}/settings", json=blank, headers=A).status_code == 400
+    st2 = requests.put(f"{VP}/settings", json={**st, "studios": st["studios"] + [{"name": "TEST_مؤقت", "location": "", "is_active": True}]}, headers=A).json()
+    new = next(x for x in st2["studios"] if x["name"] == "TEST_مؤقت")
+    new["name"] = "TEST_مؤقت2"
+    st3 = requests.put(f"{VP}/settings", json=st2, headers=A).json()
+    assert any(x["name"] == "TEST_مؤقت2" for x in st3["studios"])
+    st3["studios"] = [x for x in st3["studios"] if x["id"] != new["id"]]
+    assert requests.put(f"{VP}/settings", json=st3, headers=A).status_code == 200  # بلا مواعيد يُحذف
+    used = st["studios"][0]
+    cid = requests.post(f"{VP}/contracts", json={"teacher_id": TRID, "course_name": "TEST_DELST", "weekly_hours": 2, "start_date": datetime.now().date().isoformat()}, headers=A).json()["id"]
+    S["contracts"].append(cid)
+    requests.post(f"{VP}/contracts/{cid}/status", json={"action": "send"}, headers=A)
+    requests.post(f"{VP}/my/contracts/{cid}/accept", json=sig_payload(), headers=H["teacher"])
+    requests.post(f"{VP}/contracts/{cid}/status", json={"action": "issue"}, headers=A)
+    d = (datetime.now(timezone(timedelta(hours=3))).date() + timedelta(days=960)).isoformat()
+    requests.post(f"{VP}/sessions", json={"contract_id": cid, "lecture_no": 1, "lecture_title": "TEST", "studio_id": used["id"], "date": d, "start": "05:00", "est_minutes": 30}, headers=A)
+    r = requests.put(f"{VP}/settings", json={**st, "studios": [x for x in st["studios"] if x["id"] != used["id"]]}, headers=A)
+    assert r.status_code == 400 and "عليه مواعيد" in r.json()["detail"]

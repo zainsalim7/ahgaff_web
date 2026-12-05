@@ -9,6 +9,7 @@ import { SessionForm } from '../src/components/vp/SessionForm';
 import { SessionDetail } from '../src/components/vp/SessionDetail';
 import { VpSettings } from '../src/components/vp/VpSettings';
 import { useRouter } from 'expo-router';
+import { VpStatement } from '../src/components/vp/VpStatement';
 
 const Kpi = ({ l, v, c, on, active, testID }: any) => (
   <div onClick={on} style={{ ...card, flex: 1, minWidth: 130, marginBottom: 0, cursor: on ? 'pointer' : 'default', textAlign: 'center', borderWidth: 2, borderColor: active ? c : '#e6eaf0' }} data-testid={testID}>
@@ -18,18 +19,24 @@ const Kpi = ({ l, v, c, on, active, testID }: any) => (
 
 const ContractsTab = ({ settings, canManage, openSession }: any) => {
   const [f, setF] = useState({ status: '', q: '' }); const [data, setData] = useState<any>({ items: [], kpis: {} });
-  const [edit, setEdit] = useState<any>(null); const [open, setOpen] = useState(''); const [err, setErr] = useState(''); const [pg, setPg] = useState(0);
-  useEffect(() => setPg(0), [f]);
-  const PER = 10; const pages = Math.max(1, Math.ceil(data.items.length / PER)); const shown = data.items.slice(pg * PER, pg * PER + PER);
+  const [edit, setEdit] = useState<any>(null); const [open, setOpen] = useState(''); const [err, setErr] = useState(''); const [pg, setPg] = useState(0); const [grp, setGrp] = useState('pending');
+  useEffect(() => setPg(0), [f, grp]);
+  const G: Record<string, (c: any) => boolean> = { active: (c) => c.status === 'issued', late: (c) => c.status === 'issued' && c.progress.days_left < 0,
+    pending: (c) => ['sent', 'returned', 'teacher_accepted'].includes(c.status), stalled: (c) => c.progress.stalled > 0 };
+  const list = grp ? data.items.filter(G[grp]) : data.items;
+  const PER = 10; const pages = Math.max(1, Math.ceil(list.length / PER)); const shown = list.slice(pg * PER, pg * PER + PER);
+  const tg = (g: string) => setGrp(grp === g ? '' : g);
   const load = useCallback(() => api.get(vp('/contracts'), { params: f }).then((r) => { setData(r.data); setErr(''); }).catch((e) => setErr(errOf(e))), [f]);
   useEffect(() => { const t = setTimeout(load, 250); return () => clearTimeout(t); }, [load]);
   const k = data.kpis;
   return (
     <div data-testid="vp-contracts-tab">
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12 }}>
-        <Kpi l="عقود سارية" v={k.active || 0} c="#16a34a" testID="vp-kpi-active" /><Kpi l="متأخرة عن المهلة" v={k.late || 0} c="#b91c1c" testID="vp-kpi-late" />
-        <Kpi l="بانتظار المدرس/التعميد" v={k.pending_teacher || 0} c="#d97706" testID="vp-kpi-pending" /><Kpi l="تسجيلات متوقفة" v={k.stalled || 0} c="#b45309" testID="vp-kpi-stalled" />
-        {data.can_finance && <><Kpi l="المستحق" v={money(k.accrued)} c="#0f2440" testID="vp-kpi-accrued" /><Kpi l="المستلم" v={money(k.paid)} c="#2563eb" testID="vp-kpi-paid" /></>}
+        <Kpi l="كل العقود" v={data.items.length} c="#0f2440" active={!grp} on={() => setGrp('')} testID="vp-kpi-all" />
+        <Kpi l="بانتظار المدرس/التعميد" v={k.pending_teacher || 0} c="#d97706" active={grp === 'pending'} on={() => tg('pending')} testID="vp-kpi-pending" />
+        <Kpi l="عقود سارية" v={k.active || 0} c="#16a34a" active={grp === 'active'} on={() => tg('active')} testID="vp-kpi-active" />
+        <Kpi l="متأخرة عن المهلة" v={k.late || 0} c="#b91c1c" active={grp === 'late'} on={() => tg('late')} testID="vp-kpi-late" />
+        <Kpi l="فيها تسجيلات متوقفة" v={data.items.filter(G.stalled).length} c="#b45309" active={grp === 'stalled'} on={() => tg('stalled')} testID="vp-kpi-stalled" />
       </div>
       <div style={card}>
         <div style={{ display: 'flex', gap: 8, marginBottom: 10, flexWrap: 'wrap' }}>
@@ -39,16 +46,15 @@ const ContractsTab = ({ settings, canManage, openSession }: any) => {
           {canManage && <button onClick={() => setEdit({})} style={btn('#16a34a')} data-testid="vp-c-new">+ عقد جديد</button>}
         </div>
         {!!err && <div style={{ color: '#b91c1c' }} data-testid="vp-c-error">{err}</div>}
-        {data.items.length === 0 ? <Empty text="لا توجد عقود" /> : (
+        {list.length === 0 ? <Empty text={grp ? 'لا توجد عقود في هذا الفلتر — اضغط «كل العقود»' : 'لا توجد عقود'} /> : (
           <div style={{ overflowX: 'auto' }}><table style={{ width: '100%', borderCollapse: 'collapse' }}>
-            <thead><tr>{['رقم العقد', 'المدرس', 'المقرر / القسم', 'المهلة', 'الإنجاز', ...(data.can_finance ? ['المستحق / المستلم'] : []), 'الحالة'].map((h) => <th key={h} style={th}>{h}</th>)}</tr></thead>
+            <thead><tr>{['رقم العقد', 'المدرس', 'المقرر / القسم', 'المهلة', 'الإنجاز', 'الحالة'].map((h) => <th key={h} style={th}>{h}</th>)}</tr></thead>
             <tbody>{shown.map((c: any) => { const p = c.progress; const late = c.status === 'issued' && p.days_left < 0; return (
               <tr key={c.id} onClick={() => setOpen(c.id)} style={{ cursor: 'pointer' }} data-testid={`vp-c-row-${c.id}`}>
                 <td style={{ ...td, fontWeight: 800 }}>{c.ref_no}</td><td style={td}>{c.teacher_name}</td>
                 <td style={td}>{c.course_name}<div style={{ fontSize: 10.5, color: '#64748b' }}>{c.department_name}</div></td>
                 <td style={td}>{c.end_date}<div style={{ fontSize: 10.5, color: late ? '#b91c1c' : '#64748b', fontWeight: late ? 800 : 400 }}>{p.days_left == null ? '' : late ? `متأخر ${-p.days_left} يوم` : `متبقٍ ${p.days_left} يوم`}</div></td>
                 <td style={{ ...td, minWidth: 150 }}><Bar pct={p.percent} color={late ? '#b91c1c' : '#16a34a'} /><div style={{ marginTop: 3 }}><Bar pct={p.production_percent} color="#7c3aed" /></div><div style={{ fontSize: 10.5, color: '#64748b', marginTop: 3 }}>{p.recorded_hours}/{p.required_hours} ساعة · إنتاج {p.production_percent}% · {p.items_accepted} بند مقبول{p.stalled ? ` · ⛔ ${p.stalled}` : ''}</div></td>
-                {data.can_finance && <td style={td}>{money(p.accrued)}<div style={{ fontSize: 10.5, color: '#16a34a' }}>استلم {money(p.paid)}{p.pending ? ` · معلّق ${money(p.pending)}` : ''}</div></td>}
                 <td style={td}><Badge text={c.status_ar} color={C_COLOR[c.status]} />{c.app_collapsed && c.status === 'completed' && <div style={{ fontSize: 10.5, color: '#7c3aed', marginTop: 3 }} data-testid={`vp-c-collapsed-${c.id}`}>🙈 ملخص فقط في التطبيق</div>}</td>
               </tr>); })}</tbody>
           </table>
@@ -56,7 +62,7 @@ const ContractsTab = ({ settings, canManage, openSession }: any) => {
             <button disabled={pg === 0} onClick={() => setPg(pg - 1)} style={btn('#f1f5f9', { color: '#0f2440', opacity: pg === 0 ? 0.4 : 1, padding: '4px 10px' })} data-testid="vp-c-prev">السابق</button>
             {Array.from({ length: pages }, (_, i) => <button key={i} onClick={() => setPg(i)} style={btn(i === pg ? '#0f2440' : '#f1f5f9', { color: i === pg ? '#fff' : '#0f2440', padding: '4px 10px', minWidth: 34 })} data-testid={`vp-c-page-${i + 1}`}>{i + 1}</button>)}
             <button disabled={pg >= pages - 1} onClick={() => setPg(pg + 1)} style={btn('#f1f5f9', { color: '#0f2440', opacity: pg >= pages - 1 ? 0.4 : 1, padding: '4px 10px' })} data-testid="vp-c-next">التالي</button>
-            <span style={{ fontSize: 12, color: '#64748b', marginInlineStart: 8 }}>{data.items.length} عقد</span>
+            <span style={{ fontSize: 12, color: '#64748b', marginInlineStart: 8 }}>{list.length} عقد</span>
           </div>}</div>)}
       </div>
       {edit && <Modal title={edit.id ? `تعديل العقد ${edit.ref_no}` : 'عقد إنتاج مرئي جديد'} onClose={() => setEdit(null)} width={900} testID="vp-c-form-modal" closeOnOverlay={false}>
@@ -133,16 +139,16 @@ const StudioTab = ({ settings, canStudio, openSession, reloadKey }: any) => {
 };
 
 export default function VideoProductionPage() {
-  const { hasPermission } = useAuth();
+  const { hasPermission, user } = useAuth();
   const canManage = hasPermission('vp_manage_contracts'); const canStudio = hasPermission('vp_studio');
   const router = useRouter(); const canPlan = hasPermission('vp_manage_plan');
-  const canMgr = hasPermission('vp_studio_manager');
+  const canMgr = hasPermission('vp_studio_manager'); const canStmt = user?.role === 'admin' || hasPermission('vp_payments');
   const allowed = canManage || canStudio || canMgr || hasPermission('vp_view') || hasPermission('vp_payments');
   const studioOnly = canStudio && !canManage && !canMgr && !canPlan && !hasPermission('vp_view') && !hasPermission('vp_payments') && !hasPermission('vp_editor');
-  const [tab, setTab] = useState<'contracts' | 'studio' | 'settings'>(studioOnly ? 'studio' : 'contracts');
+  const [tab, setTab] = useState<'contracts' | 'studio' | 'statement' | 'settings'>(studioOnly ? 'studio' : 'contracts');
   const [settings, setSettings] = useState<any>(null); const [sess, setSess] = useState(''); const [rk, setRk] = useState(0);
   useEffect(() => { if (allowed) api.get(vp('/settings')).then((r) => setSettings(r.data)).catch(() => {}); }, [allowed]);
-  const tabs = (studioOnly ? [['studio', 'مواعيد الأستوديو']] : [['contracts', 'العقود والمتابعة'], ['studio', 'الأستوديو ومسيرة التسجيل'], ...(canManage || canMgr ? [['settings', 'الإعدادات']] : [])]) as [typeof tab, string][];
+  const tabs = (studioOnly ? [['studio', 'مواعيد الأستوديو']] : [['contracts', 'العقود والمتابعة'], ['studio', 'الأستوديو ومسيرة التسجيل'], ...(canStmt ? [['statement', '💰 كشف الحساب']] : []), ...(canManage || canMgr ? [['settings', 'الإعدادات']] : [])]) as [typeof tab, string][];
   return (
     <CorrPage title="🎬 الإنتاج المرئي" subtitle="عقود المعلمين للتسجيل المرئي — البنود والمستحقات، حجز الأستوديوهات، ومسيرة كل محاضرة من التصوير حتى النشر" testID="vp-page" hideNav loading={allowed && !settings}>
       {!allowed ? <Empty text="ليس لديك صلاحية للوصول إلى الإنتاج المرئي" /> : (<>
@@ -152,6 +158,7 @@ export default function VideoProductionPage() {
         </div>
         {tab === 'contracts' && <ContractsTab settings={settings} canManage={canManage} openSession={setSess} />}
         {tab === 'studio' && <StudioTab settings={settings} canStudio={canStudio} openSession={setSess} reloadKey={rk} />}
+        {tab === 'statement' && canStmt && <VpStatement />}
         {tab === 'settings' && settings && (canManage || canMgr) && <VpSettings settings={settings} onSaved={setSettings} />}
         {sess && <Modal title="مسيرة تسجيل الجزء" onClose={() => setSess('')} width={900} testID="vp-s-detail-modal"><SessionDetail id={sess} settings={settings} onChanged={() => setRk((x) => x + 1)} /></Modal>}
       </>)}

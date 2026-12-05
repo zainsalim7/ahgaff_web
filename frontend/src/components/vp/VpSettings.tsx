@@ -27,6 +27,7 @@ export const VpSettings = ({ settings, onSaved }: { settings: any; onSaved: (s: 
             <input style={{ ...inp, flex: 1 }} placeholder="اسم الأستوديو" value={s.name} onChange={(e) => setRow('studios', i, 'name', e.target.value)} data-testid={`vp-set-studio-name-${i}`} />
             <input style={{ ...inp, flex: 1 }} placeholder="المكان" value={s.location} onChange={(e) => setRow('studios', i, 'location', e.target.value)} data-testid={`vp-set-studio-loc-${i}`} />
             <label style={{ fontSize: 12, display: 'flex', gap: 4 }}><input type="checkbox" checked={s.is_active !== false} onChange={(e) => setRow('studios', i, 'is_active', e.target.checked)} data-testid={`vp-set-studio-active-${i}`} />يعمل</label>
+            <button onClick={() => { if (window.confirm(`حذف «${s.name || 'أستوديو بلا اسم'}»؟ (لا يُحذف إن كان عليه مواعيد) — ثم اضغط «حفظ الإعدادات»`)) set('studios', f.studios.filter((_: any, j: number) => j !== i)); }} style={btn('#fee2e2', { color: '#b91c1c', padding: '6px 10px', fontSize: 12 })} data-testid={`vp-set-studio-del-${i}`}>✕ حذف</button>
             <button onClick={() => setPick(pick === i ? -1 : i)} style={btn('#eef2ff', { color: '#3730a3', padding: '6px 10px', fontSize: 12 })} data-testid={`vp-set-studio-staff-btn-${i}`}>👥 الموظفون ({(s.staff_ids || []).length || 'الكل'})</button>
           </div>
           {pick === i && <div style={{ border: '1px dashed #c7d2fe', borderRadius: 10, padding: 8, marginTop: 4, display: 'flex', flexWrap: 'wrap', gap: 10 }} data-testid={`vp-set-studio-staff-${i}`}>
