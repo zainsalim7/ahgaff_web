@@ -296,3 +296,37 @@ def test_studio_delete_rename(H):
     requests.post(f"{VP}/sessions", json={"contract_id": cid, "lecture_no": 1, "lecture_title": "TEST", "studio_id": used["id"], "date": d, "start": "05:00", "est_minutes": 30}, headers=A)
     r = requests.put(f"{VP}/settings", json={**st, "studios": [x for x in st["studios"] if x["id"] != used["id"]]}, headers=A)
     assert r.status_code == 400 and "عليه مواعيد" in r.json()["detail"]
+
+
+def test_teacher_screen(H):
+    A, T = H["admin"], H["teacher"]
+    s1 = requests.get(f"{VP}/settings", headers=A).json()["studios"][0]["id"]
+    cid = requests.post(f"{VP}/contracts", json={"teacher_id": TRID, "course_name": "TEST_SCREEN", "weekly_hours": 2, "start_date": datetime.now().date().isoformat()}, headers=A).json()["id"]
+    S["contracts"].append(cid)
+    requests.post(f"{VP}/contracts/{cid}/status", json={"action": "send"}, headers=A)
+    requests.post(f"{VP}/my/contracts/{cid}/accept", json=sig_payload(), headers=T)
+    requests.post(f"{VP}/contracts/{cid}/status", json={"action": "issue"}, headers=A)
+    d = (datetime.now(timezone(timedelta(hours=3))).date() + timedelta(days=970)).isoformat()
+    sid = requests.post(f"{VP}/sessions", json={"contract_id": cid, "lecture_no": 1, "lecture_title": "TEST", "studio_id": s1, "date": d, "start": "05:00", "est_minutes": 30}, headers=A).json()["id"]
+    requests.post(f"{VP}/sessions/{sid}/action", json={"action": "confirm"}, headers=A)
+    code = requests.post(f"{VP}/sessions/{sid}/screen", headers=A).json()["code"]
+    assert len(code) == 6 and requests.get(f"{VP}/sessions/{sid}/rec", headers=A).json()["screen_code"] == code
+    assert requests.get(f"{VP}/screen/000000x").status_code == 404
+    g = requests.get(f"{VP}/screen/{code}").json()  # بلا تسجيل دخول
+    assert g["state"] == "idle" and g["teacher_name"] and "amount" not in str(g)
+    assert requests.put(f"{VP}/sessions/{sid}/live", json={"state": "running", "elapsed": 30, "file_no": 1}, headers=A).json()["cmd"] is None
+    g = requests.get(f"{VP}/screen/{code}").json()
+    assert g["state"] == "running" and g["elapsed"] >= 30
+    assert requests.post(f"{VP}/screen/{code}/cmd", json={"action": "jump"}).status_code == 400
+    assert requests.post(f"{VP}/screen/{code}/cmd", json={"action": "pause"}).status_code == 200
+    assert requests.post(f"{VP}/screen/{code}/cmd", json={"action": "resume", "by": "remote"}).status_code == 200
+    c1 = requests.put(f"{VP}/sessions/{sid}/live", json={"state": "running", "elapsed": 32}, headers=A).json()["cmd"]
+    c2 = requests.put(f"{VP}/sessions/{sid}/live", json={"state": "paused", "elapsed": 33}, headers=A).json()["cmd"]
+    assert c1["action"] == "pause" and c1["by"] == "teacher" and c1["age_ms"] >= 0 and c2["action"] == "resume" and c2["by"] == "remote"
+    assert requests.put(f"{VP}/sessions/{sid}/live", json={"state": "running", "elapsed": 34}, headers=A).json()["cmd"] is None
+    ev = {"id": "e1", "type": "cut", "press": 20, "at": 10, "end": 15, "reason": "", "note": "", "by": "teacher"}
+    requests.put(f"{VP}/sessions/{sid}/rec", json={"files": [{"no": 1, "events": [ev], "dur": 40}]}, headers=A)
+    assert requests.get(f"{VP}/sessions/{sid}/rec", headers=A).json()["rec"]["files"][0]["events"][0]["by"] == "teacher"
+    requests.post(f"{VP}/sessions/{sid}/rec/end", headers=A)
+    assert requests.get(f"{VP}/screen/{code}").status_code == 404
+    assert requests.post(f"{VP}/sessions/{sid}/screen", headers=A).status_code == 400

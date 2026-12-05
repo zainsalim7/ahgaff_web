@@ -4,7 +4,10 @@ import api from '../src/services/api';
 import { CorrPage, Badge, btn, card, inp, lbl, td, th } from '../src/components/corr/CorrUI';
 import { errOf, vp } from '../src/components/vp/vpUi';
 
-type Ev = { id: string; type: 'cut' | 'mark'; press: number; at: number; end: number | null; reason: string; note: string };
+type Ev = { id: string; type: 'cut' | 'mark'; press: number; at: number; end: number | null; reason: string; note: string; by?: string };
+const BY: Record<string, string> = { teacher: '👨‍🏫 المدرس', remote: '🎛️ الريموت' };
+const KEYS = ['PageDown', 'PageUp', 'ArrowRight', 'ArrowLeft', 'ArrowDown', 'ArrowUp', 'b', 'B', '.'];
+const beep = () => { try { const a = new (window as any).AudioContext(); const o = a.createOscillator(); o.frequency.value = 880; o.connect(a.destination); o.start(); setTimeout(() => { o.stop(); a.close(); }, 250); } catch { /* */ } };
 type File = { no: number; events: Ev[]; dur?: number | null };
 const uid = () => Math.random().toString(36).slice(2, 10);
 const fmt = (s: number | null | undefined) => { if (s == null) return '—'; const v = Math.max(0, Math.round(s)); const h = Math.floor(v / 3600), m = Math.floor((v % 3600) / 60), x = v % 60; return `${h ? `${h}:` : ''}${String(m).padStart(2, '0')}:${String(x).padStart(2, '0')}`; };
@@ -59,7 +62,7 @@ export default function VpRecorder() {
   const [openCut, setOpenCut] = useState(''); const [last, setLast] = useState(''); const [msg, setMsg] = useState<{ ok: boolean; t: string } | null>(null);
   const saveT = useRef<any>(null);
   const reload = () => api.get(vp(`/sessions/${id}/rec`)).then((r) => setD(r.data)).catch(() => {});
-  useEffect(() => { api.get(vp(`/sessions/${id}/rec`)).then((r) => { setD(r.data); setFiles(r.data.rec.files?.length ? r.data.rec.files : [{ no: 1, events: [] }]); setOffset(r.data.rec.offset || 0); setCur(Math.max(0, (r.data.rec.files?.length || 1) - 1)); }).catch((e) => setMsg({ ok: false, t: errOf(e) })); }, [id]);
+  useEffect(() => { api.get(vp(`/sessions/${id}/rec`)).then((r) => { setD(r.data); setFiles(r.data.rec.files?.length ? r.data.rec.files : [{ no: 1, events: [] }]); setOffset(r.data.rec.offset || 0); setCur(Math.max(0, (r.data.rec.files?.length || 1) - 1)); if (!r.data.lock?.recording) setCode(r.data.screen_code || ''); }).catch((e) => setMsg({ ok: false, t: errOf(e) })); }, [id]);
   useEffect(() => { if (!run) return; const t = setInterval(() => setNow(Date.now()), 250); return () => clearInterval(t); }, [run]);
   const el = run ? (now - t0) / 1000 : 0; const rw = d?.settings?.rewind_sec ?? 10;
   const persist = useCallback((fs: File[], off = offset) => { clearTimeout(saveT.current); saveT.current = setTimeout(() => api.put(vp(`/sessions/${id}/rec`), { files: fs, offset: off }).catch((e) => setMsg({ ok: false, t: errOf(e) })), 400); }, [id, offset]);
@@ -70,8 +73,31 @@ export default function VpRecorder() {
     if (files[cur]?.events.length) { const fs = [...files, { no: files.length + 1, events: [] }]; setF(fs); setCur(fs.length - 1); setLast(''); }
     setT0(Date.now()); setNow(Date.now()); setRun(true); setMsg(null);
   };
-  const cut = () => { const p = e0(); const ev: Ev = { id: uid(), type: 'cut', press: p, at: Math.max(0, p - rw), end: null, reason: '', note: '' }; mutate(cur, (x) => [...x, ev]); setOpenCut(ev.id); setLast(ev.id); };
-  const resume = () => { const p = e0(); mutate(cur, (x) => x.map((e) => (e.id === openCut ? { ...e, end: Math.max(e.at, p) } : e))); setOpenCut(''); };
+  const cut = (p = e0(), by = '') => { const ev: Ev = { id: uid(), type: 'cut', press: p, at: Math.max(0, p - rw), end: null, reason: '', note: '', by }; mutate(cur, (x) => [...x, ev]); setOpenCut(ev.id); setLast(ev.id); };
+  const resume = (p = e0()) => { mutate(cur, (x) => x.map((e) => (e.id === openCut ? { ...e, end: Math.max(e.at, p) } : e))); setOpenCut(''); };
+  const [code, setCode] = useState(''); const [alert, setAlert] = useState('');
+  const act = useRef<any>({}); act.current = { run, openCut, cut, resume, e0, file: files[cur]?.no || 1, ended: !!d?.lock?.recording };
+  const apply = (action: string, p: number, by: string) => {
+    const a = act.current; if (!a.run) return;
+    if (action === 'pause' && !a.openCut) a.cut(p, by); else if (action === 'resume' && a.openCut) a.resume(p); else return;
+    setAlert(`${BY[by] || ''} ${action === 'pause' ? '⏸ أوقف التسجيل' : '▶ استأنف'}`); beep(); setTimeout(() => setAlert(''), 4000);
+  };
+  useEffect(() => {
+    if (!code) return;
+    const t = setInterval(async () => {
+      const a = act.current;
+      try {
+        const r = await api.put(vp(`/sessions/${id}/live`), { state: a.run ? (a.openCut ? 'paused' : 'running') : a.ended ? 'ended' : 'idle', elapsed: a.run ? a.e0() : 0, file_no: a.file });
+        const c = r.data.cmd; if (c) apply(c.action, Math.max(0, act.current.e0() - c.age_ms / 1000), c.by);
+      } catch { /* */ }
+    }, 1000);
+    return () => clearInterval(t);
+  }, [code, id]);
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => { if (!KEYS.includes(e.key) || ['INPUT', 'TEXTAREA', 'SELECT'].includes((e.target as any)?.tagName)) return; e.preventDefault(); const a = act.current; apply(a.openCut ? 'resume' : 'pause', a.e0(), 'remote'); };
+    window.addEventListener('keydown', k); return () => window.removeEventListener('keydown', k);
+  }, []);
+  const pair = async () => { try { setCode((await api.post(vp(`/sessions/${id}/screen`))).data.code); } catch (e) { setMsg({ ok: false, t: errOf(e) }); } };
   const mark = () => { const p = e0(); const ev: Ev = { id: uid(), type: 'mark', press: p, at: Math.max(0, p - rw), end: null, reason: '', note: '' }; mutate(cur, (x) => [...x, ev]); setLast(ev.id); };
   const closeOpen = (fs: File[]) => fs.map((f, i) => (i !== cur ? f : { ...f, dur: e0(), events: f.events.map((e) => (e.id === openCut ? { ...e, end: Math.max(e.at, e0()) } : e)) }));
   const newFile = () => { const fs = [...closeOpen(files), { no: files.length + 1, events: [] }]; setF(fs); setCur(fs.length - 1); setOpenCut(''); setLast(''); setT0(Date.now()); };
@@ -94,10 +120,13 @@ export default function VpRecorder() {
           <div style={{ fontSize: 56, fontWeight: 900, fontFamily: 'monospace', direction: 'ltr', color: openCut ? '#b91c1c' : '#0f2440' }} data-testid="vp-rec-clock">{fmt(el)}</div>
           {lk.recording && !run && <div style={{ background: ro ? '#f1f5f9' : '#fef3c7', color: ro ? '#334155' : '#92400e', borderRadius: 10, padding: 8, fontWeight: 800, fontSize: 13, margin: '6px 0' }} data-testid="vp-rec-locked">🔒 {lk.reason}</div>}
           {!!s?.reshoot_of_ref && <div style={{ fontSize: 12, color: '#7c3aed', fontWeight: 800 }} data-testid="vp-rec-reshoot">🔁 إعادة تصوير لـ {s.reshoot_of_ref}</div>}
-          <div style={{ fontSize: 11.5, color: '#94a3b8' }}>كل ضغطة تُسجَّل قبل لحظة الضغط بـ {rw} ثوانٍ (قابل للتعديل من صفحة مدير الأستوديو)</div>
+          {!!alert && <div style={{ background: '#dc2626', color: '#fff', borderRadius: 12, padding: 10, fontWeight: 900, fontSize: 18, margin: '6px 0' }} data-testid="vp-rec-alert">{alert}</div>}
+          {!lk.recording && <div style={{ margin: '6px 0' }}>{code ? <span style={{ background: '#eef2ff', color: '#3730a3', borderRadius: 10, padding: '6px 14px', fontWeight: 800 }} data-testid="vp-rec-code">📺 رمز شاشة المدرس: <span dir="ltr" style={{ fontSize: 22, letterSpacing: 4 }}>{code}</span> — يفتح المدرس <b dir="ltr">/vp-screen</b></span>
+            : <button onClick={pair} style={btn('#eef2ff', { color: '#3730a3' })} data-testid="vp-rec-pair">📺 ربط شاشة المدرس</button>}</div>}
+          <div style={{ fontSize: 11.5, color: '#94a3b8' }}>الريموت اللاسلكي/الدوّاسة الموصول بهذا الجهاز: أي ضغطة = توقف/استئناف · كل ضغطة تُسجَّل قبل لحظة الضغط بـ {rw} ثوانٍ (قابل للتعديل من صفحة مدير الأستوديو)</div>
           <div style={{ display: 'flex', gap: 10, justifyContent: 'center', flexWrap: 'wrap', marginTop: 14 }}>
             {!run ? !lk.recording && <button onClick={start} style={big('#16a34a')} data-testid="vp-rec-start">▶ بدء التسجيل</button> : <>
-              {!openCut ? <button onClick={cut} style={big('#dc2626')} data-testid="vp-rec-cut">⏸ انقطاع</button> : <button onClick={resume} style={big('#16a34a')} data-testid="vp-rec-resume">▶ استئناف</button>}
+              {!openCut ? <button onClick={() => cut()} style={big('#dc2626')} data-testid="vp-rec-cut">⏸ انقطاع</button> : <button onClick={() => resume()} style={big('#16a34a')} data-testid="vp-rec-resume">▶ استئناف</button>}
               <button onClick={mark} style={big('#d97706')} data-testid="vp-rec-mark">📍 علامة</button>
               <button onClick={newFile} style={big('#4f46e5')} data-testid="vp-rec-newfile">🎞️ ملف جديد</button>
               <button onClick={stop} style={big('#334155')} data-testid="vp-rec-stop">⏹ إنهاء</button></>}
@@ -118,7 +147,7 @@ export default function VpRecorder() {
             <button onClick={() => dl('csv')} style={btn('#475569')} data-testid="vp-rec-csv">CSV</button><button onClick={() => dl('edl')} style={btn('#475569')} data-testid="vp-rec-edl">EDL</button></div>
           <div style={{ overflowX: 'auto' }}><table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 640 }}><thead><tr>{['الملف', 'النوع', 'من', 'إلى', 'السبب', 'ملاحظة', ''].map((h) => <th key={h} style={th}>{h}</th>)}</tr></thead>
             <tbody>{files.flatMap((f, fi) => f.events.map((e) => (
-              <tr key={e.id} data-testid={`vp-rec-ev-${e.id}`}><td style={td}>{f.no}</td><td style={td}>{e.type === 'cut' ? '⏸ انقطاع' : '📍 علامة'}</td>
+              <tr key={e.id} data-testid={`vp-rec-ev-${e.id}`}><td style={td}>{f.no}</td><td style={td}>{e.type === 'cut' ? '⏸ انقطاع' : '📍 علامة'}{e.by && <div style={{ fontSize: 10.5, color: '#7c3aed' }}>{BY[e.by]}</div>}</td>
                 <td style={td}>{ro ? fmt(e.at) : <TimeInput v={e.at} onSet={(x) => x != null && mutate(fi, (l) => l.map((y) => (y.id === e.id ? { ...y, at: x } : y)))} testID={`vp-rec-at-${e.id}`} />}</td>
                 <td style={td}>{e.type === 'cut' ? ro ? fmt(e.end) : <TimeInput v={e.end} onSet={(x) => mutate(fi, (l) => l.map((y) => (y.id === e.id ? { ...y, end: x } : y)))} testID={`vp-rec-end-${e.id}`} /> : '—'}</td>
                 <td style={td}>{e.reason || '—'}</td>

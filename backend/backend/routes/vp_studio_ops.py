@@ -234,6 +234,7 @@ class Ev(BaseModel):
     end: Optional[float] = None
     reason: str = ""
     note: str = ""
+    by: str = ""  # "" المصور | teacher شاشة المدرس | remote زر لاسلكي
 
 
 class RecFile(BaseModel):
@@ -279,7 +280,7 @@ async def get_rec(sid: str, u: dict = Depends(get_current_user)):
     return {"session": {"id": sid, "ref_no": s["ref_no"], "teacher_name": s["teacher_name"], "course_name": s["course_name"], "lecture_no": s["lecture_no"],
                         "lecture_title": s.get("lecture_title", ""), "date": s["date"], "start": s["start"], "status": s["status"], "reshoot_of_ref": s.get("reshoot_of_ref", "")},
             "rec": o.get("rec") or {"files": [{"no": 1, "events": []}], "offset": 0}, "handoff": o.get("handoff"), "lock": _lock(s, o), "settings": await ops_settings(db),
-            "net": _net(o.get("rec") or {}), "actual_minutes": s.get("actual_minutes"), "steps": {k: (await _flow(db)).names.get(k, k) for k in ("filmed", "raw", "editing", "edited")}}
+            "net": _net(o.get("rec") or {}), "actual_minutes": s.get("actual_minutes"), "screen_code": (o.get("screen") or {}).get("code", ""), "steps": {k: (await _flow(db)).names.get(k, k) for k in ("filmed", "raw", "editing", "edited")}}
 
 
 class FilmedIn(BaseModel):
@@ -519,3 +520,84 @@ async def reshoot(sid: str, body: ReshootIn, u: dict = Depends(get_current_user)
                                                                   "history": _hist(f"طلب إعادة تصوير ← {r['ref_no']}", u, body.reason.strip())}})
     await log_activity(u, "vp_reshoot", "vp_sessions", sid, f"إعادة تصوير {s['ref_no']} ← {r['ref_no']}")
     return {"id": r["id"], "ref_no": r["ref_no"]}
+
+
+# ───────── 📺 شاشة المدرس: رمز ربط 6 أرقام + مؤقت + توقف/استئناف (بلا تسجيل دخول) ─────────
+import random  # noqa: E402
+import re  # noqa: E402
+from datetime import datetime  # noqa: E402
+
+SCREEN_TTL_H = 12
+
+
+@router.post("/sessions/{sid}/screen")
+async def screen_code(sid: str, u: dict = Depends(get_current_user)):
+    _need(u, P_STUDIO, P_MGR)
+    db = get_db()
+    s = await _sess(db, sid, u)
+    if _lock(s, await _ops(db, sid))["recording"]:
+        raise HTTPException(status_code=400, detail="التسجيل مقفل لهذا الموعد")
+    for _ in range(20):
+        code = f"{random.randint(0, 999999):06d}"
+        if not await db.vp_session_ops.find_one({"screen.code": code}):
+            break
+    await db.vp_session_ops.update_one({"_id": sid}, {"$set": {"screen": {"code": code, "at": _now().isoformat()}, "cmds": []}}, upsert=True)
+    return {"code": code}
+
+
+class LiveIn(BaseModel):
+    state: str = "idle"  # idle | running | paused | ended
+    elapsed: float = 0
+    file_no: int = 1
+
+
+@router.put("/sessions/{sid}/live")
+async def put_live(sid: str, body: LiveIn, u: dict = Depends(get_current_user)):
+    """المصور ينشر حالة المؤقت كل ثانية ويستلم أمراً واحداً من شاشة المدرس (مع عمره بالملّي ثانية)"""
+    _need(u, P_STUDIO, P_MGR)
+    db = get_db()
+    now = _now()
+    o = await db.vp_session_ops.find_one_and_update({"_id": sid}, {"$set": {"live": {**body.dict(), "at": now.isoformat()}}, "$pop": {"cmds": -1}}, projection={"cmds": {"$slice": 1}}, upsert=True)
+    cmd = ((o or {}).get("cmds") or [None])[0]
+    if cmd:
+        cmd["age_ms"] = max(0, int((now - datetime.fromisoformat(cmd["at"])).total_seconds() * 1000))
+    return {"cmd": cmd}
+
+
+async def _by_code(db, code: str) -> dict:
+    o = await db.vp_session_ops.find_one({"screen.code": code}) if re.fullmatch(r"\d{6}", code or "") else None
+    if not o or datetime.fromisoformat(o["screen"]["at"]) < _now() - timedelta(hours=SCREEN_TTL_H) or (o.get("rec") or {}).get("ended_at"):
+        raise HTTPException(status_code=404, detail="الرمز غير صحيح أو انتهى التسجيل")
+    return o
+
+
+@router.get("/screen/{code}")
+async def screen_get(code: str):
+    db = get_db()
+    o = await _by_code(db, code)
+    s = await db.vp_sessions.find_one({"_id": _oid(o["_id"])}, {"teacher_name": 1, "course_name": 1, "lecture_no": 1, "lecture_title": 1})
+    lv = o.get("live") or {"state": "idle", "elapsed": 0, "file_no": 1}
+    age = (_now() - datetime.fromisoformat(lv["at"])).total_seconds() if lv.get("at") else 0
+    if age > 8 and lv["state"] in ("running", "paused"):
+        lv = {**lv, "state": "offline"}
+    el = lv.get("elapsed", 0) + (age if lv["state"] in ("running", "paused") else 0)
+    return {"teacher_name": (s or {}).get("teacher_name", ""), "course_name": (s or {}).get("course_name", ""), "lecture_no": (s or {}).get("lecture_no"),
+            "lecture_title": (s or {}).get("lecture_title", ""), "state": lv["state"], "elapsed": round(el, 1), "file_no": lv.get("file_no", 1),
+            "pending": len(o.get("cmds") or [])}
+
+
+class CmdIn(BaseModel):
+    action: str  # pause | resume
+    by: str = "teacher"
+
+
+@router.post("/screen/{code}/cmd")
+async def screen_cmd(code: str, body: CmdIn):
+    if body.action not in ("pause", "resume") or body.by not in ("teacher", "remote"):
+        raise HTTPException(status_code=400, detail="أمر غير معروف")
+    db = get_db()
+    o = await _by_code(db, code)
+    if len(o.get("cmds") or []) >= 5:
+        raise HTTPException(status_code=429, detail="انتظر لحظة")
+    await db.vp_session_ops.update_one({"_id": o["_id"]}, {"$push": {"cmds": {"action": body.action, "by": body.by, "at": _now().isoformat()}}})
+    return {"ok": True}
