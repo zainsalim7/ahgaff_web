@@ -67,6 +67,7 @@ class Period(BaseModel):
 
 class PlanIn(BaseModel):
     periods: List[Period] = []
+    template: List[Slot] = []  # الحصص الأسبوعية الثابتة (شبكة الأسبوع) — تُولَّد منها الفترات
 
 
 def _d(s: str, label: str) -> Date:
@@ -106,13 +107,19 @@ def _expand(plan: PlanIn, st: dict) -> List[dict]:
             key = f"{day.isoformat()} {start}"
             out.append({"date": day.isoformat(), "start": start, "end": _end(start, s.minutes), "minutes": s.minutes, "studio_id": s.studio_id,
                         "period_id": p.id, "slot_id": sid, "key": key, "skipped": key in p.skip})
-    out.sort(key=lambda x: (x["date"], x["start"]))
-    seen = set()
+    out.sort(key=lambda x: (x["date"], x["start"], x["skipped"]))
+    seen, same, res = set(), set(), []
     for o in out:
+        k = (o["date"], o["start"], o["end"], o["studio_id"])
+        if k in same and not o["skipped"]:
+            continue  # نفس الموعد من توليدين متداخلين — يُحتسب مرة واحدة
         if (o["date"], o["start"]) in seen and not o["skipped"]:
             o["dup"] = True
-        seen.add((o["date"], o["start"]))
-    return out
+        if not o["skipped"]:
+            seen.add((o["date"], o["start"]))
+            same.add(k)
+        res.append(o)
+    return res
 
 
 async def _teacher_ids(db, tid: str) -> List[str]:
@@ -192,10 +199,10 @@ async def plan_contracts(q: str = "", u: dict = Depends(get_current_user)):
     from .video_production import _scope_q
     query = {**_scope_q(u), "status": {"$in": [*PLAN_OK, "completed"]}}
     items = []
-    async for c in db.vp_contracts.find(query, {"ref_no": 1, "teacher_name": 1, "course_name": 1, "department_name": 1, "status": 1, "plan": 1}).sort("updated_at", -1):
+    async for c in db.vp_contracts.find(query, {"ref_no": 1, "teacher_id": 1, "teacher_name": 1, "course_name": 1, "department_name": 1, "status": 1, "plan": 1}).sort("updated_at", -1):
         if q.strip() and q.strip() not in f"{c.get('teacher_name', '')} {c.get('course_name', '')} {c.get('ref_no', '')}":
             continue
-        items.append({"id": str(c["_id"]), "ref_no": c.get("ref_no"), "teacher_name": c.get("teacher_name"), "course_name": c.get("course_name"),
+        items.append({"id": str(c["_id"]), "ref_no": c.get("ref_no"), "teacher_id": c.get("teacher_id"), "teacher_name": c.get("teacher_name"), "course_name": c.get("course_name"),
                       "department_name": c.get("department_name", ""), "status": c["status"], "can_plan": c["status"] in PLAN_OK,
                       "periods": len((c.get("plan") or {}).get("periods") or [])})
     return {"items": items}
@@ -207,7 +214,7 @@ async def get_plan(cid: str, u: dict = Depends(get_current_user)):
     c = await _plan_contract(db, cid, u)
     fl = await _flow(db)
     sess = [_sess_out(s, fl) for s in await db.vp_sessions.find({"contract_id": cid, "source": "plan"}).sort([("date", 1), ("start", 1)]).to_list(2000)]
-    return {"contract": {"id": cid, "ref_no": c.get("ref_no"), "teacher_name": c.get("teacher_name"), "course_name": c.get("course_name"), "status": c["status"],
+    return {"contract": {"id": cid, "ref_no": c.get("ref_no"), "teacher_id": c.get("teacher_id"), "teacher_name": c.get("teacher_name"), "course_name": c.get("course_name"), "status": c["status"],
                          "lecture_titles": c.get("lecture_titles") or []},
             "plan": c.get("plan") or {"periods": []}, "sessions": sess, "can_plan": c["status"] in PLAN_OK}
 
@@ -452,3 +459,37 @@ async def notify_cancel(db, s: dict, u):
     c = await db.vp_contracts.find_one({"_id": _oid(s["contract_id"])})
     if c:
         await _notify_admin(db, c, "🎬 اعتذار عن موعد تصوير", f"{s['teacher_name']} اعتذر عن موعد {s['date']} {s['start']} ({s['course_name']})")
+
+
+@router.get("/plan/week")
+async def plan_week(start: str, studio_id: str = "", u: dict = Depends(get_current_user)):
+    """🗓️ روزنامة الأسبوع: كل مواعيد التصوير لكل المدرسين (7 أيام من start) — بلا مبالغ"""
+    _guard(u)
+    db = get_db()
+    a = _d(start, "بداية الأسبوع")
+    from .video_production import _scope_q, my_studios
+    q = {**_scope_q(u), "date": {"$gte": a.isoformat(), "$lte": (a + timedelta(days=6)).isoformat()}, "status": {"$ne": "rejected"}}
+    ids = await my_studios(db, u)
+    if ids is not None:
+        q["studio_id"] = {"$in": [*ids, "", None]}
+    if studio_id:
+        q["studio_id"] = studio_id if ids is None or studio_id in ids else "__none__"
+    fl = await _flow(db)
+    keys = ("id", "date", "start", "end", "teacher_id", "teacher_name", "course_name", "studio_id", "status", "status_ar", "contract_id", "source",
+            "plan_period_id", "plan_slot_id", "lecture_no", "lecture_title", "ref_no", "reshoot_of_ref", "teacher_ready")
+    items = []
+    async for x in db.vp_sessions.find(q).sort([("date", 1), ("start", 1)]):
+        o = _sess_out(x, fl)
+        items.append({k: o.get(k) for k in keys} | {"by_teacher_cancel": x["status"] == "cancelled" and any((h.get("action") or "") == "إلغاء من المعلم" for h in x.get("history", []))})
+    return {"start": a.isoformat(), "items": items}
+
+
+@router.get("/contracts/{cid}/plan/lectures")
+async def plan_lectures(cid: str, start: str, u: dict = Depends(get_current_user)):
+    """محاضرات المدرس في الأسبوع (من نظام الحضور، للعرض فقط)"""
+    db = get_db()
+    c = await _plan_contract(db, cid, u)
+    a = _d(start, "بداية الأسبوع")
+    days = [(a + timedelta(days=k)).isoformat() for k in range(7)]
+    lec = await _lectures_by_date(db, c["teacher_id"], days)
+    return {"days": {d: [{"start": x[0], "end": x[1], "name": x[2]} for x in sorted(lec.get(d, []))] for d in days}}

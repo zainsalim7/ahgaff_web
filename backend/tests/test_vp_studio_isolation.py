@@ -226,3 +226,42 @@ def test_teacher_files(H):
     assert up("late.pdf", b"%PDF", "application/pdf").status_code == 400
     assert requests.delete(f"{VP}/my/sessions/{sid}/files/{lk.json()['id']}", headers=T).status_code == 400
     assert requests.get(f"{VP}/sessions/{sid}/files", headers=T).json()["can_edit"] is False
+
+
+def test_week_planner(H):
+    A, T = H["admin"], H["teacher"]
+    s1 = requests.get(f"{VP}/settings", headers=A).json()["studios"][0]["id"]
+    cid = requests.post(f"{VP}/contracts", json={"teacher_id": TRID, "course_name": "TEST_WEEK", "weekly_hours": 2, "start_date": datetime.now().date().isoformat()}, headers=A).json()["id"]
+    S["contracts"].append(cid)
+    requests.post(f"{VP}/contracts/{cid}/status", json={"action": "send"}, headers=A)
+    requests.post(f"{VP}/my/contracts/{cid}/accept", json=sig_payload(), headers=T)
+    base = datetime.now(timezone(timedelta(hours=3))).date() + timedelta(days=950)
+    sat = base - timedelta(days=(base.weekday() - 5) % 7)
+    tpl = [{"id": "t1", "weekday": 5, "start": "04:00", "minutes": 30, "studio_id": s1}]
+    r = requests.put(f"{VP}/contracts/{cid}/plan", json={"periods": [], "template": tpl}, headers=A)
+    assert r.status_code == 200 and r.json()["created"] == 0, r.text
+    g = requests.get(f"{VP}/contracts/{cid}/plan", headers=A).json()
+    assert g["plan"]["template"][0]["start"] == "04:00" and g["contract"]["teacher_id"] == TRID
+    per = lambda a, b: {"name": "g", "date_from": a.isoformat(), "date_to": b.isoformat(), "slots": [{**tpl[0], "id": ""}], "singles": [], "skip": []}
+    p1 = per(sat, sat + timedelta(days=13))
+    r = requests.put(f"{VP}/contracts/{cid}/plan", json={"periods": [p1], "template": tpl}, headers=A)
+    assert r.json()["created"] == 2, r.text
+    # توليد متداخل لا يكرّر ولا يُعدّ تعارضاً
+    plan = requests.get(f"{VP}/contracts/{cid}/plan", headers=A).json()["plan"]
+    plan["periods"].append(per(sat + timedelta(days=7), sat + timedelta(days=20)))
+    pv = requests.post(f"{VP}/contracts/{cid}/plan/preview", json=plan, headers=A).json()
+    assert pv["summary"]["conflicts"] == 0 and pv["summary"]["total"] == 3, pv["summary"]
+    assert requests.put(f"{VP}/contracts/{cid}/plan", json=plan, headers=A).json()["created"] == 1
+    wk = requests.get(f"{VP}/plan/week", params={"start": sat.isoformat()}, headers=A).json()["items"]
+    assert any(x["contract_id"] == cid and x["date"] == sat.isoformat() and x["status"] == "confirmed" for x in wk)
+    assert "amount" not in str(wk)
+    lec = requests.get(f"{VP}/contracts/{cid}/plan/lectures", params={"start": sat.isoformat()}, headers=A).json()["days"]
+    assert len(lec) == 7
+    # حذف موعد بالتخطي في كل الفترات
+    k = f"{(sat + timedelta(days=7)).isoformat()} 04:00"
+    plan = requests.get(f"{VP}/contracts/{cid}/plan", headers=A).json()["plan"]
+    for p in plan["periods"]:
+        p["skip"].append(k)
+    assert requests.put(f"{VP}/contracts/{cid}/plan", json=plan, headers=A).json()["cancelled"] == 1
+    wk = requests.get(f"{VP}/plan/week", params={"start": (sat + timedelta(days=7)).isoformat()}, headers=A).json()["items"]
+    assert [x["status"] for x in wk if x["contract_id"] == cid] == ["cancelled"]
