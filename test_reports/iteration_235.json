@@ -1,0 +1,27 @@
+{
+  "summary": "Frontend E2E of teacher touch-screen pause/resume (/vp-screen) + recorder pairing/live polling/keyboard clicker. 3 confirmed TEST sessions created via API (contract TEST_SCREEN_UI), two browser contexts (A=admin recorder, B=anonymous screen). All requested flows PASS: pair shows 6-digit code; wrong code 123456 -> vp-scr-error 'الرمز غير صحيح أو انتهى التسجيل'; short code -> 'الرمز 6 أرقام'; real code (button and Enter) -> vp-scr-page with '● يسجّل · ملف 1', clocks matched (00:04/00:04); teacher ⏸ -> recorder alert '👨‍🏫 المدرس ⏸ أوقف التسجيل' + vp-rec-resume, B '⏸ متوقف' + '▶ استئناف' (red bg); resume -> A back to vp-rec-cut; stop -> log row tagged '👨‍🏫 المدرس', B returned to join screen with error. Keyboard: A ignores PageDown before start; PageDown toggles cut/resume tagged '🎛️ الريموت' (alert shown); b and . also toggle. B: PageDown/PageUp/Space/Enter/ArrowRight each toggle and sync to A within ~2.5s; Space on focused toggle button toggles once (no double trigger). 5 remote tags in log as expected. Extra: idle state 'بانتظار بدء المصور' with no toggle; recorder code persists after reload; screen reconnects after reload (localStorage); recorder closed -> B shows '⚠ انقطع الاتصال بجهاز المصور' and hides toggle; unpair returns to join. vp-scr-float: documentPictureInPicture exists in this Chromium and click opened PiP (button became disabled), no crash/page errors.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/vp-screen (teacher screen)", "issues": ["Shows default Expo Stack header with raw route name 'vp-screen' (blue bar) — no Stack.Screen entry with headerShown:false in app/_layout.tsx like verify-* pages. On a teacher-facing kiosk screen this looks unfinished and wastes space."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/vp_ui_setup_screen.py"],
+  "action_items": [
+    "Add <Stack.Screen name=\"vp-screen\" options={{ headerShown: false }} /> in frontend/app/_layout.tsx (or an Arabic title)."
+  ],
+  "critical_code_review_comments": [
+    "vp-screen float(): dp.requestWindow() is not wrapped in try/catch — if the browser rejects (no user activation / policy) it becomes an unhandled rejection with no message to the user.",
+    "vp-screen: non-404 errors (network down) are silently swallowed; the clock keeps extrapolating from the last base without any 'disconnected' hint on the teacher side (backend 'offline' state only covers recorder silence).",
+    "Recorder KEYS omit Space/Enter (screen page includes them). Probably intentional to avoid conflicting with focused buttons, but differs from the stated requirement 'both pages'.",
+    "vp-recorder: run/t0 are client-only; reloading the recorder mid-recording loses the timer (pre-existing, not new)."
+  ],
+  "updated_files": ["/app/backend/tests/vp_ui_setup_screen.py (new helper: setup/cleanup)"],
+  "success_rate": {"backend": "skipped (frontend only)", "frontend": "100% of requested flows"},
+  "seed_data_creation": "Created contract 6b14795a925ab82668f9c103 + sessions 6b14795a925ab82668f9c10c/110/114 and their vp_session_ops docs; all deleted by id at the end (cleanup: 1 contract, 3 sessions, 3 ops).",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Use 'python3 backend/tests/vp_ui_setup_screen.py setup|cleanup' (export backend/.env + frontend/.env) to create 3 confirmed sessions; ids in /tmp/vp_screen_ids.json. Recorder login via localStorage token/user from /api/auth/login. Use a separate browser context for /vp-screen (code stored in localStorage vp_screen_code)."
+}

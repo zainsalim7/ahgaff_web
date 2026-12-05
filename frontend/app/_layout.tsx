@@ -140,6 +140,7 @@ export default function RootLayout() {
         >
           <Stack.Screen name="index" options={{ headerShown: false }} />
           <Stack.Screen name="login" options={{ headerShown: false }} />
+          <Stack.Screen name="vp-screen" options={{ headerShown: false }} />
           <Stack.Screen name="verify-statement" options={{ headerShown: false }} />
           <Stack.Screen name="verify-card" options={{ headerShown: false }} />
           <Stack.Screen name="verify-certificate" options={{ headerShown: false }} />
