@@ -1,0 +1,44 @@
+{
+  "summary": "Frontend E2E test of the new weekly planner on /vp-plan (admin). Used two TEST_WEEKUI contracts set to teacher_accepted for teacher 222222 and worked in far-future weeks (2027-05). Everything requested works. The grid shows 7 days starting Saturday and prev/today/next update the week range. The studio filter works (checked with my own sessions). The teacher search dropdown works and shows the teacher panel with the template and generate controls. Adding a weekly slot creates the chip and the dashed purple block. Generating 05-01 to 05-21 created 3 confirmed sessions (indigo) and sent the teacher a notification. Running it again created 0 and sent no notification. A studio conflict at 05-29 is listed in vp-week-conflicts and nothing is created for 05-22 either (all or nothing). A single session is approved at once. Deleting a session cancels it (grey, line-through) and the delete button is hidden on cancelled sessions. Deleting a weekly slot cancels its upcoming sessions, keeps the single session and removes the chip. The teacher's lectures show as grey read-only blocks. Found 1 real bug (stale responses when changing weeks fast) and a few UX/logic issues.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "PUT /api/video-production/contracts/{cid}/plan", "issue": "A deleted session comes back when you generate again. Deleting adds a 'date start' skip key only to the periods that exist at that moment. generate() adds a new period with skip: [], so generating any range that covers the deleted date creates it again. Reproduced: deleted 2027-05-08, then generated 05-01..05-14 again, and a new confirmed 05-08 session was created. Also, after deleting, the dashed 'weekly slot' block shows again on that date, which suggests it is still pending."},
+      {"endpoint": "PUT /contracts/{cid}/plan (single in the past)", "issue": "You can click a past day cell and save a single. It returns a green success message '0 موعد جديد' and quietly stores a past single in the plan, stretching the 'مواعيد مفردة' period's date_from back into the past. Clicking past days should be blocked in the UI or rejected with a clear message."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "vp-plan.tsx useEffects (lectures + week)", "issue": "Stale responses when changing weeks fast. The /plan/lectures and /plan/week effects have no cancel or stale check. Clicking vp-week-prev 9 times quickly left the week 2026-10-03 with NO lecture blocks, although the API returns 3. With a 1.2 s wait between clicks they show correctly. An older response arriving last overwrites the state. Fix: add a cancelled flag or AbortController in the effect cleanup (also for /plan/week).", "selector": "[data-testid^=vp-week-lec-]", "priority": "MEDIUM"},
+      {"component": "vp-week-s-modal / vp-week-add-modal", "issue": "Escape does not close the modals (only the ✕ button does).", "selector": "[data-testid=vp-week-s-modal]", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/vp-plan week grid", "issues": [
+        "A 30-minute session block is about 27px tall, so only the teacher name and course fit. The time and studio lines are cut off; consider a title tooltip or a smaller layout for short blocks.",
+        "The dashed weekly-slot block also shows on past weeks and before the contract start date (e.g. 2026-10-03), which is misleading.",
+        "The top hour (h0) is calculated only from sessions and the template, not from lectures, so a lecture before 07:00 would get a negative top and be drawn outside the grid.",
+        "Mobile 390px: the teacher search placeholder is cut off. The grid scrolls sideways inside the card, which is fine."
+      ]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/ui_vp_week_setup.py"],
+  "action_items": [
+    "Guard the lectures and week useEffects in vp-plan.tsx against out-of-order responses (cancel flag or AbortController).",
+    "Keep deleted sessions from coming back on re-generate: store skip keys at plan or template level, or carry existing skip keys into the new period created by generate(). Hide the dashed block on dates with a cancelled plan session from this contract.",
+    "Block past-date cells, or reject past singles with a clear error, instead of showing a misleading success message.",
+    "Optional: close modals with Escape; hide template blocks before the contract start or on past dates; include lectures in the h0 calculation."
+  ],
+  "critical_code_review_comments": [
+    "generate() adds a new period every time it runs, even when nothing new is created. Re-running the same range keeps adding periods to plan.periods.",
+    "The WeekGrid template filter matches existing sessions by teacher_id rather than contract_id. When the same teacher has another contract with a session at the same weekday and time, this contract's dashed block is hidden (seen on 2027-05-29).",
+    "The single-session conflict check only covers conflicts. A past date counts as 'past' and is filtered out, so it passes silently."
+  ],
+  "updated_files": ["/app/backend/tests/ui_vp_week_setup.py (new helper: setup/cleanup of TEST contracts by id)"],
+  "success_rate": {"backend": "skipped (frontend only)", "frontend": "90% - all 8 requested flows pass; 1 race bug + minor UX"},
+  "seed_data_creation": "Created contracts TEST_WEEKUI_A/B (6b13fb53a87505a3247f382b, 6b13fb54a87505a3247f3831), their sessions and their notifications. All were deleted by id at the end and the deletion was checked (0 left).",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Use backend/tests/ui_vp_week_setup.py setup|cleanup to create 2 teacher_accepted contracts (ids saved in /tmp/vp_week_ids.json). POST /sessions needs issued contracts, so to make a conflict, PUT /contracts/{B}/plan with a single on the same studio and time. Teacher 222222 has lectures in week 2026-10-03 (10-06 14:00, 10-07 10:00 x2). Click week nav with about 1 s between clicks, or the lecture blocks hit the race. Also delete the video_plan notifications (id = contract id), because cleanup_ids only removes video_contract/video_payment types.",
+  "rca of the issue": "Stale lectures: in vp-plan.tsx line 44 the useEffect has no cleanup, so when several requests are in flight the last one to finish wins (not the last one started). Re-generation bringing back a session: delSession (line 90) adds the skip key only to existing periods, and generate (line 79) adds a new period with skip [], so _expand outputs that date/time again."
+}

@@ -21,8 +21,9 @@ const lanes = (bs: Blk[]) => {
 export const WeekGrid = ({ start, items, lectures, template, selTid, studios, onEmpty, onSession, onTemplate }: any) => {
   const days = Array.from({ length: 7 }, (_, i) => addDays(start, i));
   const sName = (id: string) => studios.find((z: any) => z.id === id)?.name || '';
-  const all = [...items.map((x: any) => m(x.start)), ...template.map((x: any) => m(x.start))];
-  const h0 = Math.min(7, ...all.map((x: number) => Math.floor(x / 60))); const h1 = Math.max(22, ...items.map((x: any) => Math.ceil(m(x.end) / 60)));
+  const lecAll = Object.values(lectures || {}).flat() as any[];
+  const all = [...items.map((x: any) => m(x.start)), ...template.map((x: any) => m(x.start)), ...lecAll.map((x: any) => m(x.start))];
+  const h0 = Math.min(7, ...all.map((x: number) => Math.floor(x / 60))); const h1 = Math.max(22, ...[...items, ...lecAll].map((x: any) => Math.ceil(m(x.end) / 60)));
   const H = (h1 - h0) * 60 * PX; const today = iso(new Date());
   return (
     <div style={{ ...card, padding: 0, overflowX: 'auto' }} data-testid="vp-week-grid">
@@ -34,7 +35,7 @@ export const WeekGrid = ({ start, items, lectures, template, selTid, studios, on
           const wd = pyWd(d);
           const ses: Blk[] = items.filter((x: any) => x.date === d).map((x: any) => ({ key: x.id, s: m(x.start), e: m(x.end), kind: 'ses', data: x }));
           const lec: Blk[] = (lectures?.[d] || []).map((x: any, i: number) => ({ key: `l${i}`, s: m(x.start), e: m(x.end), kind: 'lec', data: x }));
-          const tpl: Blk[] = template.filter((t: any) => t.weekday === wd && !items.some((x: any) => x.date === d && x.teacher_id === selTid && x.start === t.start && x.status !== 'cancelled'))
+          const tpl: Blk[] = d < today ? [] : template.filter((t: any) => t.weekday === wd && !items.some((x: any) => x.date === d && x.teacher_id === selTid && x.start === t.start && x.status !== 'cancelled'))
             .map((t: any) => ({ key: `t${t.id}`, s: m(t.start), e: m(t.start) + t.minutes, kind: 'tpl', data: t }));
           const { out, n } = lanes([...lec, ...tpl, ...ses]);
           return (
@@ -42,10 +43,10 @@ export const WeekGrid = ({ start, items, lectures, template, selTid, studios, on
               style={{ position: 'relative', height: H, borderInlineStart: '1px solid #eef0f3', cursor: selTid ? 'copy' : 'default', backgroundImage: `repeating-linear-gradient(to bottom, #f1f5f9 0, #f1f5f9 1px, transparent 1px, transparent ${60 * PX}px)` }}>
               {out.map(({ b, lane }) => {
                 const st: React.CSSProperties = { position: 'absolute', top: (b.s - h0 * 60) * PX, height: Math.max(18, (b.e - b.s) * PX - 2), insetInlineStart: `${(lane / n) * 100}%`, width: `calc(${100 / n}% - 3px)`, borderRadius: 7, padding: '2px 5px', fontSize: 10.5, overflow: 'hidden', lineHeight: 1.3 };
-                if (b.kind === 'lec') return <div key={b.key} style={{ ...st, background: '#e2e8f0', color: '#334155', pointerEvents: 'none' }} data-testid={`vp-week-lec-${d}-${b.key}`}>📚 {b.data.name}<div dir="ltr">{b.data.start}–{b.data.end}</div></div>;
+                if (b.kind === 'lec') return <div key={b.key} style={{ ...st, background: '#e2e8f0', color: '#334155', pointerEvents: 'none' }} title={`${b.data.name} ${b.data.start}–${b.data.end}`} data-testid={`vp-week-lec-${d}-${b.key}`}>📚 {b.data.name}<div dir="ltr">{b.data.start}–{b.data.end}</div></div>;
                 if (b.kind === 'tpl') return <div key={b.key} onClick={() => onTemplate(b.data)} style={{ ...st, border: '2px dashed #7c3aed', background: '#f5f3ff', color: '#5b21b6', cursor: 'pointer' }} data-testid={`vp-week-tpl-${d}-${b.data.id}`}>🔁 حصة أسبوعية<div>{sName(b.data.studio_id)}</div></div>;
                 const x = b.data; const mine = !selTid || x.teacher_id === selTid; const c = COL[x.status] || '#16a34a';
-                return <div key={b.key} onClick={() => onSession(x)} style={{ ...st, background: x.status === 'cancelled' ? '#f1f5f9' : c, color: x.status === 'cancelled' ? '#64748b' : '#fff', opacity: mine ? 1 : 0.35, cursor: 'pointer', textDecoration: x.status === 'cancelled' ? 'line-through' : 'none' }} data-testid={`vp-week-s-${x.id}`}>
+                return <div key={b.key} onClick={() => onSession(x)} style={{ ...st, background: x.status === 'cancelled' ? '#f1f5f9' : c, color: x.status === 'cancelled' ? '#64748b' : '#fff', opacity: mine ? 1 : 0.35, cursor: 'pointer', textDecoration: x.status === 'cancelled' ? 'line-through' : 'none' }} title={`${x.teacher_name} — ${x.course_name}\n${x.start}–${x.end} · ${sName(x.studio_id)} · ${x.status_ar}`} data-testid={`vp-week-s-${x.id}`}>
                   <b>{x.teacher_name}</b><div>{x.course_name}</div><div dir="ltr">{x.start}–{x.end}</div><div>{sName(x.studio_id)}{x.by_teacher_cancel ? ' · اعتذر' : ''}{x.teacher_ready ? ' ✋' : ''}</div></div>;
               })}
             </div>);

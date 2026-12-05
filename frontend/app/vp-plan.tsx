@@ -40,8 +40,8 @@ export default function VpPlanPage() {
 
   useEffect(() => { if (allowed) api.get(vp('/plan/settings')).then((r) => setSettings(r.data)).catch((e) => { setMsg({ ok: false, t: errOf(e) }); setSettings({ studios: [] }); }); }, [allowed]);
   useEffect(() => { if (!allowed) return; const t = setTimeout(() => api.get(vp('/plan/contracts'), { params: { q } }).then((r) => { setItems(r.data.items); if (!q) setAll(r.data.items); }).catch(() => {}), 250); return () => clearTimeout(t); }, [q, allowed]);
-  useEffect(() => { if (allowed) api.get(vp('/plan/week'), { params: { start, studio_id: studio } }).then((r) => setWeek(r.data.items)).catch((e) => setMsg({ ok: false, t: errOf(e) })); }, [allowed, start, studio, rk]);
-  useEffect(() => { if (sel) api.get(vp(`/contracts/${sel}/plan/lectures`), { params: { start } }).then((r) => setLec(r.data.days)).catch(() => setLec({})); else setLec({}); }, [sel, start]);
+  useEffect(() => { let live = true; if (allowed) api.get(vp('/plan/week'), { params: { start, studio_id: studio } }).then((r) => live && setWeek(r.data.items)).catch((e) => live && setMsg({ ok: false, t: errOf(e) })); return () => { live = false; }; }, [allowed, start, studio, rk]);
+  useEffect(() => { let live = true; setLec({}); if (sel) api.get(vp(`/contracts/${sel}/plan/lectures`), { params: { start } }).then((r) => live && setLec(r.data.days)).catch(() => {}); return () => { live = false; }; }, [sel, start]);
   const loadPlan = useCallback(() => { if (sel) api.get(vp(`/contracts/${sel}/plan`)).then((r) => setPlan({ ...r.data, plan: { periods: [], template: [], ...r.data.plan } })).catch((e) => setMsg({ ok: false, t: errOf(e) })); else setPlan(null); }, [sel]);
   useEffect(() => { loadPlan(); setConf([]); }, [loadPlan]);
 
