@@ -122,7 +122,7 @@ async def _round_export(db, d: dict, rnd: str, fmt: str, department_id: str, lev
 async def entry_export(department_id: str, level: int, semester_id: str, section: str = "", course_key: str = "", guests: bool = False,
                        round: str = "", fmt: str = "xlsx", current_user: dict = Depends(get_current_user)):
     import openpyxl
-    from openpyxl.styles import Alignment, Font, PatternFill
+    from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
     from services.rc_round_export import ROUNDS
     _view(current_user)
     db = get_db()
@@ -156,6 +156,21 @@ async def entry_export(department_id: str, level: int, semester_id: str, section
             num = lambda x: float(x) if isinstance(x, (int, float)) and not float(x).is_integer() else (int(x) if isinstance(x, (int, float)) else (x or None))
             line += [num(cell[f]) for f in ORDER] + [num(cell["final"])] if cell else ["—"] * 5
         ws.append(line)
+    palette = ("DDEBF7", "E2EFDA", "FCE4D6", "EDE2F6", "FFF2CC", "D9F2F2", "F8DDE6", "E7E6E6")
+    thin, thick, gray = Side(style="thin", color="B4B4B4"), Side(style="medium", color="404040"), PatternFill("solid", fgColor="BFBFBF")
+    last = ws.max_row
+    for k in range(len(d["courses"])):
+        c0, light, head = 5 + k * 5, PatternFill("solid", fgColor=palette[k % len(palette)]), None
+        for rr in range(1, last + 1):
+            for cc in range(c0, c0 + 5):
+                x = ws.cell(rr, cc)
+                x.border = Border(left=thick if cc == c0 + 4 else thin, right=thick if cc == c0 else thin,
+                                  top=thick if rr == 1 else thin, bottom=thick if rr in (2, last) else thin)
+                x.alignment = center
+                x.fill = gray if rr > 2 and x.value == "—" else light
+    for rr in range(1, last + 1):
+        for cc in range(1, 5):
+            ws.cell(rr, cc).border = Border(left=thin, right=thin, top=thin, bottom=thick if rr in (2, last) else thin)
     ws.column_dimensions["C"].width = 34
     ws.column_dimensions["B"].width = 12
     for i in range(5, col):
