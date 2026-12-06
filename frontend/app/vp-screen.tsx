@@ -5,20 +5,30 @@ import api from '../src/services/api';
 
 const fmt = (s: number) => { const v = Math.max(0, Math.round(s)); const h = Math.floor(v / 3600), m = Math.floor((v % 3600) / 60), x = v % 60; return `${h ? `${h}:` : ''}${String(m).padStart(2, '0')}:${String(x).padStart(2, '0')}`; };
 const KEYS = ['PageDown', 'PageUp', 'ArrowRight', 'ArrowLeft', 'ArrowDown', 'ArrowUp', 'b', 'B', '.', ' ', 'Enter'];
-const ST: Record<string, [string, string]> = { idle: ['بانتظار بدء المصور', '#64748b'], running: ['● يسجّل', '#16a34a'], paused: ['⏸ متوقف', '#dc2626'], ended: ['انتهى التسجيل', '#0f2440'], offline: ['⚠ انقطع الاتصال بجهاز المصور', '#b45309'] };
+const ST: Record<string, [string, string]> = { idle: ['جاهز للتصوير', '#64748b'], running: ['● يسجّل', '#16a34a'], paused: ['⏸ متوقف', '#dc2626'], ended: ['انتهى التصوير — بانتظار الجلسة التالية', '#0f2440'], offline: ['⚠ انقطع الاتصال بجهاز المصور', '#b45309'] };
 const scr = (p: string) => `/video-production/screen${p}`;
 
 /** اللوحة: المؤقت + زر توقف/استئناف (تُعرض في الصفحة وفي النافذة العائمة) */
+const big = (bg: string, compact: boolean, busy: boolean): React.CSSProperties => ({ width: '100%', maxWidth: compact ? 9999 : 520, fontSize: compact ? 20 : 40, fontWeight: 900, padding: compact ? '10px 0' : '34px 0', border: 0, borderRadius: 18, color: '#fff', cursor: 'pointer', background: bg, opacity: busy ? 0.6 : 1 });
+
 const Panel = ({ d, el, send, busy, compact }: any) => {
   const [t, c] = ST[d.state] || ST.idle; const live = d.state === 'running' || d.state === 'paused';
+  const [arm, setArm] = useState(false);
+  useEffect(() => { if (!arm) return; const x = setTimeout(() => setArm(false), 4000); return () => clearTimeout(x); }, [arm]);
+  const end = () => { if (!arm) return setArm(true); setArm(false); send('end', 'teacher'); };
   return (
     <div style={{ direction: 'rtl', fontFamily: 'system-ui, sans-serif', textAlign: 'center', padding: compact ? 6 : 24, background: d.state === 'paused' ? '#fef2f2' : '#fff', height: compact ? '100vh' : 'auto', boxSizing: 'border-box' }}>
       {!compact && <div style={{ fontSize: 16, color: '#475569' }}>{d.teacher_name} · {d.course_name} · م{d.lecture_no} {d.lecture_title}</div>}
       <div style={{ color: c, fontWeight: 900, fontSize: compact ? 14 : 22 }} data-testid="vp-scr-state">{t}{live ? ` · ملف ${d.file_no}` : ''}</div>
       <div style={{ fontSize: compact ? 34 : 96, fontWeight: 900, fontFamily: 'monospace', direction: 'ltr', color: c }} data-testid="vp-scr-clock">{fmt(el)}</div>
+      {d.state === 'idle' && (d.connected ? <button disabled={busy} onClick={() => send('start', 'teacher')} data-testid="vp-scr-start" style={big('#16a34a', compact, busy)}>▶ بدء التصوير</button>
+        : <div style={{ color: '#b45309', fontWeight: 800, fontSize: compact ? 12 : 16 }} data-testid="vp-scr-wait">بانتظار فتح صفحة التصوير على جهاز المصور</div>)}
       {live && <button disabled={busy} onClick={() => send(d.state === 'paused' ? 'resume' : 'pause', 'teacher')} data-testid="vp-scr-toggle"
-        style={{ width: '100%', maxWidth: compact ? 9999 : 520, fontSize: compact ? 20 : 40, fontWeight: 900, padding: compact ? '10px 0' : '34px 0', border: 0, borderRadius: 18, color: '#fff', cursor: 'pointer', background: d.state === 'paused' ? '#16a34a' : '#dc2626', opacity: busy ? 0.6 : 1 }}>
+        style={big(d.state === 'paused' ? '#16a34a' : '#dc2626', compact, busy)}>
         {d.state === 'paused' ? '▶ استئناف' : '⏸ توقف'}</button>}
+      {live && <button disabled={busy} onClick={end} data-testid="vp-scr-end"
+        style={{ marginTop: compact ? 4 : 12, width: '100%', maxWidth: compact ? 9999 : 520, fontSize: compact ? 13 : 20, fontWeight: 800, padding: compact ? '5px 0' : '12px 0', border: 0, borderRadius: 12, color: '#fff', cursor: 'pointer', background: arm ? '#b91c1c' : '#334155' }}>
+        {arm ? 'اضغط مرة أخرى لتأكيد الإنهاء' : '⏹ إنهاء التصوير'}</button>}
     </div>
   );
 };
@@ -38,7 +48,9 @@ export default function VpScreen() {
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 250); return () => clearInterval(t); }, []);
   const send = async (action: string, by: string) => {
     if (ref.current.busy) return; setBusy(true);
-    try { await api.post(scr(`/${code}/cmd`), { action, by }); setD((x: any) => x && { ...x, state: action === 'pause' ? 'paused' : 'running' }); } catch { /* */ } finally { setTimeout(() => setBusy(false), 700); }
+    const to: Record<string, string> = { pause: 'paused', resume: 'running', start: 'running', end: 'ended' };
+    try { await api.post(scr(`/${code}/cmd`), { action, by }); setD((x: any) => x && { ...x, state: to[action] }); if (action === 'start') setBase({ el: 0, at: Date.now() }); }
+    catch (e: any) { setErr(e?.response?.data?.detail || 'تعذّر إرسال الأمر'); setTimeout(() => setErr(''), 4000); } finally { setTimeout(() => setBusy(false), 700); }
   };
   useEffect(() => {
     const k = (e: KeyboardEvent) => { const x = ref.current.d; if (!KEYS.includes(e.key) || !x || !['running', 'paused'].includes(x.state) || (e.target as any)?.tagName === 'INPUT') return; e.preventDefault(); send(x.state === 'paused' ? 'resume' : 'pause', 'remote'); };

@@ -314,6 +314,11 @@ def test_teacher_screen(H):
     assert requests.get(f"{VP}/screen/000000x").status_code == 404
     g = requests.get(f"{VP}/screen/{code}").json()  # بلا تسجيل دخول
     assert g["state"] == "idle" and g["teacher_name"] and "amount" not in str(g)
+    assert g["connected"] is False and requests.post(f"{VP}/screen/{code}/cmd", json={"action": "start"}).status_code == 400
+    requests.put(f"{VP}/sessions/{sid}/live", json={"state": "idle"}, headers=A)
+    assert requests.post(f"{VP}/screen/{code}/cmd", json={"action": "end"}).status_code == 400
+    assert requests.post(f"{VP}/screen/{code}/cmd", json={"action": "start"}).status_code == 200
+    assert requests.put(f"{VP}/sessions/{sid}/live", json={"state": "idle"}, headers=A).json()["cmd"]["action"] == "start"
     assert requests.put(f"{VP}/sessions/{sid}/live", json={"state": "running", "elapsed": 30, "file_no": 1}, headers=A).json()["cmd"] is None
     g = requests.get(f"{VP}/screen/{code}").json()
     assert g["state"] == "running" and g["elapsed"] >= 30
@@ -327,6 +332,16 @@ def test_teacher_screen(H):
     ev = {"id": "e1", "type": "cut", "press": 20, "at": 10, "end": 15, "reason": "", "note": "", "by": "teacher"}
     requests.put(f"{VP}/sessions/{sid}/rec", json={"files": [{"no": 1, "events": [ev], "dur": 40}]}, headers=A)
     assert requests.get(f"{VP}/sessions/{sid}/rec", headers=A).json()["rec"]["files"][0]["events"][0]["by"] == "teacher"
+    _r = requests.post(f"{VP}/screen/{code}/cmd", json={"action": "end"}); assert _r.status_code == 200, _r.text
+    assert requests.put(f"{VP}/sessions/{sid}/live", json={"state": "running", "elapsed": 35}, headers=A).json()["cmd"]["action"] == "end"
     requests.post(f"{VP}/sessions/{sid}/rec/end", headers=A)
-    assert requests.get(f"{VP}/screen/{code}").status_code == 404
+    assert requests.get(f"{VP}/screen/{code}").json()["state"] == "ended"  # الشاشة تبقى مربوطة
+    assert requests.post(f"{VP}/screen/{code}/cmd", json={"action": "pause"}).status_code == 400
     assert requests.post(f"{VP}/sessions/{sid}/screen", headers=A).status_code == 400
+    sid2 = requests.post(f"{VP}/sessions", json={"contract_id": cid, "lecture_no": 2, "lecture_title": "TEST2", "studio_id": s1, "date": d, "start": "06:00", "est_minutes": 30}, headers=A).json()["id"]
+    requests.post(f"{VP}/sessions/{sid2}/action", json={"action": "confirm"}, headers=A)
+    r = requests.post(f"{VP}/sessions/{sid2}/screen", json={"reuse": code}, headers=A).json()
+    assert r["code"] == code and r.get("reused")  # نفس الاتصال للجلسة التالية
+    g = requests.get(f"{VP}/screen/{code}").json()
+    assert g["state"] == "idle" and g["lecture_no"] == 2
+    assert requests.get(f"{VP}/sessions/{sid}/rec", headers=A).json()["screen_code"] == ""

@@ -530,13 +530,33 @@ from datetime import datetime  # noqa: E402
 SCREEN_TTL_H = 12
 
 
+class ScreenIn(BaseModel):
+    reuse: str = ""
+
+
+def _live_age(o: dict) -> float:
+    lv = (o or {}).get("live") or {}
+    return (_now() - datetime.fromisoformat(lv["at"])).total_seconds() if lv.get("at") else 1e9
+
+
 @router.post("/sessions/{sid}/screen")
-async def screen_code(sid: str, u: dict = Depends(get_current_user)):
+async def screen_code(sid: str, body: Optional[ScreenIn] = None, u: dict = Depends(get_current_user)):
+    """رمز ربط شاشة المدرس — reuse: نقل نفس الرمز من جلسة سابقة لجلسة تالية دون إعادة الربط"""
     _need(u, P_STUDIO, P_MGR)
     db = get_db()
     s = await _sess(db, sid, u)
     if _lock(s, await _ops(db, sid))["recording"]:
         raise HTTPException(status_code=400, detail="التسجيل مقفل لهذا الموعد")
+    reuse = (body.reuse if body else "") or ""
+    if re.fullmatch(r"\d{6}", reuse):
+        old = await db.vp_session_ops.find_one({"screen.code": reuse})
+        if old and old["_id"] != sid:
+            if ((old.get("live") or {}).get("state") in ("running", "paused")) and _live_age(old) <= 8 and not (old.get("rec") or {}).get("ended_at"):
+                raise HTTPException(status_code=400, detail="شاشة المدرس مرتبطة بتصوير جارٍ في جلسة أخرى")
+            await db.vp_session_ops.update_one({"_id": old["_id"]}, {"$unset": {"screen": ""}})
+        if old:
+            await db.vp_session_ops.update_one({"_id": sid}, {"$set": {"screen": {"code": reuse, "at": _now().isoformat()}, "cmds": []}}, upsert=True)
+            return {"code": reuse, "reused": True}
     for _ in range(20):
         code = f"{random.randint(0, 999999):06d}"
         if not await db.vp_session_ops.find_one({"screen.code": code}):
@@ -566,8 +586,8 @@ async def put_live(sid: str, body: LiveIn, u: dict = Depends(get_current_user)):
 
 async def _by_code(db, code: str) -> dict:
     o = await db.vp_session_ops.find_one({"screen.code": code}) if re.fullmatch(r"\d{6}", code or "") else None
-    if not o or datetime.fromisoformat(o["screen"]["at"]) < _now() - timedelta(hours=SCREEN_TTL_H) or (o.get("rec") or {}).get("ended_at"):
-        raise HTTPException(status_code=404, detail="الرمز غير صحيح أو انتهى التسجيل")
+    if not o or datetime.fromisoformat(o["screen"]["at"]) < _now() - timedelta(hours=SCREEN_TTL_H):
+        raise HTTPException(status_code=404, detail="الرمز غير صحيح أو انتهت صلاحيته")
     return o
 
 
@@ -577,26 +597,37 @@ async def screen_get(code: str):
     o = await _by_code(db, code)
     s = await db.vp_sessions.find_one({"_id": _oid(o["_id"])}, {"teacher_name": 1, "course_name": 1, "lecture_no": 1, "lecture_title": 1})
     lv = o.get("live") or {"state": "idle", "elapsed": 0, "file_no": 1}
-    age = (_now() - datetime.fromisoformat(lv["at"])).total_seconds() if lv.get("at") else 0
-    if age > 8 and lv["state"] in ("running", "paused"):
+    age = _live_age(o)
+    if (o.get("rec") or {}).get("ended_at"):
+        lv = {**lv, "state": "ended"}
+    elif age > 8 and lv["state"] in ("running", "paused"):
         lv = {**lv, "state": "offline"}
     el = lv.get("elapsed", 0) + (age if lv["state"] in ("running", "paused") else 0)
     return {"teacher_name": (s or {}).get("teacher_name", ""), "course_name": (s or {}).get("course_name", ""), "lecture_no": (s or {}).get("lecture_no"),
             "lecture_title": (s or {}).get("lecture_title", ""), "state": lv["state"], "elapsed": round(el, 1), "file_no": lv.get("file_no", 1),
-            "pending": len(o.get("cmds") or [])}
+            "pending": len(o.get("cmds") or []), "connected": age <= 8}
 
 
 class CmdIn(BaseModel):
-    action: str  # pause | resume
+    action: str  # pause | resume | start | end
     by: str = "teacher"
 
 
 @router.post("/screen/{code}/cmd")
 async def screen_cmd(code: str, body: CmdIn):
-    if body.action not in ("pause", "resume") or body.by not in ("teacher", "remote"):
+    if body.action not in ("pause", "resume", "start", "end") or body.by not in ("teacher", "remote"):
         raise HTTPException(status_code=400, detail="أمر غير معروف")
     db = get_db()
     o = await _by_code(db, code)
+    st = (o.get("live") or {}).get("state", "idle")
+    if (o.get("rec") or {}).get("ended_at"):
+        raise HTTPException(status_code=400, detail="انتهى تصوير هذه الجلسة — بانتظار الجلسة التالية")
+    if body.action in ("start", "end") and _live_age(o) > 8:
+        raise HTTPException(status_code=400, detail="جهاز المصور غير متصل الآن")
+    if body.action == "start" and st != "idle":
+        raise HTTPException(status_code=400, detail="التصوير بدأ بالفعل")
+    if body.action == "end" and st not in ("running", "paused"):
+        raise HTTPException(status_code=400, detail="لا يوجد تصوير جارٍ لإنهائه")
     if len(o.get("cmds") or []) >= 5:
         raise HTTPException(status_code=429, detail="انتظر لحظة")
     await db.vp_session_ops.update_one({"_id": o["_id"]}, {"$push": {"cmds": {"action": body.action, "by": body.by, "at": _now().isoformat()}}})
