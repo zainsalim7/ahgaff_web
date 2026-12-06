@@ -814,6 +814,7 @@ export default function AddCourseScreen() {
           <View style={{ flex: 1 }}>
             <View style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 4 }}>
               <Text style={styles.tName} numberOfLines={1}>{item.name}</Text>
+              {!!item.section && <View style={styles.sectionBadge} testID={`course-section-badge-${item.id}`}><Text style={styles.sectionBadgeText}>شعبة {item.section}</Text></View>}
               {(item as any).source === 'curriculum' && (
                 <View style={{ backgroundColor: '#ede7f6', borderRadius: 4, paddingHorizontal: 4, paddingVertical: 1 }} testID={`course-source-curriculum-${item.id}`}>
                   <Text style={{ fontSize: 8.5, color: '#5e35b1', fontWeight: '800' }}>📚 من الخطة</Text>
@@ -862,7 +863,7 @@ export default function AddCourseScreen() {
                 </TouchableOpacity>
               )}
             </View>
-            <Text style={styles.tSubName}>{item.code}{item.section ? ` · شعبة ${item.section}` : ''}</Text>
+            <Text style={styles.tSubName}>{item.code}</Text>
           </View>
         </TouchableOpacity>
         <View style={[styles.cCol2, styles.cellPad]}>
@@ -880,7 +881,7 @@ export default function AddCourseScreen() {
                 testID={`change-teacher-${item.id}`}
               >
                 <Ionicons name="person-circle" size={16} color="#2962ff" />
-                <Text style={styles.teacherChipText} numberOfLines={1}>{teacherName}</Text>
+                <Text style={styles.teacherChipText} numberOfLines={2}>{teacherName}</Text>
                 <Ionicons name="pencil" size={11} color="#8a95a8" />
               </TouchableOpacity>
             ) : (
@@ -894,7 +895,7 @@ export default function AddCourseScreen() {
               </TouchableOpacity>
             )
           ) : (
-            <Text style={styles.tCell} numberOfLines={1}>{teacherName || '—'}</Text>
+            <Text style={styles.tCell} numberOfLines={2}>{teacherName || '—'}</Text>
           )}
           {((item as any).groups || []).length > 0 && (
             <View style={{ flexDirection: 'row-reverse', flexWrap: 'wrap', gap: 4, marginTop: 4 }} testID={`course-groups-${item.id}`}>
@@ -1331,39 +1332,23 @@ export default function AddCourseScreen() {
               const paged = filtered.slice((currentPage - 1) * perPage, currentPage * perPage);
               return (
                 <>
-                  <View dataSet={{ responsive: "stats-grid" }} style={styles.statsGrid}>
-                    <View style={styles.statCard}>
-                      <View style={[styles.statIconWrap, { backgroundColor: '#4caf50' }]}><Ionicons name="book" size={22} color="#fff" /></View>
-                      <View style={styles.statTextCol}>
-                        <Text style={styles.statLabel}>إجمالي المقررات</Text>
-                        <Text style={styles.statValue}>{courses.length}</Text>
-                        <Text style={styles.statSubLabel}>مقرر</Text>
-                      </View>
+                  <View style={styles.statsStrip} testID="courses-stats-strip">
+                    <View style={styles.statPill} testID="courses-stat-total">
+                      <View style={[styles.statPillIcon, { backgroundColor: '#4caf50' }]}><Ionicons name="book" size={14} color="#fff" /></View>
+                      <Text style={styles.statPillLabel}>إجمالي المقررات</Text>
+                      <Text style={styles.statPillValue}>{courses.length}</Text>
                     </View>
-                    <View style={styles.statCard}>
-                      <View style={[styles.statIconWrap, { backgroundColor: '#29b6f6' }]}><Ionicons name="eye" size={22} color="#fff" /></View>
-                      <View style={styles.statTextCol}>
-                        <Text style={styles.statLabel}>المعروض حالياً</Text>
-                        <Text style={styles.statValue}>{filtered.length}</Text>
-                        <Text style={styles.statSubLabel}>من {courses.length} مقرر</Text>
-                      </View>
+                    <View style={styles.statPill} testID="courses-stat-enrollments">
+                      <View style={[styles.statPillIcon, { backgroundColor: '#ff9800' }]}><Ionicons name="people" size={14} color="#fff" /></View>
+                      <Text style={styles.statPillLabel}>إجمالي تسجيلات الطلاب</Text>
+                      <Text style={styles.statPillValue}>{totalStudents.toLocaleString('en-US')}</Text>
                     </View>
-                    <View style={styles.statCard}>
-                      <View style={[styles.statIconWrap, { backgroundColor: '#ff9800' }]}><Ionicons name="people" size={22} color="#fff" /></View>
-                      <View style={styles.statTextCol}>
-                        <Text style={styles.statLabel}>إجمالي الطلاب</Text>
-                        <Text style={styles.statValue}>{totalStudents.toLocaleString('en-US')}</Text>
-                        <Text style={styles.statSubLabel}>تسجيل</Text>
-                      </View>
+                    <View style={styles.statPill} testID="courses-stat-lectures">
+                      <View style={[styles.statPillIcon, { backgroundColor: '#7c4dff' }]}><Ionicons name="calendar" size={14} color="#fff" /></View>
+                      <Text style={styles.statPillLabel}>إجمالي المحاضرات</Text>
+                      <Text style={styles.statPillValue}>{totalLectures.toLocaleString('en-US')}</Text>
                     </View>
-                    <View style={styles.statCard}>
-                      <View style={[styles.statIconWrap, { backgroundColor: '#7c4dff' }]}><Ionicons name="calendar" size={22} color="#fff" /></View>
-                      <View style={styles.statTextCol}>
-                        <Text style={styles.statLabel}>إجمالي المحاضرات</Text>
-                        <Text style={styles.statValue}>{totalLectures.toLocaleString('en-US')}</Text>
-                        <Text style={styles.statSubLabel}>محاضرة</Text>
-                      </View>
-                    </View>
+                    <Text style={styles.statPillHint}>تسجيلات الطلاب = مجموع طلاب كل مقرر (يُحسب الطالب مرة عن كل مقرر يسجّل فيه)</Text>
                   </View>
 
                   {/* بطاقة الفلاتر */}
@@ -1471,9 +1456,9 @@ export default function AddCourseScreen() {
                   <View style={styles.tableCard}>
                     <View style={styles.tableCardHeader}>
                       <Text style={styles.tableCardTitle}>قائمة المقررات</Text>
-                      <Text style={styles.tableCardCount}>
-                        عرض <Text style={styles.tableCardCountAccent}>{filtered.length}</Text> من <Text style={styles.tableCardCountAccent}>{courses.length}</Text> مقرر
-                      </Text>
+                      {filtered.length !== courses.length && <Text style={styles.tableCardCount} testID="courses-filter-results">
+                        نتائج التصفية: <Text style={styles.tableCardCountAccent}>{filtered.length}</Text> من <Text style={styles.tableCardCountAccent}>{courses.length}</Text> مقرر
+                      </Text>}
                     </View>
 
                     {coursesLoading ? (
@@ -2328,6 +2313,14 @@ const styles = StyleSheet.create({
   btnGhost: { backgroundColor: '#fff', borderWidth: 1, borderColor: '#e3e7ee' },
   btnGhostText: { color: '#1a2540', fontSize: 13, fontWeight: '600' },
 
+  statsStrip: { flexDirection: 'row-reverse', flexWrap: 'wrap', alignItems: 'center', gap: 10, backgroundColor: '#fff', borderRadius: 12, paddingVertical: 8, paddingHorizontal: 12, marginBottom: 12, borderWidth: 1, borderColor: '#eef1f6' },
+  statPill: { flexDirection: 'row-reverse', alignItems: 'center', gap: 6, backgroundColor: '#f7f9fc', borderRadius: 20, paddingVertical: 4, paddingHorizontal: 10 },
+  statPillIcon: { width: 24, height: 24, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
+  statPillLabel: { fontSize: 12, color: '#5b6678', fontWeight: '600' },
+  statPillValue: { fontSize: 15, color: '#1a2540', fontWeight: '800' },
+  statPillHint: { fontSize: 10.5, color: '#a8b1c2', flexShrink: 1, textAlign: 'right' },
+  sectionBadge: { backgroundColor: '#e3f2fd', borderWidth: 1, borderColor: '#90caf9', borderRadius: 6, paddingHorizontal: 6, paddingVertical: 1 },
+  sectionBadgeText: { fontSize: 11, color: '#0d47a1', fontWeight: '800' },
   statsGrid: { flexDirection: 'row', gap: 14, marginBottom: 18, flexWrap: 'wrap' },
   statCard: { flex: 1, minWidth: 200, backgroundColor: '#fff', borderRadius: 14, padding: 18, flexDirection: 'row-reverse', alignItems: 'center', gap: 14, borderWidth: 1, borderColor: '#eef1f6' },
   statIconWrap: { width: 52, height: 52, borderRadius: 26, alignItems: 'center', justifyContent: 'center' },
@@ -2375,8 +2368,8 @@ const styles = StyleSheet.create({
   statChip: { alignSelf: 'flex-end', flexDirection: 'row-reverse', alignItems: 'center', gap: 4, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 10 },
   statChipText: { fontSize: 12, fontWeight: '700' },
   dotsBtn: { width: 32, height: 32, borderRadius: 6, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: '#e3e7ee', backgroundColor: '#fff' },
-  teacherChipRow: { flexDirection: 'row-reverse', alignItems: 'center', gap: 5, paddingVertical: 4, paddingHorizontal: 6, borderRadius: 6, alignSelf: 'flex-end' },
-  teacherChipText: { fontSize: 13, color: '#1a2540', fontWeight: '600', maxWidth: 110 },
+  teacherChipRow: { flexDirection: 'row-reverse', alignItems: 'center', gap: 5, maxWidth: '100%', paddingVertical: 4, paddingHorizontal: 6, borderRadius: 6, alignSelf: 'flex-end' },
+  teacherChipText: { fontSize: 13, color: '#1a2540', fontWeight: '600', flexShrink: 1, textAlign: 'right' },
   assignTeacherBtn: { flexDirection: 'row-reverse', alignItems: 'center', gap: 5, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 6, backgroundColor: '#2962ff', alignSelf: 'flex-end' },
   assignTeacherBtnText: { color: '#fff', fontSize: 12, fontWeight: '700' },
   teacherPickerButton: { flexDirection: 'row-reverse', alignItems: 'center', gap: 10, padding: 12, borderWidth: 1, borderColor: '#e3e7ee', backgroundColor: '#f8fafc', borderRadius: 8, marginBottom: 12 },
