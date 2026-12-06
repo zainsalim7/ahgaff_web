@@ -1,0 +1,30 @@
+{
+  "summary": "Frontend-only E2E test of the teacher screen (/vp-screen) and recorder (/vp-recorder) for teacher-side START/END and pairing reuse across sessions. Ran with two browser contexts: recorder logged in as admin, teacher screen not logged in. Used a TEST_SCREEN_UI contract with 4 confirmed far-future sessions created via API, all removed afterwards. Everything requested PASSED: (1) Pair shows a 6-digit code. Joining from /vp-screen shows 'جاهز للتصوير' and vp-scr-start. A short code gives the 'الرمز 6 أرقام' error. When the recorder page is closed for more than 8s, the start button is replaced by vp-scr-wait. (2) vp-scr-start starts the recorder within about 1-2s: the clock ticks, vp-rec-cut shows, and the alert reads '👨‍🏫 المدرس ▶ بدأ التصوير'. The teacher screen shows '● يسجّل · ملف N' with toggle and end buttons, and start is hidden. (3) Pause/resume from the teacher screen opens and closes a cut on the recorder and shows the right alerts. (4) vp-scr-end: the first click shows 'اضغط مرة أخرى لتأكيد الإنهاء' and does not end; it goes back after 4s. The second click ends recording with no dialog on the recorder. vp-rec-msg reads '👨‍🏫 المدرس أنهى التصوير — …', the recorder shows the lock and the تم التصوير task with net duration. The teacher screen shows 'انتهى التصوير — بانتظار الجلسة التالية' and stays on vp-scr-page. (5) In the same browser, opening the next session's recorder reuses the same code (checked twice: S2→S3 and S3→S4 via localStorage). Without re-entering the code, the teacher screen switched to the new lecture (م3 / م4) and showed vp-scr-start. vp-rec-newcode makes a fresh code and updates localStorage. A screen still on the old code is sent back to join with 'الرمز غير صحيح أو انتهى التسجيل'. vp-rec-newcode is hidden while recording. (6) The recorder's own vp-rec-start works and the teacher screen mirrors it. vp-rec-stop shows a confirm dialog; dismiss keeps recording and accept ends it. Unpair returns to join. Mobile layout at 390px is fine. Picture-in-Picture was skipped.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "vp-recorder reuse (localStorage)", "issue": "localStorage 'vp_rec_screen' is set only inside pair(). If the recorder page loads a session that already has screen_code on the server (page reload on another device/browser, or cleared storage), setCode(r.data.screen_code) runs but the code is NOT written to localStorage. The next session then shows the vp-rec-pair button instead of reusing the code. Reproduced: in a fresh browser, opened S1 (code from server) → ended → opened S2 → no auto-reuse. Fix: also call localStorage.setItem('vp_rec_screen', r.data.screen_code) in the init effect.", "selector": "[data-testid='vp-rec-code']", "priority": "LOW"},
+      {"component": "vp-rec-alert", "issue": "Each alert uses its own setTimeout(() => setAlert(''), 4000) and the timers are never cleared. A pause sent less than 4s after a start (or two quick commands) has its alert wiped early by the earlier timer. Seen in run 1: the pause alert was not visible. Fix: keep the timer in a ref and clear it before setting a new alert.", "selector": "[data-testid='vp-rec-alert']", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/vp-screen ended state", "issues": ["After the end, the clock shows 00:00 instead of the final duration (elapsed is 0 when state=ended). This is cosmetic; consider showing the last elapsed time."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/vp_screen_ui_setup.py"],
+  "action_items": [
+    "vp-recorder.tsx init effect: when r.data.screen_code exists, also write it to localStorage 'vp_rec_screen' so reuse works after a reload or on another browser",
+    "vp-recorder.tsx: clear the previous alert timeout before setting a new alert (useRef timer)",
+    "Optional: show the last elapsed time on the teacher screen in the ended state"
+  ],
+  "critical_code_review_comments": [
+    "vp-recorder.tsx: the init effect calls pair() before its const declaration in source order. This works because the effect runs after render, but it is fragile.",
+    "conftest_vp.cleanup_ids does not delete vp_session_ops docs (screen/live/cmds) for the deleted sessions, so orphan ops docs build up from test runs. My helper now deletes them by session id."
+  ],
+  "updated_files": ["/app/backend/tests/vp_screen_ui_setup.py (new helper: setup|extra|cleanup)"],
+  "success_rate": {"backend": "N/A (skipped)", "frontend": "100% of requested flows (2 low-priority issues)"},
+  "seed_data_creation": "TEST_SCREEN_UI contract 6b15ca2fd664d255565c8007 + 4 sessions; all deleted (contract, sessions, vp_session_ops by id). Teacher flags and first-party settings restored.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Use `export REACT_APP_BACKEND_URL=...; python3 /app/backend/tests/vp_screen_ui_setup.py setup|extra|cleanup` (state in /tmp/vp_screen_ui_state.json). Log in on the recorder by fetching /api/auth/login in the page and setting localStorage token/user. Open the teacher screen in a separate browser context (page.context.browser.new_context()). The localStorage of a browser_automation call is lost between calls, so test the reuse flow within one call (pair → end → open next session)."
+}

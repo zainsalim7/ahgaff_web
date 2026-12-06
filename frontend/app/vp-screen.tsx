@@ -20,7 +20,7 @@ const Panel = ({ d, el, send, busy, compact }: any) => {
     <div style={{ direction: 'rtl', fontFamily: 'system-ui, sans-serif', textAlign: 'center', padding: compact ? 6 : 24, background: d.state === 'paused' ? '#fef2f2' : '#fff', height: compact ? '100vh' : 'auto', boxSizing: 'border-box' }}>
       {!compact && <div style={{ fontSize: 16, color: '#475569' }}>{d.teacher_name} · {d.course_name} · م{d.lecture_no} {d.lecture_title}</div>}
       <div style={{ color: c, fontWeight: 900, fontSize: compact ? 14 : 22 }} data-testid="vp-scr-state">{t}{live ? ` · ملف ${d.file_no}` : ''}</div>
-      <div style={{ fontSize: compact ? 34 : 96, fontWeight: 900, fontFamily: 'monospace', direction: 'ltr', color: c }} data-testid="vp-scr-clock">{fmt(el)}</div>
+      {d.state !== 'ended' && <div style={{ fontSize: compact ? 34 : 96, fontWeight: 900, fontFamily: 'monospace', direction: 'ltr', color: c }} data-testid="vp-scr-clock">{fmt(el)}</div>}
       {d.state === 'idle' && (d.connected ? <button disabled={busy} onClick={() => send('start', 'teacher')} data-testid="vp-scr-start" style={big('#16a34a', compact, busy)}>▶ بدء التصوير</button>
         : <div style={{ color: '#b45309', fontWeight: 800, fontSize: compact ? 12 : 16 }} data-testid="vp-scr-wait">بانتظار فتح صفحة التصوير على جهاز المصور</div>)}
       {live && <button disabled={busy} onClick={() => send(d.state === 'paused' ? 'resume' : 'pause', 'teacher')} data-testid="vp-scr-toggle"

@@ -62,7 +62,7 @@ export default function VpRecorder() {
   const [openCut, setOpenCut] = useState(''); const [last, setLast] = useState(''); const [msg, setMsg] = useState<{ ok: boolean; t: string } | null>(null);
   const saveT = useRef<any>(null);
   const reload = () => api.get(vp(`/sessions/${id}/rec`)).then((r) => setD(r.data)).catch(() => {});
-  useEffect(() => { api.get(vp(`/sessions/${id}/rec`)).then((r) => { setD(r.data); setFiles(r.data.rec.files?.length ? r.data.rec.files : [{ no: 1, events: [] }]); setOffset(r.data.rec.offset || 0); setCur(Math.max(0, (r.data.rec.files?.length || 1) - 1)); if (!r.data.lock?.recording) { if (r.data.screen_code) setCode(r.data.screen_code); else { const prev = localStorage.getItem('vp_rec_screen'); if (prev) pair(prev, true); } } }).catch((e) => setMsg({ ok: false, t: errOf(e) })); }, [id]);
+  useEffect(() => { api.get(vp(`/sessions/${id}/rec`)).then((r) => { setD(r.data); setFiles(r.data.rec.files?.length ? r.data.rec.files : [{ no: 1, events: [] }]); setOffset(r.data.rec.offset || 0); setCur(Math.max(0, (r.data.rec.files?.length || 1) - 1)); if (!r.data.lock?.recording) { if (r.data.screen_code) { setCode(r.data.screen_code); localStorage.setItem('vp_rec_screen', r.data.screen_code); } else { const prev = localStorage.getItem('vp_rec_screen'); if (prev) pair(prev, true); } } }).catch((e) => setMsg({ ok: false, t: errOf(e) })); }, [id]);
   useEffect(() => { if (!run) return; const t = setInterval(() => setNow(Date.now()), 250); return () => clearInterval(t); }, [run]);
   const el = run ? (now - t0) / 1000 : 0; const rw = d?.settings?.rewind_sec ?? 10;
   const persist = useCallback((fs: File[], off = offset) => { clearTimeout(saveT.current); saveT.current = setTimeout(() => api.put(vp(`/sessions/${id}/rec`), { files: fs, offset: off }).catch((e) => setMsg({ ok: false, t: errOf(e) })), 400); }, [id, offset]);
@@ -75,15 +75,16 @@ export default function VpRecorder() {
   };
   const cut = (p = e0(), by = '') => { const ev: Ev = { id: uid(), type: 'cut', press: p, at: Math.max(0, p - rw), end: null, reason: '', note: '', by }; mutate(cur, (x) => [...x, ev]); setOpenCut(ev.id); setLast(ev.id); };
   const resume = (p = e0()) => { mutate(cur, (x) => x.map((e) => (e.id === openCut ? { ...e, end: Math.max(e.at, p) } : e))); setOpenCut(''); };
-  const [code, setCode] = useState(''); const [alert, setAlert] = useState('');
+  const [code, setCode] = useState(''); const [alert, setAlert0] = useState(''); const alertT = useRef<any>(null);
+  const setAlert = (t: string) => { clearTimeout(alertT.current); setAlert0(t); if (t) alertT.current = setTimeout(() => setAlert0(''), 4000); };
   const act = useRef<any>({}); act.current = { run, openCut, cut, resume, e0, file: files[cur]?.no || 1, ended: !!d?.lock?.recording, start };
   const apply = (action: string, p: number, by: string, lag = 0) => {
     const a = act.current;
-    if (action === 'start') { if (a.run || a.ended) return; a.start(lag); setAlert(`${BY[by] || ''} ▶ بدأ التصوير`); beep(); setTimeout(() => setAlert(''), 4000); return; }
+    if (action === 'start') { if (a.run || a.ended) return; a.start(lag); setAlert(`${BY[by] || ''} ▶ بدأ التصوير`); beep(); return; }
     if (action === 'end') { if (!a.run) return; a.stop(true, BY[by] || ''); beep(); return; }
     if (!a.run) return;
     if (action === 'pause' && !a.openCut) a.cut(p, by); else if (action === 'resume' && a.openCut) a.resume(p); else return;
-    setAlert(`${BY[by] || ''} ${action === 'pause' ? '⏸ أوقف التسجيل' : '▶ استأنف'}`); beep(); setTimeout(() => setAlert(''), 4000);
+    setAlert(`${BY[by] || ''} ${action === 'pause' ? '⏸ أوقف التسجيل' : '▶ استأنف'}`); beep();
   };
   useEffect(() => {
     if (!code) return;
