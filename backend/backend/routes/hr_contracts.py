@@ -243,6 +243,9 @@ async def list_templates(u: dict = Depends(get_current_user)):
         else:
             await db.hr_contract_templates.insert_one({**t, "pay_type": key, "is_active": True, "created_at": _now()})
         await db.migrations.insert_one({"key": flag, "at": _now()})
+    if not await db.migrations.find_one({"key": "hc_seed_extra"}):
+        await db.hr_contract_templates.insert_one({**SEED_TEMPLATES["monthly"], "name": "عقد إضافي (راتب شهري)", "title": "عقد إضافي", "pay_type": "monthly", "is_active": True, "created_at": _now()})
+        await db.migrations.insert_one({"key": "hc_seed_extra", "at": _now()})
     return [{**{k: v for k, v in t.items() if k != "_id"}, "id": str(t["_id"])} for t in await db.hr_contract_templates.find().sort("created_at", 1).to_list(200)]
 
 
