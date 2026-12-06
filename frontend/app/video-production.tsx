@@ -10,6 +10,7 @@ import { SessionDetail } from '../src/components/vp/SessionDetail';
 import { VpSettings } from '../src/components/vp/VpSettings';
 import { useRouter } from 'expo-router';
 import { VpStatement } from '../src/components/vp/VpStatement';
+import { BulkBar, BulkAction, SelBox, useSelection } from '../src/components/corr/BulkBar';
 
 const Kpi = ({ l, v, c, on, active, testID }: any) => (
   <div onClick={on} style={{ ...card, flex: 1, minWidth: 130, marginBottom: 0, cursor: on ? 'pointer' : 'default', textAlign: 'center', borderWidth: 2, borderColor: active ? c : '#e6eaf0' }} data-testid={testID}>
@@ -28,7 +29,16 @@ const ContractsTab = ({ settings, canManage, openSession }: any) => {
   const tg = (g: string) => setGrp(grp === g ? '' : g);
   const load = useCallback(() => api.get(vp('/contracts'), { params: f }).then((r) => { setData(r.data); setErr(''); }).catch((e) => setErr(errOf(e))), [f]);
   useEffect(() => { const t = setTimeout(load, 250); return () => clearTimeout(t); }, [load]);
-  const k = data.kpis;
+  const k = data.kpis; const S = useSelection();
+  const st = (action: string) => (c: any) => api.post(vp(`/contracts/${c.id}/status`), { action, note: '' });
+  const col = (v: boolean) => (c: any) => api.post(vp(`/contracts/${c.id}/app-collapse`), { collapsed: v });
+  const BA: BulkAction[] = [
+    { key: 'send', label: 'إرسال للمدرس للموافقة', color: '#d97706', ok: (c) => ['draft', 'returned'].includes(c.status), run: st('send') },
+    { key: 'issue', label: 'تأكيد التعميد', color: '#16a34a', ok: (c) => c.status === 'teacher_accepted', run: st('issue'), confirm: 'تأكيد التعميد (ملزم)' },
+    { key: 'complete', label: 'إنهاء (مكتمل)', color: '#2563eb', ok: (c) => c.status === 'issued', run: st('complete') },
+    { key: 'collapse', label: '🙈 إخفاء من تطبيق المدرس', color: '#7c3aed', ok: (c) => c.status === 'completed' && !c.app_collapsed, run: col(true) },
+    { key: 'uncollapse', label: '👁 إظهاره كاملاً', color: '#6d28d9', ok: (c) => c.status === 'completed' && !!c.app_collapsed, run: col(false) }];
+  const selItems = data.items.filter((c: any) => S.sel.has(c.id)); const allShown = shown.length > 0 && shown.every((c: any) => S.sel.has(c.id));
   return (
     <div data-testid="vp-contracts-tab">
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12 }}>
@@ -46,11 +56,13 @@ const ContractsTab = ({ settings, canManage, openSession }: any) => {
           {canManage && <button onClick={() => setEdit({})} style={btn('#16a34a')} data-testid="vp-c-new">+ عقد جديد</button>}
         </div>
         {!!err && <div style={{ color: '#b91c1c' }} data-testid="vp-c-error">{err}</div>}
+        {canManage && <BulkBar items={selItems} actions={BA} onClear={S.clear} onDone={load} prefix="vp-c" />}
         {list.length === 0 ? <Empty text={grp ? 'لا توجد عقود في هذا الفلتر — اضغط «كل العقود»' : 'لا توجد عقود'} /> : (
           <div style={{ overflowX: 'auto' }}><table style={{ width: '100%', borderCollapse: 'collapse' }}>
-            <thead><tr>{['رقم العقد', 'المدرس', 'المقرر / القسم', 'المهلة', 'الإنجاز', 'الحالة'].map((h) => <th key={h} style={th}>{h}</th>)}</tr></thead>
+            <thead><tr>{canManage && <th style={{ ...th, width: 30 }}><SelBox checked={allShown} onChange={(v) => S.setMany(shown.map((c: any) => c.id), v)} testID="vp-c-sel-all" /></th>}{['رقم العقد', 'المدرس', 'المقرر / القسم', 'المهلة', 'الإنجاز', 'الحالة'].map((h) => <th key={h} style={th}>{h}</th>)}</tr></thead>
             <tbody>{shown.map((c: any) => { const p = c.progress; const late = c.status === 'issued' && p.days_left < 0; return (
-              <tr key={c.id} onClick={() => setOpen(c.id)} style={{ cursor: 'pointer' }} data-testid={`vp-c-row-${c.id}`}>
+              <tr key={c.id} onClick={() => setOpen(c.id)} style={{ cursor: 'pointer', background: S.sel.has(c.id) ? '#f0f9ff' : undefined }} data-testid={`vp-c-row-${c.id}`}>
+                {canManage && <td style={td}><SelBox checked={S.sel.has(c.id)} onChange={() => S.toggle(c.id)} testID={`vp-c-sel-${c.id}`} /></td>}
                 <td style={{ ...td, fontWeight: 800 }}>{c.ref_no}</td><td style={td}>{c.teacher_name}</td>
                 <td style={td}>{c.course_name}<div style={{ fontSize: 10.5, color: '#64748b' }}>{c.department_name}</div></td>
                 <td style={td}>{c.end_date}<div style={{ fontSize: 10.5, color: late ? '#b91c1c' : '#64748b', fontWeight: late ? 800 : 400 }}>{p.days_left == null ? '' : late ? `متأخر ${-p.days_left} يوم` : `متبقٍ ${p.days_left} يوم`}</div></td>
