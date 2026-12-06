@@ -459,7 +459,7 @@ async def import_marks(course_id: str, file: UploadFile = File(...), field: str 
         item = {"reg_no": reg, "name": (row or {}).get("name", ""), "value": _text(raw), "old": (row or {}).get(field)}
         val, err = E.parse_mark(raw, mx, field != "coursework")
         if not row:
-            item["status"], item["reason"] = "rejected", "ليس مسجّلاً في هذا المقرر"
+            item["status"], item["reason"] = "skipped", "غير مسجّل في المقرر — تم تجاوزه"
         elif reg in seen:
             item["status"], item["reason"] = "rejected", "مكرر في الملف"
         elif err:
@@ -474,7 +474,7 @@ async def import_marks(course_id: str, file: UploadFile = File(...), field: str 
             item["status"], item["student_db_id"], item["parsed"] = "ok", row["student_db_id"], val
         seen.add(reg)
         out.append(item)
-    counts = {k: sum(1 for i in out if i["status"] == k) for k in ("ok", "unchanged", "exists", "rejected")}
+    counts = {k: sum(1 for i in out if i["status"] == k) for k in ("ok", "unchanged", "exists", "rejected", "skipped")}
     if commit.lower() != "true":
         return {"preview": True, "rows": out, "counts": counts}
     res = await _save(db, current_user, course, field, [{"student_db_id": i["student_db_id"], "value": i["parsed"]} for i in out if i["status"] == "ok"], "excel")

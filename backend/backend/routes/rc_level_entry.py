@@ -237,7 +237,7 @@ async def entry_import(file: UploadFile = File(...), department_id: str = Form(.
     unknown_courses = sorted({name for _, name, _ in cols if _norm(name) not in groups})
     cols = [(j, _norm(name), f) for j, name, f in cols if _norm(name) in groups]
     perms = {f: has_permission(current_user, FIELD_PERM[f]) for f in ORDER}
-    stats = {"ok": 0, "unchanged": 0, "exists": 0, "rejected": 0}
+    stats = {"ok": 0, "unchanged": 0, "exists": 0, "rejected": 0, "skipped": 0}
     problems, plan, unknown_regs = [], {}, []
     for raw in rows[s + 1:]:
         raw = list(raw)
@@ -257,8 +257,7 @@ async def entry_import(file: UploadFile = File(...), department_id: str = Form(.
         for key, fv in vals.items():
             cell = st["cells"].get(key)
             if not cell:
-                problems.append({"reg_no": reg, "name": st["name"], "course": groups[key]["name"], "reason": "غير مسجّل في المقرر"})
-                stats["rejected"] += len(fv)
+                stats["skipped"] += 1  # غير مسجّل في المقرر: تُتجاوز خانته بهدوء
                 continue
             parsed = {}
             for f in ORDER:

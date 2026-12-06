@@ -81,7 +81,7 @@ const ImportModal = ({ params, onClose, onDone }: { params: any; onClose: () => 
       {!prev ? <Btn icon="eye-outline" label={busy ? 'جارٍ القراءة…' : 'معاينة'} color="#1565c0" onPress={() => send(false)} disabled={!file || busy} testID="rc-es-preview-btn" /> : (
         <View>
           <Text style={[rc.td, { fontWeight: '800', marginBottom: 6 }]} testID="rc-es-import-counts">
-            مقررات مطابقة: {prev.matched_courses} · يُحفظ: {s.ok} · بلا تغيير: {s.unchanged} · مرصودة سابقاً: {s.exists} · مرفوض: {s.rejected}
+            مقررات مطابقة: {prev.matched_courses} · يُحفظ: {s.ok} · بلا تغيير: {s.unchanged} · مرصودة سابقاً: {s.exists} · مرفوض: {s.rejected}{s.skipped ? ` · تم تجاوز ${s.skipped} خانة (طلاب غير مسجلين في المقرر)` : ''}
           </Text>
           {!!prev.unknown_courses.length && <Text style={[rc.td, { color: '#c2410c' }]} testID="rc-es-unknown-courses">مقررات في الملف غير موجودة في هذا المستوى: {prev.unknown_courses.join('، ')}</Text>}
           {!!prev.unknown_regs_count && <Text style={[rc.td, { color: '#c2410c' }]} testID="rc-es-unknown-regs">{prev.unknown_regs_count} رقم قيد غير موجود: {prev.unknown_regs.slice(0, 15).join('، ')}</Text>}

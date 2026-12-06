@@ -248,7 +248,7 @@ def test_template_export_import(env, admin):
     r = requests.post(f"{API}/rc/courses/{A}/import", headers=admin, files=files(), data={"field": "second_exam", "commit": "false"})
     assert r.status_code == 200, r.text
     c = r.json()["counts"]
-    assert c == {"ok": 0, "unchanged": 1, "exists": 1, "rejected": 3}, r.json()  # S2 has 100 → exists (not overwritten)
+    assert c == {"ok": 0, "unchanged": 1, "exists": 1, "rejected": 2, "skipped": 1}, r.json()  # S2 has 100 → exists (not overwritten)
     r = requests.post(f"{API}/rc/courses/{A}/import", headers=admin, files=files(), data={"field": "second_exam", "commit": "true"})
     assert r.status_code == 200 and r.json()["saved"] == 0 and r.json()["counts"]["exists"] == 1
     rows, _ = sheet(admin, A)
