@@ -1,0 +1,51 @@
+{
+  "summary": "Frontend-only test of the bulk-selection actions on VP contracts (/video-production → العقود والمتابعة) and HR contracts (/hr-contracts), logged in as admin. I made TEST_BULK_* contracts (6 VP, 4 HR) and put them into the states I needed by setting their status directly in Mongo. VP: a checkbox per row and a select-all for the current page both work. Clicking a checkbox does not open the detail modal, and clicking the row still does. vp-c-bulk-bar shows the count and each button shows how many selected contracts it can act on; buttons with 0 are disabled. When the confirm dialog is cancelled, nothing runs. When it is accepted, send, collapse, uncollapse, issue and complete each ran only on the eligible contracts, showed the right done/skipped counts in vp-c-bulk-result, cleared the selection, reloaded the list and updated KPIs and statuses. Errors from the backend show per contract (collapse blocked by a pending payment showed 'تعذّر 1' with the reason). HR: hc-sel/hc-sel-all/hc-bulk-bar/hc-bulk-issue work (issue: 1 done, 3 skipped). hc-bulk-send showed the per-contract error, but no send succeeded because HR settings have no official signature/stamp uploaded. I left settings alone, so the successful HR send path was NOT checked. Existing behaviour still works: row opens the detail modal, search, status select, KPI group toggle, studio tab. Pagination was NOT checked because there were fewer than 10 test contracts. Found 1 medium issue with the selection scope.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [
+      {
+        "flow": "VP bulk selection vs. client-side KPI group filter / server filters",
+        "issue": "selItems = data.items.filter(sel) ignores the client-side group (grp) filter and keeps selections across filter changes. Reproduced: select-all in 'كل العقود' (6), then click KPI 'بانتظار المدرس/التعميد' → 2 rows visible but the bulk bar still says 'محدد: 6' and sel-all shows checked. A bulk action would then run on 4 contracts the user can't see. With a server status filter the count drops, but after clearing the filter the hidden selections come back.",
+        "affected_selectors": [
+          "vp-c-bulk-count",
+          "vp-c-sel-all",
+          "vp-kpi-pending",
+          "vp-c-status"
+        ]
+      }
+    ],
+    "design_issues": [
+      {
+        "screen": "BulkBar result line",
+        "issues": [
+          "The 'إخفاء' close button sits right after the summary text with no gap (e.g. '…(حالتها لا تسمح)إخفاء'). Add a margin."
+        ]
+      }
+    ]
+  },
+  "test_report_links": [
+    "/app/backend/tests/bulk_contracts_setup.py"
+  ],
+  "action_items": [
+    "VP ContractsTab: limit bulk targets to what the user can see. Either compute selItems from `list` (group-filtered), or call S.clear() when f/grp changes (e.g. inside useEffect(() => setPg(0), [f, grp])). Consider the same for HR when f changes.",
+    "Optional: add spacing before the bulk-result close button."
+  ],
+  "critical_code_review_comments": [
+    "The stale-selection issue above is the only functional concern. BulkBar runs actions one after another without progress; acceptable for small batches."
+  ],
+  "updated_files": [
+    "/app/backend/tests/bulk_contracts_setup.py (new: setup/cleanup of TEST_BULK_ contracts)"
+  ],
+  "success_rate": {
+    "backend": "skipped (frontend only)",
+    "frontend": "~92%: all requested flows work; 1 selection-scope issue; the HR send success path was not checked"
+  },
+  "seed_data_creation": "Created VC-2026-0303..0308 and HC-2026-0074..0077 (test teacher/employee 'أستاذ اختبار 180156'). All were deleted by id afterwards, along with their 4 notifications. Leftover side effects: the VP/HR ref-number sequences advanced, and one hr_contract_issue activity-log entry remains.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "UI login via the form did not work in Playwright. Instead, fetch /api/auth/login inside the page and set localStorage 'token' + 'user'. There are no real VP/HR contracts in the DB. Use `python3 /app/backend/tests/bulk_contracts_setup.py setup|cleanup`. VP default KPI group is 'pending', so click vp-kpi-all. HR send requires a signature/stamp in HR contract settings."
+}

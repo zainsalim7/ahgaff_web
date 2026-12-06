@@ -30,6 +30,7 @@ const ContractsTab = ({ settings, canManage, openSession }: any) => {
   const load = useCallback(() => api.get(vp('/contracts'), { params: f }).then((r) => { setData(r.data); setErr(''); }).catch((e) => setErr(errOf(e))), [f]);
   useEffect(() => { const t = setTimeout(load, 250); return () => clearTimeout(t); }, [load]);
   const k = data.kpis; const S = useSelection();
+  useEffect(() => S.clear(), [f, grp]); // eslint-disable-line react-hooks/exhaustive-deps
   const st = (action: string) => (c: any) => api.post(vp(`/contracts/${c.id}/status`), { action, note: '' });
   const col = (v: boolean) => (c: any) => api.post(vp(`/contracts/${c.id}/app-collapse`), { collapsed: v });
   const BA: BulkAction[] = [
@@ -38,7 +39,7 @@ const ContractsTab = ({ settings, canManage, openSession }: any) => {
     { key: 'complete', label: 'إنهاء (مكتمل)', color: '#2563eb', ok: (c) => c.status === 'issued', run: st('complete') },
     { key: 'collapse', label: '🙈 إخفاء من تطبيق المدرس', color: '#7c3aed', ok: (c) => c.status === 'completed' && !c.app_collapsed, run: col(true) },
     { key: 'uncollapse', label: '👁 إظهاره كاملاً', color: '#6d28d9', ok: (c) => c.status === 'completed' && !!c.app_collapsed, run: col(false) }];
-  const selItems = data.items.filter((c: any) => S.sel.has(c.id)); const allShown = shown.length > 0 && shown.every((c: any) => S.sel.has(c.id));
+  const selItems = list.filter((c: any) => S.sel.has(c.id)); const allShown = shown.length > 0 && shown.every((c: any) => S.sel.has(c.id));
   return (
     <div data-testid="vp-contracts-tab">
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12 }}>

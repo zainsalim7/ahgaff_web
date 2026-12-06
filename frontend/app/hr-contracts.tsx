@@ -15,6 +15,7 @@ const ContractsTab = ({ meta }: { meta: any }) => {
   const load = useCallback(() => api.get(hc(''), { params: f }).then((r) => { setData(r.data); setErr(''); }).catch((e) => setErr(errOf(e))), [f]);
   useEffect(() => { const t = setTimeout(load, 250); return () => clearTimeout(t); }, [load]);
   const S = useSelection();
+  useEffect(() => S.clear(), [f]); // eslint-disable-line react-hooks/exhaustive-deps
   const BA: BulkAction[] = [
     { key: 'send', label: 'إرسال للموظف للموافقة', color: '#d97706', ok: (c) => ['draft', 'returned'].includes(c.status), run: (c) => api.post(hc(`/${c.id}/send`)) },
     { key: 'issue', label: 'تعميد العقد', color: '#16a34a', ok: (c) => c.status === 'employee_accepted', run: (c) => api.post(hc(`/${c.id}/issue`)), confirm: 'تعميد العقود (تصبح ملزمة للطرفين)' }];

@@ -35,7 +35,7 @@ export const BulkBar = ({ items, actions, onClear, onDone, prefix }: { items: an
           <button key={a.key} disabled={!!busy || !n} onClick={() => go(a)} style={btn(a.color, { opacity: !n ? 0.4 : 1, padding: '5px 10px', fontSize: 12.5 })} data-testid={`${prefix}-bulk-${a.key}`}>{busy === a.key ? 'جارٍ التنفيذ…' : `${a.label} (${n})`}</button>); })}
         <button onClick={onClear} disabled={!!busy} style={btn('#f1f5f9', { color: '#0f2440', padding: '5px 10px', fontSize: 12.5 })} data-testid={`${prefix}-bulk-clear`}>إلغاء التحديد</button></>}
       {msg && <div style={{ flexBasis: '100%', fontSize: 12.5, fontWeight: 700 }} data-testid={`${prefix}-bulk-result`}>{msg.t}{msg.fails.map((f) => <div key={f} style={{ color: '#b91c1c', fontWeight: 400 }}>{f}</div>)}
-        <button onClick={() => setMsg(null)} style={{ border: 0, background: 'none', color: '#64748b', cursor: 'pointer', fontSize: 12 }} data-testid={`${prefix}-bulk-result-close`}>إخفاء</button></div>}
+        <button onClick={() => setMsg(null)} style={{ border: 0, background: 'none', color: '#64748b', cursor: 'pointer', fontSize: 12, marginInlineStart: 10 }} data-testid={`${prefix}-bulk-result-close`}>إخفاء</button></div>}
     </div>
   );
 };
