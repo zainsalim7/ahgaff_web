@@ -363,7 +363,7 @@ async def compute_workload(db, teachers: List[dict], start: datetime, end: datet
                 if start_week > 1:
                     notes.append(f"بدأ من الأسبوع {start_week} (بداية المحاضرات {first.strftime('%Y-%m-%d')}؛ الافتراضية تبقى كامل الفترة {total_weeks} أسابيع)")
             else:
-                course_weeks = 0  # لا محاضرات مجدولة إطلاقًا لهذا المقرر في الفترة — الافتراضية صفر
+                course_weeks = total_weeks  # الافتراضية = الأسبوعية × عدد أسابيع الفترة دون أي قيد
                 notes.append("لا محاضرات مجدولة في الفترة")
             # الإجازات الرسمية لا تُخصم من الافتراضية ولا النصاب؛ ساعاتها تُحتسب للمدرس كمنفَّذة (لا يظهر نقص)
             holiday_hours, holiday_names = 0.0, []
@@ -373,15 +373,16 @@ async def compute_workload(db, teachers: List[dict], start: datetime, end: datet
             taught_hours = actual_hours
             actual_hours = round(actual_hours + holiday_hours, 2)
             # 🏛️ إلغاء بسبب الكلية: يُخصم من الافتراضية (لا يُعد نقصاً) دون إضافته لساعات المدرّس المنفَّذة — لا يُحتسب إضافياً ولا يُضاعَف مع الإجازات الرسمية
-            expected = round(max(0.0, weekly * course_weeks - excused_hours - college_cancel_hours - prep_hours), 2)
+            # الافتراضية = عدد أسابيع الفترة × ساعات المقرر الأسبوعية — بلا أي استثناء أو خصم
+            expected = round(weekly * course_weeks, 2)
             if prep_hours:
-                notes.append(f"إجازة تحضير/حضور معتمد {prep_hours:g} س (خُصمت من الافتراضية — لا تُحتسب تنفيذاً)")
+                notes.append(f"إجازة تحضير/حضور معتمد {prep_hours:g} س (لا تُحتسب تنفيذاً)")
             if excused_hours:
-                notes.append(f"غياب بعذر {excused_hours:g} س (خُصم من الافتراضية)")
+                notes.append(f"غياب بعذر {excused_hours:g} س")
             if holiday_hours:
                 notes.append(f"إجازة رسمية {holiday_hours:g} س محتسبة ({'، '.join(holiday_names)})")
             if college_cancel_hours:
-                notes.append(f"إلغاء بسبب الكلية {college_cancel_hours:g} س (خُصم من الافتراضية — لا يُعد نقصاً)")
+                notes.append(f"إلغاء بسبب الكلية {college_cancel_hours:g} س")
             shortfall = round(max(0.0, expected - actual_hours), 2)
             rate = round(actual_hours / expected * 100) if expected > 0 else (100 if actual_hours > 0 else 0)
 
@@ -723,7 +724,7 @@ def build_sheet_pdf(report: dict, issuer: str, generated_by: str) -> io.BytesIO:
     s = report["summary"]
     el += [Spacer(1, 4 * mm),
            Paragraph(ar(f"الإجمالي: {s['total_teachers']} أستاذ · النصاب {s['total_required_hours']:g} س · المنجز {s['total_actual_hours']:g} س · الإضافة {s['total_bonus_hours']:g} س · الساعات الإضافية {s['total_overtime_hours']:g} س · النقص {s['total_shortfall_hours']:g} س"), st_small),
-           Paragraph(wrap_ar("المنجز = محاضرات سُجّل لها حضور بمدتها الفعلية. الافتراضية = الساعات الأسبوعية × كامل أسابيع الفترة لأي مقرر له محاضرة واحدة على الأقل فيها (يُخصم غياب الأستاذ بعذر فقط). النصاب = النصاب الأسبوعي × الأسابيع الكاملة (حد قاطع). الإجازات الرسمية لا تُخصم وتُحتسب ساعاتها للأستاذ. " + ("الإضافة = المنجز ÷ المُقسِّم (للكليات المفعَّل فيها). الساعات الإضافية = (المنجز + الإضافة) − النصاب. " if with_bonus else "الساعات الإضافية = المنجز − النصاب. ") + "تُظلَّل نسبة الإنجاز الأقل من 75٪."
+           Paragraph(wrap_ar("المنجز = محاضرات سُجّل لها حضور بمدتها الفعلية. الافتراضية = عدد أسابيع الفترة × ساعات المقرر الأسبوعية (دون أي استثناء أو خصم). النصاب = النصاب الأسبوعي × الأسابيع الكاملة (حد قاطع). الإجازات الرسمية لا تُخصم وتُحتسب ساعاتها للأستاذ. " + ("الإضافة = المنجز ÷ المُقسِّم (للكليات المفعَّل فيها). الساعات الإضافية = (المنجز + الإضافة) − النصاب. " if with_bonus else "الساعات الإضافية = المنجز − النصاب. ") + "تُظلَّل نسبة الإنجاز الأقل من 75٪."
                         + (f"  |  أُصدر بواسطة: {generated_by}" if generated_by else "") + f"  |  {datetime.now().strftime('%Y-%m-%d %H:%M')}", 150), st_small)]
     buf = io.BytesIO()
     SimpleDocTemplate(buf, pagesize=landscape(A4), rightMargin=8 * mm, leftMargin=8 * mm, topMargin=8 * mm, bottomMargin=8 * mm, title="كشف الساعات الإضافية").build(el)
