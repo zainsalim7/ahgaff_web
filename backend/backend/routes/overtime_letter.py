@@ -18,7 +18,7 @@ from bson import ObjectId
 from motor.motor_asyncio import AsyncIOMotorGridFSBucket
 
 from .deps import get_db, get_current_user, has_permission
-from .teacher_overtime import compute_workload, select_teachers, parse_period, build_sheet_pdf, build_sheet_excel, _issuer
+from .teacher_overtime import compute_workload, select_teachers, parse_period, build_sheet_pdf, build_sheet_excel, _issuer, parse_course_ids
 from models.permissions import UserRole, Permission
 
 router = APIRouter(tags=["التقارير - رفع الكشف كخطاب"])
@@ -58,14 +58,20 @@ class RaiseIn(BaseModel):
     exclude_teacher_ids: List[str] = []   # أساتذة يُستبعدون من الخطاب (سبق رفعهم)
     tag_previous: bool = False            # إدراج من سبق رفعهم مع وسم بدل استبعادهم
     ignore_previous: bool = False         # الرفع السابق كان لمقررات مختلفة — إدراجهم دون وسم
+    course_ids: Optional[str] = None      # فلتر مقررات الأستاذ (كما في الكشف) ليطابق الخطاب الكشف
 
 
 def _fs(db):
     return AsyncIOMotorGridFSBucket(db, bucket_name=BUCKET)
 
 
+def _cpart(teacher_id, course_ids) -> str:
+    ids = sorted(parse_course_ids(course_ids) or []) if teacher_id else []
+    return f"|c:{','.join(ids)}" if ids else ""  # فلتر مقررات الأستاذ جزء من مفتاح الفترة (بدونه يبقى المفتاح القديم كما هو)
+
+
 def _period_key(d: RaiseIn) -> str:
-    return f"{d.start_date}|{d.end_date}|{d.faculty_id or ''}|{d.department_id or ''}|{d.teach_department_id or ''}|{d.teacher_id or ''}"
+    return f"{d.start_date}|{d.end_date}|{d.faculty_id or ''}|{d.department_id or ''}|{d.teach_department_id or ''}|{d.teacher_id or ''}" + _cpart(d.teacher_id, d.course_ids)
 
 
 async def _templates(db) -> List[dict]:
@@ -102,10 +108,10 @@ def _summary_table(report: dict) -> dict:
 
 @router.get("/reports/teacher-workload/letter-status")
 async def letter_status(start_date: str, end_date: str, faculty_id: Optional[str] = None, department_id: Optional[str] = None, teach_department_id: Optional[str] = None, teacher_id: Optional[str] = None,
-                        current_user: dict = Depends(get_current_user)):
+                        course_ids: Optional[str] = None, current_user: dict = Depends(get_current_user)):
     """الخطابات المرفوعة لهذه الفترة (للشارة في الكشف)"""
     db = get_db()
-    key = f"{start_date}|{end_date}|{faculty_id or ''}|{department_id or ''}|{teach_department_id or ''}|{teacher_id or ''}"
+    key = f"{start_date}|{end_date}|{faculty_id or ''}|{department_id or ''}|{teach_department_id or ''}|{teacher_id or ''}" + _cpart(teacher_id, course_ids)
     out = []
     async for ln in db.overtime_letter_links.find({"period_key": key}).sort("created_at", -1):
         lt = await db.letters.find_one({"_id": ObjectId(ln["letter_id"])}, {"number_display": 1, "status": 1, "is_revoked": 1, "issued_at": 1, "recipient": 1, "subject": 1})
@@ -163,7 +169,7 @@ class RaisedCourseIn(BaseModel):
 @router.put("/reports/teacher-workload/raised-courses")
 async def mark_raised_course(data: RaisedCourseIn, current_user: dict = Depends(get_current_user)):
     """تعريف مقررات خطاب سابق (قديم بلا قائمة مقررات) — للإشارة في الكشف فقط، لا يغيّر الاحتساب ولا نص الخطاب"""
-    if not _can_register(current_user):
+    if not _can_register(current_user) or current_user.get("role") == "teacher":
         raise HTTPException(status_code=403, detail="ليس لديك صلاحية")
     db = get_db()
     if not ObjectId.is_valid(data.letter_id):
@@ -222,7 +228,7 @@ async def rebuild_overtime_table(db, current_user: dict, lt: dict):
     if lr.get("type") != "overtime":
         return None
     start, end = parse_period(lr["start_date"], lr["end_date"])
-    report = await compute_workload(db, await select_teachers(db, current_user, None, lr.get("faculty_id"), lr.get("department_id"), lr.get("teach_department_id"), skip_scope=True), start, end, True, bool(lr.get("only_overtime")), set(lr.get("excluded") or []), teach_department_id=lr.get("teach_department_id"))
+    report = await compute_workload(db, await select_teachers(db, current_user, None, lr.get("faculty_id"), lr.get("department_id"), lr.get("teach_department_id"), skip_scope=True), start, end, True, bool(lr.get("only_overtime")), set(lr.get("excluded") or []), course_ids=set(lr["course_ids"]) if lr.get("course_ids") else None, teach_department_id=lr.get("teach_department_id"))
     prev = {te["teacher_id"]: te.get("prev_letter") for te in lr.get("teachers_list", []) if te.get("prev_letter")}
     for t in report["teachers"]:
         if t["teacher_db_id"] in prev:
@@ -252,7 +258,7 @@ async def raise_letter(data: RaiseIn, current_user: dict = Depends(get_current_u
 
     start, end = parse_period(data.start_date, data.end_date)
     exclude = set(data.exclude_teacher_ids or [])
-    report = await compute_workload(db, await select_teachers(db, current_user, data.teacher_id, data.faculty_id, data.department_id, data.teach_department_id), start, end, data.hide_empty, data.only_overtime, exclude, teach_department_id=data.teach_department_id)
+    report = await compute_workload(db, await select_teachers(db, current_user, data.teacher_id, data.faculty_id, data.department_id, data.teach_department_id), start, end, data.hide_empty, data.only_overtime, exclude, course_ids=parse_course_ids(data.course_ids) if data.teacher_id else None, teach_department_id=data.teach_department_id)
     if not report["teachers"]:
         raise HTTPException(status_code=400, detail="لا يوجد أساتذة في الكشف لهذه الفلاتر (بعد الاستبعاد)")
     raised = await find_raised(db, [t["teacher_db_id"] for t in report["teachers"]], data.start_date, data.end_date)
@@ -308,6 +314,7 @@ async def raise_letter(data: RaiseIn, current_user: dict = Depends(get_current_u
     await db.letters.update_one({"_id": ObjectId(lid)}, {"$set": {"attachments": atts, "table": _summary_table(report), "custom_table": True, "created_by_name": current_user.get("full_name", ""),
                                                                  "linked_report": {"type": "overtime", "period_key": key, "start_date": data.start_date, "end_date": data.end_date, "only_overtime": data.only_overtime,
                                                                                    "faculty_id": data.faculty_id, "department_id": data.department_id, "teach_department_id": data.teach_department_id, "teachers": tot["total_teachers"],
+                                                                                   "course_ids": sorted(parse_course_ids(data.course_ids) or []) if data.teacher_id else [],
                                                                                    "overtime_hours": tot["total_overtime_hours"], "amount": tot.get("total_overtime_amount"),
                                                                                    "teachers_list": teachers_list, "excluded": sorted(exclude)}}})
     await db.overtime_letter_links.insert_one({"period_key": key, "letter_id": lid, "mode": data.mode, "template_key": data.template_key,

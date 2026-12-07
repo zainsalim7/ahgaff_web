@@ -1,0 +1,41 @@
+{
+  "summary": "Tested the overtime sheet's per-course 'already raised' markers and PUT /api/reports/teacher-workload/raised-courses, as admin, for teacher حسن صالح (698e533beb4c6eb021c50302) over 2026-10-24 → 2026-11-27. Old letters were simulated with a TEST letter whose course_ids/courses were stripped in Mongo. BACKEND: 6 of 7 tests passed. Passing: (a) invalid letter id returns 400; (b) a random letter id or a teacher not in the letter returns 404; (c) marking a course persists course_ids/courses, is idempotent ($addToSet) and leaves the letter's subject/body/status/number and overtime_hours unchanged; (d) after marking a DEPT_A course, raising for DEPT_B (disjoint) returns 200 with tagged=0; (e) raising for DEPT_A (intersecting) returns 409; (f) unmarking clears course_ids, and the letter goes back to counting as a duplicate (DEPT_B returns 409). FAILED: a teacher user (teacher180156) gets 200 {ok:true} instead of 403. FRONTEND (admin): the full flow works. Each course first shows the amber '＋ تعليمه كمرفوع في م-177؟' marker. Clicking one turns it purple '✉ مشمول في م-177 ✕' and the other 3 courses turn green '✓ جديد — غير مشمول في خطاب سابق'. Clicking ✕ shows a confirm dialog, then all 4 return to amber. All numeric table cells are identical before and after marking. Filtering to an unmarked course hides the teacher-level badge, the raised-count chip and the dup box. Filtering to the marked course shows the badge and the dup box (it lists 'المقررات: الفقه الإسلامي') with all 3 chips. Found an integration mismatch with the course filter (see issues). The teacher read-only view (sheet-course-unknown) was NOT verified in the browser; reading the code shows it can never appear. All TEST letters and overtime_letter_links rows were deleted (0 overtime letters left).",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "PUT /api/reports/teacher-workload/raised-courses", "issue": "Teacher users are not blocked: teacher180156 gets 200 and can add/remove courses on ANY overtime letter, including letters about other teachers (no scope check). Root cause: _can_register() allows Permission.REPORT_TEACHER_WORKLOAD, which the teacher role has by default (it lets them view their own report). Fix: reject role=='teacher' (or require MANAGE_SETTINGS / the letters guard / ownership of the letter) in mark_raised_course. Note that _can_register is also used by GET /letters, where teachers pass too but the created_by filter returns nothing.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "PUT /api/reports/teacher-workload/raised-courses", "issue": "Unmarking does $pull on courses by name, so two different courses with the same name (e.g. الفقه الإسلامي م1 and م1/أ) would both lose their name entry while course_ids keeps one, leaving the two lists out of sync. There is also no check for revoked letters, and marking also edits new letters that already store course_ids."},
+      {"endpoint": "POST /api/reports/teacher-workload/raise-letter", "issue": "RaiseIn has no course_ids field, so a letter raised from a course-filtered sheet ignores the filter: it covers and stores all the teacher's courses. letter-status/_period_key also ignore course_ids, so the modal says 'هذه الفترة مرفوعة مسبقاً — تعديلي' even for different courses. This existed before this change."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "OvertimeSheet courseMark (teacher view)", "issue": "Teachers never see any markers (sheet-course-unknown / raised / new). run() calls loadRaised only when !isTeacher, so raisedAll stays {} and courseMark returns null. The requirement says teachers see markers read-only. This was checked by reading the code, not in the browser.", "selector": "[data-testid^='sheet-course-unknown-']", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [
+      {"flow": "Course filter + raise letter", "issue": "With the course chip filter set to an unmarked course (دراسات حضرموت) and a marked old letter, the sheet shows '✓ جديد', there is no badge and no dup box, yet submitting returns 409 'سبق رفع ... حسن صالح (م-177)'. The backend ignores course_ids and computes all the teacher's courses, which intersect the marked course. The frontend dup check (raisedEff, based on the filtered rows) and the backend check disagree.", "affected_selectors": ["[data-testid='raise-letter-submit']", "[data-testid='raise-dup-box']", "[data-testid^='sheet-course-new-']"]}
+    ],
+    "design_issues": [
+      {"screen": "Overtime sheet course cell", "issues": ["If a teacher has several letters, the same data-testid (sheet-course-raised-{rk}) is repeated for each one; consider adding the letter_id to it", "The markers use window.confirm/alert, which only works on web; on native, Alert.alert would be needed"]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_overtime_raised_courses.py", "/app/backend/tests/ui_raised_courses_setup.py", "/app/test_reports/pytest/raised_courses.xml"],
+  "action_items": [
+    "HIGH: block teachers from PUT /reports/teacher-workload/raised-courses (return 403 for role teacher, or require manage_settings/letters permission + scope)",
+    "Load /raised for teachers too (read-only), or update the requirement, so teachers can see sheet-course-unknown/raised/new markers",
+    "Add course_ids to RaiseIn (and the period key) and pass params.course_ids from RaiseLetterBar, so raising from a course-filtered sheet only covers the filtered courses and matches the frontend dup check",
+    "Make the $pull for unmarking safe when two courses share a name (e.g. store {id, name} pairs)"
+  ],
+  "critical_code_review_comments": [
+    "mark_raised_course permission check is too weak (_can_register lets in teacher role via report_teacher_workload)",
+    "courses and course_ids are kept as two parallel arrays changed by separate $addToSet/$pull calls, so the indexes can drift apart",
+    "report-teacher-workload.tsx run(): `if (!isTeacher) loadRaised(...)` contradicts the teacher read-only marker requirement"
+  ],
+  "updated_files": ["/app/backend/tests/test_overtime_raised_courses.py", "/app/backend/tests/ui_raised_courses_setup.py"],
+  "success_rate": {"backend": "86% (6/7)", "frontend": "85% (admin flow fully working; teacher view and course-filter raise mismatch failing)"},
+  "seed_data_creation": "None kept. TEST letters (م-17x) were created and deleted together with their overtime_letter_links rows.",
+  "retest_needed": true,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Run: cd /app/backend && python3 -m pytest tests/test_overtime_raised_courses.py -p no:xdist -q (reads the URL from frontend/.env and Mongo from backend/.env; the test removes its own letters). For the UI: `python3 tests/ui_raised_courses_setup.py setup` prints <lid> <number> of a stripped old letter; `... cleanup <lid>` deletes it. In Playwright, log in with page.request.post (urllib gets 403), then set localStorage token/user and open /report-teacher-workload?teacherId=698e533beb4c6eb021c50302&teacherName=حسن صالح. Fill tw-date-from/to, click tw-run-btn, then tw-view-sheet. Course chip testids: tw-course-{course_id}; CA=69cd1f0b12f04e7c1d6a4991 (DEPT_A), 6ace901ad7775476ff611baf (DEPT_B). Teacher login: teacher180156/teacher123 (has report_teacher_workload)."
+}
