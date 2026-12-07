@@ -152,6 +152,31 @@ async def raised_teachers(start_date: str, end_date: str, faculty_id: Optional[s
     return {"items": [{"teacher_id": tid, "teacher_name": names.get(tid, ""), "letters": ls} for tid, ls in raised.items()], "count": len(raised)}
 
 
+class RaisedCourseIn(BaseModel):
+    letter_id: str
+    teacher_id: str
+    course_id: str
+    course_name: str = ""
+    on: bool = True
+
+
+@router.put("/reports/teacher-workload/raised-courses")
+async def mark_raised_course(data: RaisedCourseIn, current_user: dict = Depends(get_current_user)):
+    """تعريف مقررات خطاب سابق (قديم بلا قائمة مقررات) — للإشارة في الكشف فقط، لا يغيّر الاحتساب ولا نص الخطاب"""
+    if not _can_register(current_user):
+        raise HTTPException(status_code=403, detail="ليس لديك صلاحية")
+    db = get_db()
+    if not ObjectId.is_valid(data.letter_id):
+        raise HTTPException(status_code=400, detail="خطاب غير صالح")
+    q = {"_id": ObjectId(data.letter_id), "linked_report.type": "overtime", "linked_report.teachers_list.teacher_id": data.teacher_id}
+    if not await db.letters.find_one(q, {"_id": 1}):
+        raise HTTPException(status_code=404, detail="الأستاذ غير موجود في هذا الخطاب")
+    op = {"$addToSet": {"linked_report.teachers_list.$[e].course_ids": data.course_id, "linked_report.teachers_list.$[e].courses": data.course_name}} if data.on else \
+        {"$pull": {"linked_report.teachers_list.$[e].course_ids": data.course_id, "linked_report.teachers_list.$[e].courses": data.course_name}}
+    await db.letters.update_one(q, op, array_filters=[{"e.teacher_id": data.teacher_id}])
+    return {"ok": True}
+
+
 @router.get("/reports/teacher-workload/letters")
 async def overtime_letters_register(q: Optional[str] = None, teacher_id: Optional[str] = None, status: Optional[str] = None, year: Optional[int] = None,
                                     current_user: dict = Depends(get_current_user)):

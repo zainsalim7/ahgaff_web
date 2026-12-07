@@ -243,6 +243,12 @@ export default function TeacherWorkloadReport() {
   const raisedEff = useMemo(() => raised.map((r) => { const t: any = rows.find((x: any) => x.teacher_db_id === r.teacher_id); const mine = new Set((t?.courses || []).map((c: any) => c.course_id));
     return { ...r, letters: !t ? [] : r.letters.filter((l: any) => !l.course_ids?.length || l.course_ids.some((c: string) => mine.has(c))) }; }).filter((r) => r.letters.length), [raised, rows]);
   const raisedMap = useMemo(() => Object.fromEntries(raisedEff.map((r) => [r.teacher_id, r.letters])), [raisedEff]);
+  const raisedAll = useMemo(() => Object.fromEntries(raised.map((r) => [r.teacher_id, r.letters])), [raised]);
+  const markCourse = async (l: any, t: any, c: any, on: boolean) => {
+    if (!on && !window.confirm(`إزالة «${c.course_name}» من مقررات الخطاب ${l.number}؟`)) return;
+    try { await api.put('/reports/teacher-workload/raised-courses', { letter_id: l.letter_id, teacher_id: t.teacher_db_id, course_id: c.course_id, course_name: c.course_name, on }); loadRaised(params); }
+    catch (e: any) { window.alert(e?.response?.data?.detail || 'تعذّر الحفظ'); }
+  };
 
   const deptName = (id: string) => allDepartments.find((d) => d.id === id)?.name || '';
   const facDepts = departments.filter((d) => !fac || d.faculty_id === fac);
@@ -427,7 +433,7 @@ export default function TeacherWorkloadReport() {
             )}
 
             {view === 'sheet' ? (
-              <View style={dashStyles.card} testID="tw-sheet-card">{!isTeacher && <RaiseLetterBar params={params} disabled={rows.length === 0} raised={raisedEff} reportTeachers={rows} onDone={() => loadRaised(params)} />}<OvertimeSheet teachers={rows} period={period} threshold={75} raisedMap={raisedMap} muteOvertime={!showFull} /></View>
+              <View style={dashStyles.card} testID="tw-sheet-card">{!isTeacher && <RaiseLetterBar params={params} disabled={rows.length === 0} raised={raisedEff} reportTeachers={rows} onDone={() => loadRaised(params)} />}<OvertimeSheet teachers={rows} period={period} threshold={75} raisedMap={raisedMap} raisedAll={raisedAll} onMark={isTeacher ? undefined : markCourse} muteOvertime={!showFull} /></View>
             ) : (
             <View style={dashStyles.card} testID="tw-table">
               <View style={styles.tableHead}>

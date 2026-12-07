@@ -7,7 +7,16 @@ export const lvl = (c: any) => `${LEVELS[c.level] || c.level || ''} ${c.section 
 const f1 = (v: any) => (v === null || v === undefined || v === '' ? '' : Number(v).toFixed(1));
 
 /** 📋 كشف الساعات الإضافية — سطر لكل مقرر مع دمج خلايا الأستاذ (HTML على الويب) */
-export const OvertimeSheet: React.FC<{ teachers: any[]; period: any; threshold: number; issuer?: string; raisedMap?: Record<string, any[]>; muteOvertime?: boolean }> = ({ teachers, period, threshold, raisedMap = {}, muteOvertime = false }) => {
+export const OvertimeSheet: React.FC<{ teachers: any[]; period: any; threshold: number; issuer?: string; raisedMap?: Record<string, any[]>; muteOvertime?: boolean; raisedAll?: Record<string, any[]>; onMark?: (l: any, t: any, c: any, on: boolean) => void }> = ({ teachers, period, threshold, raisedMap = {}, muteOvertime = false, raisedAll = {}, onMark }) => {
+  // إشارة لكل مقرر: مشمول في خطاب سابق / جديد غير مشمول / غير محدد (خطاب قديم بلا مقررات) — للعلم فقط، لا يغيّر الاحتساب
+  const courseMark = (t: any, c: any, rk: string) => {
+    const ls = raisedAll[t.teacher_db_id] || []; if (!ls.length || !c.course_id) return null;
+    const inL = ls.filter((l: any) => (l.course_ids || []).includes(c.course_id)); const unk = ls.filter((l: any) => !(l.course_ids || []).length);
+    const tag = (txt: string, color: string, bg: string, id: string, x?: () => void) => <div style={{ fontSize: 10, color, background: bg, borderRadius: 6, padding: '1px 6px', marginTop: 3, display: 'inline-block', fontWeight: 700, cursor: x ? 'pointer' : undefined }} onClick={x} data-testid={id}>{txt}</div>;
+    if (inL.length) return <div>{inL.map((l: any) => <span key={l.letter_id}>{tag(`✉ مشمول في ${l.number}${onMark ? '  ✕' : ''}`, '#7c3aed', '#f3e8ff', `sheet-course-raised-${rk}`, onMark ? () => onMark(l, t, c, false) : undefined)} </span>)}</div>;
+    if (unk.length) return <div>{unk.map((l: any) => <span key={l.letter_id}>{onMark ? tag(`＋ تعليمه كمرفوع في ${l.number}؟`, '#92400e', '#fef3c7', `sheet-course-mark-${rk}`, () => onMark(l, t, c, true)) : tag(`؟ غير محدد في ${l.number}`, '#92400e', '#fef3c7', `sheet-course-unknown-${rk}`)} </span>)}</div>;
+    return tag('✓ جديد — غير مشمول في خطاب سابق', '#047857', '#ecfdf5', `sheet-course-new-${rk}`);
+  };
   const anyBonus = teachers.some((t) => t.summary.bonus_enabled);
   const divisor = teachers.find((t) => t.summary.bonus_enabled)?.summary.bonus_divisor ?? 6;
   const anyRate = teachers.some((t) => t.summary.hourly_rate);
@@ -51,7 +60,7 @@ export const OvertimeSheet: React.FC<{ teachers: any[]; period: any; threshold: 
               <tr key={`${rk}-${k}`} data-testid={`sheet-row-${rk}-${k}`} style={{ backgroundColor: i % 2 ? '#f8fafc' : '#fff', borderTop: k === 0 && i > 0 ? '2.5px solid #334155' : undefined }}>
                 {k === 0 && <td rowSpan={n} style={td}>{i + 1}</td>}
                 {k === 0 && <td rowSpan={n} style={{ ...td, textAlign: 'right', fontWeight: 700, whiteSpace: 'normal', minWidth: 120 }} data-testid={`sheet-teacher-${rk}`}>{t.academic_title} {t.teacher_name}<div style={{ fontSize: 10.5, color: '#64748b', fontWeight: 500 }}>{t.department_name}</div>{raisedMap[t.teacher_db_id] ? <div style={{ fontSize: 10, color: '#7c3aed', fontWeight: 700, marginTop: 2 }} data-testid={`sheet-raised-${rk}`}>✉ سبق رفعه: {raisedMap[t.teacher_db_id].map((l: any) => l.number).join('، ')}</div> : null}</td>}
-                <td style={{ ...td, textAlign: 'right' }}>{c.course_name}{c.department_name ? <div style={{ fontSize: 10.5, color: '#64748b' }} data-testid="sheet-course-dept">{c.department_name}</div> : null}</td>
+                <td style={{ ...td, textAlign: 'right' }}>{c.course_name}{c.department_name ? <div style={{ fontSize: 10.5, color: '#64748b' }} data-testid="sheet-course-dept">{c.department_name}</div> : null}{courseMark(t, c, `${rk}-${k}`)}</td>
                 <td style={td}>{lvl(c)}</td>
                 <td style={td}>{f1(c.weekly_hours)}</td>
                 {k === 0 && <td rowSpan={n} style={td}>{f1(s.weekly_hours)}</td>}
