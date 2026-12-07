@@ -52,8 +52,8 @@ export const RcSummaries = ({ departmentId, level, semesterId, onChanged }: { de
     && (!maxNeed || (r.need_count > 0 && r.total_need <= Number(maxNeed))) && (!q || r.name.includes(q) || String(r.reg_no).includes(q))), [d, sel, maxNeed, q]);
   if (err) return <Text style={{ color: '#c62828', textAlign: 'right' }} testID="rc-sum-error">{err}</Text>;
   if (!d) return <ActivityIndicator style={{ marginTop: 20 }} />;
-  const exportX = async (fmt: 'xlsx' | 'pdf') => {
-    try { downloadBlob((await api.get('/rc/summaries/export', { params: { department_id: departmentId, level, semester_id: semesterId, fmt, statuses: sel.join(','), max_need: maxNeed, q }, responseType: 'blob' })).data, `الملخصات م${level}.${fmt}`); }
+  const exportX = async (fmt: 'xlsx' | 'pdf', group = '') => {
+    try { downloadBlob((await api.get('/rc/summaries/export', { params: { department_id: departmentId, level, semester_id: semesterId, fmt, group, statuses: sel.join(','), max_need: maxNeed, q }, responseType: 'blob' })).data, `الملخصات${group ? ' حسب المقرر' : ''} م${level}.${fmt}`); }
     catch { setErr('فشل التصدير'); }
   };
   const toggle = (k: string) => setSel(sel.includes(k) ? sel.filter((x) => x !== k) : [...sel, k]);
@@ -72,6 +72,8 @@ export const RcSummaries = ({ departmentId, level, semesterId, onChanged }: { de
         <Badge text={`${rows.length} طالب`} color="#1a2540" testID="rc-sum-count" />
         <Btn icon="download-outline" label="Excel" color="#475569" outline onPress={() => exportX('xlsx')} testID="rc-sum-export-xlsx" />
         <Btn icon="document-outline" label="PDF" color="#b91c1c" outline onPress={() => exportX('pdf')} testID="rc-sum-export-pdf" />
+        <Btn icon="layers-outline" label="حسب المقرر Excel" color="#1e3a8a" outline onPress={() => exportX('xlsx', 'course')} testID="rc-sum-export-course-xlsx" />
+        <Btn icon="layers-outline" label="حسب المقرر PDF" color="#1e3a8a" outline onPress={() => exportX('pdf', 'course')} testID="rc-sum-export-course-pdf" />
       </View>
       <View style={rc.card}>
         <View style={[rc.tr, { backgroundColor: '#f8fafc' }]}>

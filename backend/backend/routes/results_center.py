@@ -948,6 +948,8 @@ async def _level_sheet(db, user: dict, department_id: str, level: int, semester_
     if rnd not in LEVEL_ROUNDS:
         raise HTTPException(status_code=400, detail="دور غير معروف")
     _, sheets = await _collect(db, user, department_id, level, semester_id)
+    exd = await db.rc_level_excluded.find_one({"_id": f"{department_id}|{level}|{semester_id}"}) or {}
+    excl_names = [c.get("name", "") async for c in db.courses.find({"_id": {"$in": [ObjectId(x) for x in exd.get("course_ids") or [] if ObjectId.is_valid(x)]}}, {"name": 1})]
     sem = await db.semesters.find_one({"_id": ObjectId(semester_id)}, {"term": 1}) if ObjectId.is_valid(semester_id) else None
     term = (sem or {}).get("term")
     courses = [{"id": s["course"]["id"], "name": s["course"]["name"], "credits": s["credits"]} for s in sheets]
@@ -1005,7 +1007,7 @@ async def _level_sheet(db, user: dict, department_id: str, level: int, semester_
                      "prev": prev, "cum": {"points": cpts, "units": cu, "gpa": round(cpts / cu, 2) if cpts is not None and cu else None, "label": label}})
     rows.sort(key=lambda x: x["name"])
     r1c = {k: sum(1 for x in rows if (x.get("r1") or {}).get("decision") == k) for k in R1_AR}
-    return {"courses": courses, "rows": rows, "r1_counts": r1c, "r1_rule": {"repeat_pct": cfg1["r1_repeat_pct"], "dismiss_pct": cfg1["r1_dismiss_pct"]}, "excluded": sorted(others.values(), key=lambda x: x["name"]), "missing_credits": [c["name"] for c in courses if not c["credits"]]}
+    return {"courses": courses, "rows": rows, "r1_counts": r1c, "r1_rule": {"repeat_pct": cfg1["r1_repeat_pct"], "dismiss_pct": cfg1["r1_dismiss_pct"]}, "excluded": sorted(others.values(), key=lambda x: x["name"]), "excluded_courses": sorted(excl_names), "missing_credits": [c["name"] for c in courses if not c["credits"]]}
 
 
 @router.get("/rc/level-sheet")

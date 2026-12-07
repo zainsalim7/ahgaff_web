@@ -57,6 +57,35 @@ export const RcPriorEdit = ({ params, ctx, onClose, onDone }: { params: P; ctx: 
   );
 };
 
+const PriorAuto = ({ params, onDone }: { params: P; onDone: () => void }) => {
+  const [d, setD] = useState<any>(null); const [msg, setMsg] = useState<any>(null); const [busy, setBusy] = useState(false);
+  const run = async (commit: boolean) => {
+    setBusy(true); setMsg(null);
+    try { const r = await api.post('/rc/prior-results/auto', { ...params, commit }); if (commit) { setMsg({ ok: true, text: r.data.message }); setD(null); onDone(); } else setD(r.data); }
+    catch (e) { setMsg({ ok: false, text: errOf(e, 'فشل البحث') }); }
+    setBusy(false);
+  };
+  const C: Record<string, string> = { ok: '#2e7d32', exists: '#64748b', rejected: '#c62828' };
+  return (
+    <View style={{ borderWidth: 1, borderColor: '#bbf7d0', backgroundColor: '#f0fdf4', borderRadius: 10, padding: 10, marginBottom: 12 }} testID="rc-prior-auto">
+      <Text style={[rc.td, { fontWeight: '800', marginBottom: 4 }]}>🔎 بحث تلقائي في الفصول السابقة المعتمدة والمنشورة</Text>
+      <Text style={[rc.td, { color: '#475569', marginBottom: 8 }]}>لكل خانة غير مسجّل فيها: يبحث عن نفس المقرر (نفس مقرر الخطة أو الرمز) في فصل سابق منشور نجح فيه الطالب، ويأخذ السعي والامتحان من كشفه. لا يستبدل ما أُدخل يدوياً.</Text>
+      <Msg m={msg} testID="rc-prior-auto-msg" />
+      {!d ? <Btn icon="search-outline" label={busy ? 'جارٍ البحث…' : 'ابحث'} color="#15803d" onPress={() => run(false)} disabled={busy} testID="rc-prior-auto-btn" /> : (
+        <View>
+          <Text style={[rc.td, { fontWeight: '800', marginBottom: 6 }]} testID="rc-prior-auto-counts">وُجد: {d.counts.ok} · مُدخلة سابقاً: {d.counts.exists} · مرفوض: {d.counts.rejected} · لم يُعثر على نتيجة لـ {d.not_found} خانة</Text>
+          <Btn icon="checkmark-done" label={`حفظ ${d.counts.ok} نتيجة`} color="#2e7d32" onPress={() => run(true)} disabled={!d.counts.ok || busy} testID="rc-prior-auto-commit-btn" />
+          {d.rows.map((x: any, i: number) => (
+            <View key={i} style={rc.tr}>
+              <Text style={[rc.td, { flex: 2 }]} numberOfLines={1}>{x.name}</Text><Text style={[rc.td, { flex: 2 }]} numberOfLines={1}>{x.course}</Text>
+              <Text style={[rc.td, { flex: 1 }]}>{x.coursework} + {x.exam} = {x.total}</Text><Text style={[rc.td, { flex: 2, color: '#64748b' }]} numberOfLines={1}>{x.from}</Text>
+              <View style={{ flex: 2 }}><Badge text={x.reason || 'يُحفظ'} color={C[x.status]} /></View>
+            </View>))}
+        </View>)}
+    </View>
+  );
+};
+
 export const RcPriorImport = ({ params, onClose, onDone }: { params: P; onClose: () => void; onDone: () => void }) => {
   const [file, setFile] = useState<File | null>(null); const [prev, setPrev] = useState<any>(null); const [msg, setMsg] = useState<any>(null);
   const send = async (commit: boolean) => {
@@ -65,10 +94,18 @@ export const RcPriorImport = ({ params, onClose, onDone }: { params: P; onClose:
     try { const r = await api.post('/rc/prior-results/import', fd, { headers: { 'Content-Type': 'multipart/form-data' } }); if (commit) { setMsg({ ok: true, text: r.data.message }); setPrev(null); onDone(); } else setPrev(r.data); }
     catch (e) { setMsg({ ok: false, text: errOf(e, 'فشل الرفع') }); }
   };
+  const list = async (fmt: 'xlsx' | 'pdf') => { try { downloadBlob((await api.get('/rc/prior-results/export', { params: { ...params, fmt }, responseType: 'blob' })).data, `قائمة النتائج السابقة م${params.level}.${fmt}`); } catch { setMsg({ ok: false, text: 'فشل التصدير' }); } };
   const tpl = async () => { try { downloadBlob((await api.get('/rc/prior-results/template', { params, responseType: 'blob' })).data, 'نموذج النتائج السابقة.xlsx'); } catch { setMsg({ ok: false, text: 'فشل تنزيل النموذج' }); } };
   return (
     <ModalShell title="رفع النتائج السابقة (مقررات غير مسجّل فيها)" icon="cloud-upload-outline" onClose={onClose} testID="rc-prior-import-modal">
       <Text style={[rc.td, { color: '#475569', marginBottom: 8 }]}>الأعمدة: رقم القيد | المقرر (الرمز أو الاسم) | السعي | الامتحان | ملاحظة. النموذج يُنزَّل جاهزاً بكل خانة غير مسجّل فيها.</Text>
+      <View style={{ flexDirection: 'row-reverse', gap: 8, flexWrap: 'wrap', marginBottom: 10 }}>
+        <Text style={[rc.th, { alignSelf: 'center' }]}>قائمة كل النتائج السابقة المدخلة (مع من أدخلها):</Text>
+        <Btn icon="document-outline" label="PDF" color="#b91c1c" outline onPress={() => list('pdf')} testID="rc-prior-list-pdf" />
+        <Btn icon="download-outline" label="Excel" color="#475569" outline onPress={() => list('xlsx')} testID="rc-prior-list-xlsx" />
+      </View>
+      <PriorAuto params={params} onDone={onDone} />
+      <Text style={[rc.td, { fontWeight: '800', marginBottom: 4 }]}>أو الرفع من ملف</Text>
       <Btn icon="download-outline" label="تنزيل النموذج" color="#475569" outline onPress={tpl} testID="rc-prior-template-btn" />
       {Platform.OS === 'web' && (
         <label style={{ display: 'block', margin: '10px 0', padding: 10, border: '1.5px dashed #90caf9', borderRadius: 10, textAlign: 'center', cursor: 'pointer', color: '#1565c0', fontWeight: 700 }} data-testid="rc-prior-file-label">

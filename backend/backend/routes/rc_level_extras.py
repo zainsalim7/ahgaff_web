@@ -8,7 +8,7 @@ from fastapi.responses import StreamingResponse
 
 from .deps import get_current_user, get_db, log_activity
 from .prep_leave import _user_scope
-from .results_center import _course_settings, _level_sheet, _need, _view, prior_total
+from .results_center import _course_settings, _decisions, _level_sheet, _need, _view, prior_total
 from services import rc_engine as E
 
 router = APIRouter()
@@ -190,6 +190,127 @@ async def import_prior(file: UploadFile = File(...), department_id: str = Form(.
     return {"counts": counts, "rows": out, "message": f"حُفظت {counts['ok']} نتيجة سابقة"}
 
 
+def _ckey(c: dict) -> str:
+    return f'cc:{c["curriculum_course_id"]}' if c.get("curriculum_course_id") else f'code:{c["code"].strip()}' if (c.get("code") or "").strip() else f'name:{(c.get("name") or "").strip()}'
+
+
+@router.post("/rc/prior-results/auto")
+async def auto_prior(data: dict = Body(...), current_user: dict = Depends(get_current_user)):
+    """بحث تلقائي: لكل خانة غير مسجّل فيها — نفس المقرر في فصل سابق معتمد ومنشور ونجح فيه الطالب ← السعي والامتحان من كشفه"""
+    db = get_db()
+    dep, level, sem = _base(data)
+    await _guard(db, current_user, dep, level, sem)
+    d, studs = await _ctx(db, current_user, dep, level, sem)
+    cur = {str(c["_id"]): c async for c in db.courses.find({"_id": {"$in": [ObjectId(c["id"]) for c in d["courses"]]}})}
+    want: dict = {}
+    for sid, row in studs.items():
+        for i, c in enumerate(d["courses"]):
+            if row["cells"][i] is None:
+                want.setdefault(_ckey(cur[c["id"]]), []).append((sid, c["id"]))
+    pub = {b["grade_import_id"] async for b in db.result_batches.find({"grade_import_id": {"$exists": True, "$ne": None}, "draft": {"$ne": True}, "undone": {"$ne": True}}, {"grade_import_id": 1})}
+    pcids = set()
+    async for i in db.grade_imports.find({"source": "results_center", "_id": {"$in": [ObjectId(x) for x in pub if ObjectId.is_valid(x)]}, "semester_id": {"$ne": sem}}, {"course_ids": 1}):
+        pcids |= set(i.get("course_ids") or [])
+    olds = [c async for c in db.courses.find({"_id": {"$in": [ObjectId(x) for x in pcids if ObjectId.is_valid(x)]}})]
+    sems = {str(x["_id"]): x.get("name", "") async for x in db.semesters.find({"_id": {"$in": [ObjectId(o["semester_id"]) for o in olds if ObjectId.is_valid(str(o.get("semester_id") or ""))]}}, {"name": 1})}
+    found: dict = {}
+    for oc in olds:
+        pairs = want.get(_ckey(oc))
+        if not pairs:
+            continue
+        ocid = str(oc["_id"])
+        cfg = await _course_settings(db, oc)
+        marks = {m["student_db_id"]: m async for m in db.rc_marks.find({"course_id": ocid, "student_db_id": {"$in": [p[0] for p in pairs]}})}
+        decs = await _decisions(db, ocid)
+        for sid, cid in pairs:
+            m = marks.get(sid)
+            if not m:
+                continue
+            res = E.compute(m, cfg, {}, decs.get(sid) or {})
+            if res.get("result") != "ناجح" or not isinstance(res.get("final"), (int, float)):
+                continue
+            cw = min(round((m.get("coursework") or 0) + ((m.get("grace") or {}).get("coursework") or 0), 2), cfg["coursework_max"])
+            prev = found.get((sid, cid))
+            if not prev or res["final"] > prev["total"]:
+                found[(sid, cid)] = {"cw": cw, "exam": round(res["final"] - cw, 2), "total": res["final"], "from": sems.get(str(oc.get("semester_id") or ""), "") or oc.get("name", "")}
+    have = {(p["student_db_id"], p["course_id"]) async for p in db.rc_prior_results.find({"department_id": dep, "level": level, "semester_id": sem}, {"student_db_id": 1, "course_id": 1})}
+    cname = {c["id"]: c["name"] for c in d["courses"]}
+    out = []
+    for (sid, cid), f in found.items():
+        it = {"student_db_id": sid, "name": studs[sid]["name"], "reg_no": studs[sid]["reg_no"], "course_id": cid, "course": cname[cid],
+              "coursework": f["cw"], "exam": f["exam"], "total": E.fmt(f["total"]), "from": f["from"]}
+        if (sid, cid) in have:
+            it.update(status="exists", reason="مُدخلة سابقاً — لا تُستبدل")
+        else:
+            _, err = await _check(db, cid, f["cw"], f["exam"])
+            it.update(status="rejected", reason=err) if err else it.update(status="ok")
+        out.append(it)
+    out.sort(key=lambda x: (x["name"], x["course"]))
+    counts = {k: sum(1 for i in out if i["status"] == k) for k in ("ok", "exists", "rejected")}
+    missing = sum(len(v) for v in want.values()) - len(found)
+    if not data.get("commit"):
+        return {"preview": True, "rows": out, "counts": counts, "not_found": missing}
+    for it in out:
+        if it["status"] == "ok":
+            await _upsert(db, current_user, dep, level, sem, it["student_db_id"], it["course_id"], (it["coursework"], it["exam"]), f'تلقائي: {it["from"]}')
+    await log_activity(current_user, "rc_prior_results_auto", "rc_prior_results", dep, f"م{level}", counts)
+    return {"counts": counts, "message": f"حُفظت {counts['ok']} نتيجة سابقة تلقائياً"}
+
+
+@router.get("/rc/prior-results/export")
+async def prior_export(department_id: str, level: int, semester_id: str, fmt: str = "xlsx", current_user: dict = Depends(get_current_user)):
+    db = get_db()
+    await _guard(db, current_user, department_id, level, semester_id, edit=False)
+    items = [p async for p in db.rc_prior_results.find({"department_id": department_id, "level": level, "semester_id": semester_id})]
+    st = {str(x["_id"]): x async for x in db.students.find({"_id": {"$in": [ObjectId(p["student_db_id"]) for p in items if ObjectId.is_valid(p["student_db_id"])]}}, {"full_name": 1, "student_id": 1})}
+    cs = {str(x["_id"]): x.get("name", "") async for x in db.courses.find({"_id": {"$in": [ObjectId(p["course_id"]) for p in items if ObjectId.is_valid(p["course_id"])]}}, {"name": 1})}
+    items.sort(key=lambda p: ((st.get(p["student_db_id"]) or {}).get("full_name", ""), cs.get(p["course_id"], "")))
+    head = ["#", "الاسم", "رقم القيد", "المقرر", "السعي", "الامتحان", "المجموع", "ملاحظة", "أدخلها", "التاريخ"]
+    body = [[i + 1, (st.get(p["student_db_id"]) or {}).get("full_name", ""), str((st.get(p["student_db_id"]) or {}).get("student_id") or ""), cs.get(p["course_id"], "—"),
+             E.fmt(p.get("coursework")), E.fmt(p.get("exam")), E.fmt(prior_total(p)), p.get("note", ""), p.get("by_name", ""),
+             p["updated_at"].strftime("%Y-%m-%d") if isinstance(p.get("updated_at"), datetime) else ""] for i, p in enumerate(items)]
+    sub = await _sub(db, department_id, level, semester_id, f"العدد: {len(body)}")
+    return _out("النتائج السابقة المدخلة", sub, head, body, fmt, "rc_prior_results_list", (0.8, 5, 2.2, 4, 1.4, 1.4, 1.4, 4, 3, 2.2))
+
+
+async def _sub(db, dep, level, sem, *extra) -> str:
+    d = await db.departments.find_one({"_id": ObjectId(dep)}, {"name": 1}) if ObjectId.is_valid(dep) else None
+    s = await db.semesters.find_one({"_id": ObjectId(sem)}, {"name": 1}) if ObjectId.is_valid(sem) else None
+    return " · ".join(x for x in [(d or {}).get("name", ""), f"المستوى {level}", (s or {}).get("name", ""), *extra] if x)
+
+
+def _out(title, sub, head, body, fmt, fname, widths, groups=None):
+    if fmt == "pdf":
+        return StreamingResponse(_pdf(title, sub, head, body, widths, groups), media_type="application/pdf", headers={"Content-Disposition": f"attachment; filename={fname}.pdf"})
+    from openpyxl import Workbook
+    from openpyxl.styles import Alignment, Font, PatternFill
+    wb = Workbook()
+    ws = wb.active
+    ws.title = title[:30]
+    ws.sheet_view.rightToLeft = True
+    ws.append([title])
+    ws.append([sub])
+    ws["A1"].font = Font(bold=True, size=14)
+    for g, rows in (groups or [(None, body)]):
+        if g:
+            ws.append([])
+            ws.append([g])
+            ws.cell(ws.max_row, 1).font, ws.cell(ws.max_row, 1).fill = Font(bold=True, size=12, color="FFFFFF"), PatternFill("solid", fgColor="1E3A8A")
+        ws.append(head)
+        for c in ws[ws.max_row]:
+            c.font, c.fill = Font(bold=True), PatternFill("solid", fgColor="E2E8F0")
+        for b in rows:
+            ws.append(b)
+            for c in ws[ws.max_row]:
+                c.alignment = Alignment(wrap_text=True, vertical="top")
+    for i, w in enumerate(widths):
+        ws.column_dimensions[chr(65 + i)].width = max(5, w * 3.2)
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    return StreamingResponse(buf, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", headers={"Content-Disposition": f"attachment; filename={fname}.xlsx"})
+
+
 @router.get("/rc/prior-results/template")
 async def prior_template(department_id: str, level: int, semester_id: str, current_user: dict = Depends(get_current_user)):
     from .results_center import _xlsx
@@ -214,7 +335,7 @@ def _filtered(rows: list, statuses: str, max_need: str, q: str) -> list:
 
 
 @router.get("/rc/summaries/export")
-async def summaries_export(department_id: str, level: int, semester_id: str, fmt: str = "xlsx", statuses: str = "", max_need: str = "", q: str = "",
+async def summaries_export(department_id: str, level: int, semester_id: str, fmt: str = "xlsx", statuses: str = "", max_need: str = "", q: str = "", group: str = "",
                            current_user: dict = Depends(get_current_user)):
     from .rc_summaries import STATUS_AR, _public, _students
     _view(current_user)
@@ -230,33 +351,23 @@ async def summaries_export(department_id: str, level: int, semester_id: str, fmt
     def need_txt(r):
         return " · ".join(f'{c["name"]}: ' + (f'ينقصه {E.fmt(c["need"]["amount"])} ({c["need"]["field_ar"]})' if c["need"] else f'غياب {c.get("att_pct") or "—"}%')
                           for c in r["courses"] if c["need"] or c["status"] in ("repeat", "dismiss"))
+    if group == "course":
+        by: dict = {}
+        for r in rows:
+            for c in r["courses"]:
+                if c["need"]:
+                    by.setdefault(c["name"], []).append((r, c))
+        head = ["#", "الاسم", "رقم القيد", "حالة الطالب", "الخانة", "ينقصه"]
+        groups = [(f"{name} — {len(lst)} طالب · مجموع النقص {E.fmt(round(sum(c['need']['amount'] for _, c in lst), 2))}",
+                   [[i + 1, r["name"], r["reg_no"], r["status_ar"], c["need"]["field_ar"], E.fmt(c["need"]["amount"])]
+                    for i, (r, c) in enumerate(sorted(lst, key=lambda x: (x[1]["need"]["amount"], x[0]["name"])))]) for name, lst in sorted(by.items())]
+        return _out("الملخصات حسب المقرر", sub, head, [], fmt, "rc_summaries_by_course", (0.9, 7, 2.6, 2.6, 2.6, 1.8), groups or [("لا يوجد من ينقصه درجات في هذا النطاق", [])])
     head = ["#", "الاسم", "رقم القيد", "الحالة", "ما ينقصه لكل مقرر", "مجموع النقص"]
     body = [[i + 1, r["name"], r["reg_no"], r["status_ar"], need_txt(r), E.fmt(r["total_need"]) if r["need_count"] else "—"] for i, r in enumerate(rows)]
-    if fmt == "pdf":
-        return StreamingResponse(_pdf("الملخصات", sub, head, body), media_type="application/pdf", headers={"Content-Disposition": "attachment; filename=rc_summaries.pdf"})
-    from openpyxl import Workbook
-    from openpyxl.styles import Alignment, Font, PatternFill
-    wb = Workbook()
-    ws = wb.active
-    ws.title = "الملخصات"
-    ws.sheet_view.rightToLeft = True
-    ws.append([sub])
-    ws.append(head)
-    for b in body:
-        ws.append(b)
-    for c in ws[2]:
-        c.font, c.fill = Font(bold=True), PatternFill("solid", fgColor="E2E8F0")
-    for col, w in zip("ABCDEF", (5, 32, 14, 14, 70, 12)):
-        ws.column_dimensions[col].width = w
-    for row in ws.iter_rows(min_row=3):
-        row[4].alignment = Alignment(wrap_text=True, vertical="top")
-    buf = io.BytesIO()
-    wb.save(buf)
-    buf.seek(0)
-    return StreamingResponse(buf, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", headers={"Content-Disposition": "attachment; filename=rc_summaries.xlsx"})
+    return _out("الملخصات", sub, head, body, fmt, "rc_summaries", (0.9, 6.5, 2.6, 3, 11, 2))
 
 
-def _pdf(title: str, sub: str, head: list, body: list) -> io.BytesIO:
+def _pdf(title: str, sub: str, head: list, body: list, widths, groups=None) -> io.BytesIO:
     from reportlab.lib import colors
     from reportlab.lib.pagesizes import A4, landscape
     from reportlab.lib.styles import ParagraphStyle
@@ -264,16 +375,26 @@ def _pdf(title: str, sub: str, head: list, body: list) -> io.BytesIO:
     from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
     from services.pdf_pages import _ar, _fonts
     _fonts()
+    page = landscape(A4)
+    k = (page[0] - 2 * cm) / (sum(widths) * cm)
+    ws = [w * cm * k for w in widths][::-1]
     cs = ParagraphStyle("c", fontName="Amiri-Bold", fontSize=8.5, leading=11, alignment=2)
-    widths = [w * cm for w in (2, 11, 3, 2.6, 6.5, 0.9)]
-    grid = [[_ar(h) for h in head][::-1]] + [[Paragraph(_ar(str(v)), cs) if j == 4 else _ar(str(v)) for j, v in enumerate(b)][::-1] for b in body]
-    t = Table(grid, colWidths=widths, repeatRows=1)
-    t.setStyle(TableStyle([("FONTNAME", (0, 0), (-1, -1), "Amiri-Bold"), ("FONTSIZE", (0, 0), (-1, -1), 8.5), ("ALIGN", (0, 0), (-1, -1), "CENTER"),
-                           ("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("GRID", (0, 0), (-1, -1), 0.5, colors.black),
-                           ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#E2E8F0")), ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#FAFAFA")])]))
+    gs = ParagraphStyle("g", fontName="Amiri-Bold", fontSize=12, leading=16, alignment=2, textColor=colors.HexColor("#1E3A8A"))
+
+    def table(rows):
+        grid = [[_ar(h) for h in head][::-1]] + [[Paragraph(_ar(str(v)), cs) if isinstance(v, str) and len(v) > 25 else _ar(str(v if v is not None else "-")) for v in b][::-1] for b in rows]
+        t = Table(grid, colWidths=ws, repeatRows=1)
+        t.setStyle(TableStyle([("FONTNAME", (0, 0), (-1, -1), "Amiri-Bold"), ("FONTSIZE", (0, 0), (-1, -1), 8.5), ("ALIGN", (0, 0), (-1, -1), "CENTER"),
+                               ("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("GRID", (0, 0), (-1, -1), 0.5, colors.black),
+                               ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#E2E8F0")), ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#FAFAFA")])]))
+        return t
+    story = [Paragraph(_ar(sub), ParagraphStyle("s", fontName="Amiri-Bold", fontSize=10.5, leading=15, alignment=2)),
+             Paragraph(_ar(title), ParagraphStyle("t", fontName="Amiri-Bold", fontSize=17, leading=24, alignment=1)), Spacer(1, 6)]
+    for g, rows in (groups or [(None, body)]):
+        if g:
+            story += [Spacer(1, 8), Paragraph(_ar(g), gs), Spacer(1, 3)]
+        story.append(table(rows))
     buf = io.BytesIO()
-    doc = SimpleDocTemplate(buf, pagesize=landscape(A4), leftMargin=cm, rightMargin=cm, topMargin=1.2 * cm, bottomMargin=cm, title=title)
-    doc.build([Paragraph(_ar(sub), ParagraphStyle("s", fontName="Amiri-Bold", fontSize=10.5, leading=15, alignment=2)),
-               Paragraph(_ar(title), ParagraphStyle("t", fontName="Amiri-Bold", fontSize=17, leading=24, alignment=1)), Spacer(1, 6), t])
+    SimpleDocTemplate(buf, pagesize=page, leftMargin=cm, rightMargin=cm, topMargin=1.2 * cm, bottomMargin=cm, title=title).build(story)
     buf.seek(0)
     return buf

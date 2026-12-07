@@ -116,6 +116,7 @@ export const RcLevelSheet = ({ departmentId, departmentName, level, semesterId, 
       {!!d?.r1_rule && <Text style={{ textAlign: 'right', marginBottom: 8, fontSize: 12.5, color: '#334155' }} testID="rc-level-r1-summary">
         قرار ما بعد الدور الأول (بنسبة الساعات الراسبة شاملة المحروم بالغياب): أكثر من {d.r1_rule.repeat_pct}% = إعادة · أكثر من {d.r1_rule.dismiss_pct}% = فصل —
         <Text style={{ fontWeight: '800', color: '#e65100' }}> إعادة: {d.r1_counts?.repeat || 0}</Text> · <Text style={{ fontWeight: '800', color: '#b71c1c' }}>فصل: {d.r1_counts?.dismiss || 0}</Text></Text>}
+      {!!(d as any)?.excluded_courses?.length && <Text style={{ color: '#b91c1c', textAlign: 'right', marginBottom: 8, fontSize: 12.5, fontWeight: '700' }} testID="rc-level-excl-note">المقررات المستثناة من هذه النتيجة: {(d as any).excluded_courses.join('، ')}</Text>}
       {!!d?.missing_credits.length && <Text style={{ color: '#ef6c00', textAlign: 'right', marginBottom: 8 }} testID="rc-level-credits-warn">مقررات بلا وحدات دراسية مسجلة (تُحسب 0): {d.missing_credits.join('، ')}</Text>}
       {!d ? <ActivityIndicator style={{ marginTop: 20 }} /> : !d.rows.length ? <Text style={{ textAlign: 'center', color: '#94a3b8', marginVertical: 30 }} testID="rc-level-empty">{EMPTY[round]}</Text> : (
         <View style={[rc.card, { overflow: 'hidden' }]}>

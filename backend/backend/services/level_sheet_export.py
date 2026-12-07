@@ -12,6 +12,11 @@ BROWN = "9C4A00"
 ROUND_AR = {"first": "الدور الأول", "second": "الدور الثاني", "exc": "دور التصفية"}
 
 
+def excl_note(d: dict) -> str:
+    ex = d.get("excluded_courses") or []
+    return f"ملاحظة: المقررات المستثناة من هذه النتيجة (لا تُحسب في الساعات ولا المعدل): {'، '.join(ex)}" if ex else ""
+
+
 def title_of(level: int, dept: str, rnd: str = "first") -> str:
     lv = LEVELS[level] if 0 < level < len(LEVELS) else str(level)
     return f"المستوى {lv} تخصص ({dept}) {ROUND_AR.get(rnd, ROUND_AR['first'])}"
@@ -104,6 +109,13 @@ def to_xlsx(d: dict, title: str, subtitle: str) -> io.BytesIO:
         for rr in range(top, max(last, top + HEAD_ROWS - 1) + 1):
             c = ws.cell(rr, k)
             c.border = Border(left=thick, right=c.border.right, top=c.border.top, bottom=c.border.bottom)
+    note = excl_note(d)
+    if note:
+        nr = last + 2
+        ws.merge_cells(start_row=nr, start_column=1, end_row=nr, end_column=N)
+        c = ws.cell(nr, 1, note)
+        c.font, c.alignment = Font(bold=True, size=11, color="B91C1C"), Alignment(horizontal="right", vertical="center", wrap_text=True)
+        ws.row_dimensions[nr].height = 30
     ws.freeze_panes = ws.cell(top + HEAD_ROWS, 4)
     ws.page_setup.orientation = "landscape"
     ws.page_setup.fitToWidth, ws.page_setup.fitToHeight = 1, 0
@@ -170,6 +182,8 @@ def to_pdf(d: dict, title: str, subtitle: str) -> io.BytesIO:
     doc = SimpleDocTemplate(buf, pagesize=page, leftMargin=cm, rightMargin=cm, topMargin=1.2 * cm, bottomMargin=cm, title=title)
     ts = ParagraphStyle("t", fontName="Amiri-Bold", fontSize=18, leading=24, alignment=1)
     ss = ParagraphStyle("s", fontName="Amiri-Bold", fontSize=11, leading=15, alignment=2, textColor=colors.HexColor("#334155"))
-    doc.build([Paragraph(_ar(subtitle), ss), Paragraph(_ar(title), ts), Spacer(1, 6), t])
+    note = excl_note(d)
+    tail = [Spacer(1, 8), Paragraph(_ar(note), ParagraphStyle("n", fontName="Amiri-Bold", fontSize=10, leading=14, alignment=2, textColor=colors.HexColor("#B91C1C")))] if note else []
+    doc.build([Paragraph(_ar(subtitle), ss), Paragraph(_ar(title), ts), Spacer(1, 6), t] + tail)
     buf.seek(0)
     return buf
