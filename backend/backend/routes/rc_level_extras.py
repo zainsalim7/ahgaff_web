@@ -358,23 +358,30 @@ async def summaries_export(department_id: str, level: int, semester_id: str, fmt
     def need_txt(r):
         return " · ".join(f'{c["name"]}: ' + (f'ينقصه {E.fmt(c["need"]["amount"])} ({c["need"]["field_ar"]})' if c["need"] else f'غياب {c.get("att_pct") or "—"}%')
                           for c in r["courses"] if c["need"] or c["status"] in ("repeat", "dismiss"))
-    if group == "course":
+    if group in ("course", "council"):
         by: dict = {}
         for r in rows:
             for c in r["courses"]:
                 if c["need"]:
                     by.setdefault(c["name"], []).append((r, c))
         head = ["#", "الاسم", "رقم القيد", "حالة الطالب", "الخانة", "ينقصه"]
-        groups = [(f"{name} — {len(lst)} طالب · مجموع النقص {E.fmt(round(sum(c['need']['amount'] for _, c in lst), 2))}",
+        groups = [(f"المقرر: {name} · عدد الطلاب: {len(lst)} · مجموع النقص: {E.fmt(round(sum(c['need']['amount'] for _, c in lst), 2))}",
                    [[i + 1, r["name"], r["reg_no"], r["status_ar"], c["need"]["field_ar"], c["need"]["amount"]]
                     for i, (r, c) in enumerate(sorted(lst, key=lambda x: (x[1]["need"]["amount"], x[0]["name"])))]) for name, lst in sorted(by.items())]
-        return _out("الملخصات حسب المقرر", sub, head, [], fmt, "rc_summaries_by_course", (0.9, 7, 2.6, 2.6, 2.6, 1.8), groups or [("لا يوجد من ينقصه درجات في هذا النطاق", [])])
+        groups = groups or [("لا يوجد من ينقصه درجات في هذا النطاق", [])]
+        if group == "council":
+            from .rc_summaries import _counts
+            cn = _counts([{"status": x["status"]} for x in rows])
+            pdf = _pdf("تقرير المجلس — حالات الطلاب ودرجات الرأفة المقترحة", sub, head, [], (0.9, 7, 2.6, 2.6, 2.6, 1.8), groups,
+                       counts=[(STATUS_AR[k], cn[k]) for k in STATUS_AR] + [("الإجمالي", len(rows))], sigs=["مقرر اللجنة", "رئيس القسم", "عميد الكلية"])
+            return StreamingResponse(pdf, media_type="application/pdf", headers={"Content-Disposition": "attachment; filename=rc_council_report.pdf"})
+        return _out("الملخصات حسب المقرر", sub, head, [], fmt, "rc_summaries_by_course", (0.9, 7, 2.6, 2.6, 2.6, 1.8), groups)
     head = ["#", "الاسم", "رقم القيد", "الحالة", "ما ينقصه لكل مقرر", "مجموع النقص"]
     body = [[i + 1, r["name"], r["reg_no"], r["status_ar"], need_txt(r), E.fmt(r["total_need"]) if r["need_count"] else "—"] for i, r in enumerate(rows)]
     return _out("الملخصات", sub, head, body, fmt, "rc_summaries", (0.9, 6.5, 2.6, 3, 11, 2))
 
 
-def _pdf(title: str, sub: str, head: list, body: list, widths, groups=None) -> io.BytesIO:
+def _pdf(title: str, sub: str, head: list, body: list, widths, groups=None, counts=None, sigs=None) -> io.BytesIO:
     from reportlab.lib import colors
     from reportlab.lib.pagesizes import A4, landscape
     from reportlab.lib.styles import ParagraphStyle
@@ -389,7 +396,7 @@ def _pdf(title: str, sub: str, head: list, body: list, widths, groups=None) -> i
     gs = ParagraphStyle("g", fontName="Amiri-Bold", fontSize=12, leading=16, alignment=2, textColor=colors.HexColor("#1E3A8A"))
 
     def table(rows):
-        grid = [[_ar(h) for h in head][::-1]] + [[Paragraph(_ar(str(v)), cs) if isinstance(v, str) and len(v) > 25 else _ar(str(v if v is not None else "-")) for v in b][::-1] for b in rows]
+        grid = [[_ar(h) for h in head][::-1]] + [[Paragraph(_ar(str(v)), cs) if isinstance(v, str) and len(v) > 25 else _ar(E.fmt(v) if isinstance(v, float) else str(v if v is not None else "-")) for v in b][::-1] for b in rows]
         t = Table(grid, colWidths=ws, repeatRows=1)
         t.setStyle(TableStyle([("FONTNAME", (0, 0), (-1, -1), "Amiri-Bold"), ("FONTSIZE", (0, 0), (-1, -1), 8.5), ("ALIGN", (0, 0), (-1, -1), "CENTER"),
                                ("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("GRID", (0, 0), (-1, -1), 0.5, colors.black),
@@ -397,10 +404,24 @@ def _pdf(title: str, sub: str, head: list, body: list, widths, groups=None) -> i
         return t
     story = [Paragraph(_ar(sub), ParagraphStyle("s", fontName="Amiri-Bold", fontSize=10.5, leading=15, alignment=2)),
              Paragraph(_ar(title), ParagraphStyle("t", fontName="Amiri-Bold", fontSize=17, leading=24, alignment=1)), Spacer(1, 6)]
+    if counts:
+        ct = Table([[_ar(str(n)) for _, n in counts][::-1], [_ar(lb) for lb, _ in counts][::-1]], colWidths=[(page[0] - 2 * cm) / len(counts)] * len(counts))
+        ct.setStyle(TableStyle([("FONTNAME", (0, 0), (-1, -1), "Amiri-Bold"), ("FONTSIZE", (0, 0), (-1, 0), 14), ("FONTSIZE", (0, 1), (-1, 1), 9),
+                                ("ALIGN", (0, 0), (-1, -1), "CENTER"), ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#94A3B8")), ("BACKGROUND", (0, 1), (-1, 1), colors.HexColor("#F1F5F9"))]))
+        story += [Paragraph(_ar("أولاً: ملخص حالات الطلاب"), gs), Spacer(1, 3), ct, Spacer(1, 6), Paragraph(_ar("ثانياً: من ينقصه درجات — حسب المقرر"), gs)]
     for g, rows in (groups or [(None, body)]):
         if g:
             story += [Spacer(1, 8), Paragraph(_ar(g), gs), Spacer(1, 3)]
         story.append(table(rows))
+    if sigs:
+        ps = ParagraphStyle("p", fontName="Amiri-Bold", fontSize=11, leading=20, alignment=2)
+        dec = [Spacer(1, 14), Paragraph(_ar("ثالثاً: قرار المجلس"), gs)] + [Paragraph(_ar("." * 140), ps) for _ in range(3)] + [Spacer(1, 16)]
+        sw = (page[0] - 2 * cm) / len(sigs)
+        st = Table([[_ar(x) for x in sigs][::-1], [_ar("الاسم: ....................")] * len(sigs), [_ar("التوقيع: ..................")] * len(sigs),
+                    [_ar("التاريخ: ...... / ...... / ............")] * len(sigs)], colWidths=[sw] * len(sigs), rowHeights=[22, 26, 30, 24])
+        st.setStyle(TableStyle([("FONTNAME", (0, 0), (-1, -1), "Amiri-Bold"), ("FONTSIZE", (0, 0), (-1, 0), 12), ("FONTSIZE", (0, 1), (-1, -1), 10), ("ALIGN", (0, 0), (-1, -1), "CENTER"), ("VALIGN", (0, 0), (-1, -1), "BOTTOM")]))
+        from reportlab.platypus import KeepTogether
+        story.append(KeepTogether(dec + [st]))
     buf = io.BytesIO()
     SimpleDocTemplate(buf, pagesize=page, leftMargin=cm, rightMargin=cm, topMargin=1.2 * cm, bottomMargin=cm, title=title).build(story)
     buf.seek(0)

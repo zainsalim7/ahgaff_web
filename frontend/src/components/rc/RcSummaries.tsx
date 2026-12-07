@@ -53,7 +53,7 @@ export const RcSummaries = ({ departmentId, level, semesterId, onChanged }: { de
   if (err) return <Text style={{ color: '#c62828', textAlign: 'right' }} testID="rc-sum-error">{err}</Text>;
   if (!d) return <ActivityIndicator style={{ marginTop: 20 }} />;
   const exportX = async (fmt: 'xlsx' | 'pdf', group = '') => {
-    try { downloadBlob((await api.get('/rc/summaries/export', { params: { department_id: departmentId, level, semester_id: semesterId, fmt, group, statuses: sel.join(','), max_need: maxNeed, q }, responseType: 'blob' })).data, `الملخصات${group ? ' حسب المقرر' : ''} م${level}.${fmt}`); }
+    try { downloadBlob((await api.get('/rc/summaries/export', { params: { department_id: departmentId, level, semester_id: semesterId, fmt, group, statuses: sel.join(','), max_need: maxNeed, q }, responseType: 'blob' })).data, `${group === 'council' ? 'تقرير المجلس' : `الملخصات${group ? ' حسب المقرر' : ''}`} م${level}.${fmt}`); }
     catch { setErr('فشل التصدير'); }
   };
   const toggle = (k: string) => setSel(sel.includes(k) ? sel.filter((x) => x !== k) : [...sel, k]);
@@ -74,6 +74,7 @@ export const RcSummaries = ({ departmentId, level, semesterId, onChanged }: { de
         <Btn icon="document-outline" label="PDF" color="#b91c1c" outline onPress={() => exportX('pdf')} testID="rc-sum-export-pdf" />
         <Btn icon="layers-outline" label="حسب المقرر Excel" color="#1e3a8a" outline onPress={() => exportX('xlsx', 'course')} testID="rc-sum-export-course-xlsx" />
         <Btn icon="layers-outline" label="حسب المقرر PDF" color="#1e3a8a" outline onPress={() => exportX('pdf', 'course')} testID="rc-sum-export-course-pdf" />
+        <Btn icon="print-outline" label="تقرير المجلس" color="#7c2d12" onPress={() => exportX('pdf', 'council')} testID="rc-sum-export-council" />
       </View>
       <View style={rc.card}>
         <View style={[rc.tr, { backgroundColor: '#f8fafc' }]}>

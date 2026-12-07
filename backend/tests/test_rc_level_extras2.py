@@ -191,8 +191,8 @@ def test_08_summaries_by_course(env, sts, mx, q):
     rows = [[c.value for c in row] for row in openpyxl.load_workbook(io.BytesIO(r.content)).active.iter_rows()]
     got, cur = {}, None
     for x in rows[2:]:
-        if x[0] and isinstance(x[0], str) and " — " in x[0] and x[1] is None:
-            cur = x[0].split(" — ")[0]
+        if x[0] and isinstance(x[0], str) and x[0].startswith("المقرر: ") and x[1] is None:
+            cur = x[0].split(" · ")[0].replace("المقرر: ", "")
             got[cur] = []
         elif isinstance(x[0], int) and cur:
             got[cur].append(x[1])
