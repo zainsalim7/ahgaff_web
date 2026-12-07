@@ -1,0 +1,31 @@
+{
+  "summary": "Retest of the iteration_244 fixes for teacher حسن صالح (698e533beb4c6eb021c50302), period 2026-10-24 → 2026-11-27. BACKEND: 25/25 tests pass. That is 11 new tests in tests/test_overtime_letter_course_filter.py plus the existing test_overtime_raised_courses.py and test_overtime_letter_dup_courses.py. Verified: (1) PUT raised-courses as teacher180156 returns 403 and the letter is unchanged; as admin it returns 200. (2) Starting from an old letter with course_ids stripped, then marking CA (a DEPT_A course): letter-status filtered to an unmarked course returns has_active=false. Raising with course_ids=CB returns 200 with tagged=0. The new letter's period_key is '<base>|c:CB', linked_report.course_ids=[CB], teachers_list[0].course_ids=[CB], and its overtime_hours equals the sheet filtered to CB. The link row has the same key. (3) Raising again with the same course filter returns 409 'مرفوعة مسبقاً'. Amend mode then hits the course-dup 409, and with tag_previous it returns 200 with tagged=1. A different course filter (CC) is a separate key and is allowed (200). The key ignores the order of course ids. Raising with course filter = CA (the marked course) returns 409 'سبق رفع'. (4) Without a course filter the key has no suffix and the old dup behavior is unchanged (409). course_ids without teacher_id is ignored. FRONTEND (admin, Playwright): the iteration_244 scenario now works. With chip filter دراسات حضرموت (6ace901ad7775476ff611baf), the sheet shows 1 '✓ جديد' marker with no raised-count chip and no status badge. The modal has no dup box and shows 'إنشاء مسودة الخطاب'. Submitting returns 200 and creates م-191. The network calls send course_ids to both letter-status and raise-letter. Afterwards the sheet updates to '✉ مشمول في م-191', and the badge and raised-count appear. In the DB, م-191 has period_key '...|c:6ace901...' and teachers_list contains only دراسات حضرموت. Still open: rebuild_overtime_table produces the wrong table for teacher-specific letters (see below). This existed before; the course_ids part is honored. All TEST letters and links I created were deleted: 0 overtime letters, links back to the baseline of 25.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "rebuild_overtime_table (POST /letters/draft and /letters/preview-pdf, when an overtime draft's table rows are empty)", "issue": "linked_report does not store teacher_id or hide_empty. The rebuild calls select_teachers(None, ...) and compute_workload(hide_empty=True). Reproduced: for a letter about حسن صالح only, with no course filter, emptying table.rows and saving the draft rebuilt the table as ['زين سالم', 'معلم استيراد اختبار 1'], i.e. other teachers, and حسن صالح was missing. With the course filter (CB) the rebuilt table had 0 rows (table=None), because hide_empty=True dropped the 0-hour teacher. Fix: store teacher_id and hide_empty in linked_report and pass them to select_teachers/compute_workload in the rebuild. This existed before; course_ids itself is respected."},
+      {"endpoint": "tests/test_overtime_letter_dup_courses.py", "issue": "The test's cleanup deletes the letters but not their overtime_letter_links rows. Each run leaves 4 orphan links. I deleted the 4 from my run. 4 orphan links from an earlier run (2026-12-07T21:45:58-59) are still in the DB. They are harmless because letter-status skips missing letters."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_overtime_letter_course_filter.py", "/app/backend/tests/test_overtime_raised_courses.py", "/app/backend/tests/test_overtime_letter_dup_courses.py", "/app/test_reports/pytest/course_filter.xml"],
+  "action_items": [
+    "Store teacher_id and hide_empty in linked_report and use them in rebuild_overtime_table, so a rebuilt table for a teacher-specific or course-filtered letter shows that teacher instead of other teachers or an empty table",
+    "Add `db.overtime_letter_links.delete_many({'letter_id': lid})` to the cleanup in test_overtime_letter_dup_courses.py"
+  ],
+  "critical_code_review_comments": [
+    "find_raised / the /raised endpoint does not use the period-key course suffix (by design it intersects course_ids), so the two dup mechanisms are consistent now",
+    "_cpart uses the parsed course-id set, so the key is order- and whitespace-insensitive (verified)",
+    "Unmarking still does $pull on courses by name (minor issue from iteration_244, not changed)"
+  ],
+  "updated_files": ["/app/backend/tests/test_overtime_letter_course_filter.py"],
+  "success_rate": {"backend": "100% (25/25)", "frontend": "100% (course-filtered raise flow)"},
+  "seed_data_creation": "None kept. TEST letters م-188..م-191 and the pytest letters were deleted together with their overtime_letter_links rows.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run: cd /app/backend && PYTHONPATH=tests python3 -m pytest tests/test_overtime_letter_course_filter.py tests/test_overtime_raised_courses.py tests/test_overtime_letter_dup_courses.py -p no:xdist -q. PYTHONPATH=tests is needed because conftest imports vp_sig. For the UI: `python3 tests/ui_raised_courses_setup.py setup` creates the old letter. Mark CA with PUT raised-courses. Open /report-teacher-workload?teacherId=698e533beb4c6eb021c50302, click chip tw-course-6ace901ad7775476ff611baf, then tw-run-btn, then tw-view-sheet, then raise-letter-btn, then raise-letter-submit. Clean up with `ui_raised_courses_setup.py cleanup <lids>`. Baseline overtime_letter_links count = 25."
+}
