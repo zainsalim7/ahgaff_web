@@ -62,7 +62,7 @@ async def _course_faculty(db, course: dict) -> Optional[str]:
     return (dep or {}).get("faculty_id")
 
 
-NUM_KEYS = ("coursework_max", "coursework_pass_pct", "exam_pass_pct", "pass_mark", "second_cap", "exceptional_cap")
+NUM_KEYS = ("coursework_max", "coursework_pass_pct", "exam_pass_pct", "pass_mark", "second_cap", "exceptional_cap", "r1_repeat_pct", "r1_dismiss_pct")
 SET_KEYS = (*NUM_KEYS, "grade_scale")
 
 
@@ -95,6 +95,8 @@ def _validate(data: dict, base: dict) -> dict:
         raise HTTPException(status_code=400, detail="قيم غير صحيحة: درجة السعي بين 1 و99، والنسب بين 1 و100")
     if not (0 < cfg["second_cap"] <= 100) or not (0 < cfg["exceptional_cap"] <= 100):
         raise HTTPException(status_code=400, detail="السقف بين 1 و100")
+    if not (0 < cfg["r1_repeat_pct"] < cfg["r1_dismiss_pct"] <= 100):
+        raise HTTPException(status_code=400, detail="نسبة الإعادة بعد الدور الأول يجب أن تكون أقل من نسبة الفصل (بين 1 و100)")
     scale = data.get("grade_scale") or base.get("grade_scale") or E.DEFAULT_SCALE
     try:
         scale = sorted([{"min": float(g["min"]), "label": str(g["label"]).strip()} for g in scale if str(g.get("label", "")).strip()], key=lambda g: -g["min"])
@@ -893,6 +895,21 @@ def _lcell(r: dict, u: float, rnd: str) -> dict:
     return out("pending") if r["pass3"] is None else out("failed", "هـ")
 
 
+R1_AR = {"repeat": "إعادة", "dismiss": "فصل"}
+
+
+def _r1(cells: list, cfg: dict):
+    """قرار ما بعد الدور الأول بنسبة الساعات الراسبة (يشمل المحروم بالغياب) — لافتة فقط، لا يغيّر النتائج"""
+    if not cells or any(c["state"] == "pending" for c in cells):
+        return None
+    units = sum(c["units"] for c in cells)
+    failed = sum(c["units"] for c in cells if c["state"] != "pass")
+    pct = round(failed * 100 / units, 1) if units else 0
+    dec = "dismiss" if pct > cfg["r1_dismiss_pct"] else "repeat" if pct > cfg["r1_repeat_pct"] else None
+    return {"failed_units": round(failed, 2), "units": round(units, 2), "pct": pct, "decision": dec, "label": R1_AR.get(dec),
+            "repeat_pct": cfg["r1_repeat_pct"], "dismiss_pct": cfg["r1_dismiss_pct"]}
+
+
 def _llabel(cells: list):
     sts = {c["state"] for c in cells}
     if "blocked" in sts:
@@ -915,6 +932,7 @@ async def _level_sheet(db, user: dict, department_id: str, level: int, semester_
     per: dict = {}
     others: dict = {}
     inr: set = set()
+    cfg1 = sheets[0]["settings"] if sheets else E.DEFAULTS
     for i, s in enumerate(sheets):
         try:
             u = float(s["credits"] or 0)
@@ -925,7 +943,10 @@ async def _level_sheet(db, user: dict, department_id: str, level: int, semester_
                 o = others.setdefault(r["student_db_id"], {"name": r["name"], "reg_no": r["reg_no"], "level": r.get("st_level"), "courses": []})
                 o["courses"].append(s["course"]["name"])
                 continue
-            p = per.setdefault(r["student_db_id"], {"student_db_id": r["student_db_id"], "name": r["name"], "reg_no": r["reg_no"], "cells": [None] * len(sheets)})
+            p = per.setdefault(r["student_db_id"], {"student_db_id": r["student_db_id"], "name": r["name"], "reg_no": r["reg_no"], "cells": [None] * len(sheets),
+                                                    "_c1": [], "_in1": False})
+            p["_c1"].append(_lcell(r, u, "first"))
+            p["_in1"] = p["_in1"] or bool(r.get("eligible"))
             if r[{"first": "eligible", "second": "in_second", "exc": "in_exc"}[rnd]]:
                 inr.add(r["student_db_id"])
             p["cells"][i] = _lcell(r, u, rnd)
@@ -935,6 +956,8 @@ async def _level_sheet(db, user: dict, department_id: str, level: int, semester_
     sysprev = await _prev_from_system(db, [x for x in sids if x not in base], level, term)
     rows = []
     for sid, p in per.items():
+        c1, in1 = p.pop("_c1"), p.pop("_in1")
+        p["r1"] = _r1(c1, cfg1) if in1 else None
         cells = [c for c in p["cells"] if c]
         units = round(sum(c["units"] for c in cells), 2)
         label = _llabel(cells)
@@ -948,7 +971,8 @@ async def _level_sheet(db, user: dict, department_id: str, level: int, semester_
         rows.append({**p, "sem": {"points": spts, "units": units, "gpa": round(spts / units, 2) if spts is not None and units else None, "label": label},
                      "prev": prev, "cum": {"points": cpts, "units": cu, "gpa": round(cpts / cu, 2) if cpts is not None and cu else None, "label": label}})
     rows.sort(key=lambda x: x["name"])
-    return {"courses": courses, "rows": rows, "excluded": sorted(others.values(), key=lambda x: x["name"]), "missing_credits": [c["name"] for c in courses if not c["credits"]]}
+    r1c = {k: sum(1 for x in rows if (x.get("r1") or {}).get("decision") == k) for k in R1_AR}
+    return {"courses": courses, "rows": rows, "r1_counts": r1c, "r1_rule": {"repeat_pct": cfg1["r1_repeat_pct"], "dismiss_pct": cfg1["r1_dismiss_pct"]}, "excluded": sorted(others.values(), key=lambda x: x["name"]), "missing_credits": [c["name"] for c in courses if not c["credits"]]}
 
 
 @router.get("/rc/level-sheet")

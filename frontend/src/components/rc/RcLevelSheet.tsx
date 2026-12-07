@@ -9,7 +9,8 @@ import { ScrollBox } from '../ScrollBox';
 type Cell = { points: number | null; letter: string | null; weighted: number | null; state: 'pass' | 'second' | 'pending' | 'blocked' | 'exc' | 'failed'; grace?: boolean } | null;
 type Tot = { points: number | null; units: number; gpa: number | null; label?: string | null; source?: string };
 type Row = { student_db_id: string; name: string; reg_no: string; cells: Cell[]; sem: Tot; prev: Tot; cum: Tot };
-type Data = { courses: { id: string; name: string; credits: any }[]; rows: Row[]; missing_credits: string[]; excluded?: { name: string; reg_no: string; level: any; courses: string[] }[] };
+type R1 = { failed_units: number; units: number; pct: number; decision: 'repeat' | 'dismiss' | null; label: string | null } | null;
+type Data = { r1_counts?: { repeat: number; dismiss: number }; r1_rule?: { repeat_pct: number; dismiss_pct: number }; courses: { id: string; name: string; credits: any }[]; rows: Row[]; missing_credits: string[]; excluded?: { name: string; reg_no: string; level: any; courses: string[] }[] };
 
 const T: Record<string, any> = {
   table: { borderCollapse: 'separate', borderSpacing: 0, direction: 'rtl', fontFamily: 'inherit', minWidth: '100%' },
@@ -102,6 +103,9 @@ export const RcLevelSheet = ({ departmentId, departmentName, level, semesterId, 
       {children}
       {!!err && <Text style={{ color: '#c62828', textAlign: 'right', marginBottom: 8 }} testID="rc-level-error">{err}</Text>}
       {round === 'first' && !!d?.excluded?.length && <Excluded items={d.excluded} />}
+      {!!d?.r1_rule && <Text style={{ textAlign: 'right', marginBottom: 8, fontSize: 12.5, color: '#334155' }} testID="rc-level-r1-summary">
+        قرار ما بعد الدور الأول (بنسبة الساعات الراسبة شاملة المحروم بالغياب): أكثر من {d.r1_rule.repeat_pct}% = إعادة · أكثر من {d.r1_rule.dismiss_pct}% = فصل —
+        <Text style={{ fontWeight: '800', color: '#e65100' }}> إعادة: {d.r1_counts?.repeat || 0}</Text> · <Text style={{ fontWeight: '800', color: '#b71c1c' }}>فصل: {d.r1_counts?.dismiss || 0}</Text></Text>}
       {!!d?.missing_credits.length && <Text style={{ color: '#ef6c00', textAlign: 'right', marginBottom: 8 }} testID="rc-level-credits-warn">مقررات بلا وحدات دراسية مسجلة (تُحسب 0): {d.missing_credits.join('، ')}</Text>}
       {!d ? <ActivityIndicator style={{ marginTop: 20 }} /> : !d.rows.length ? <Text style={{ textAlign: 'center', color: '#94a3b8', marginVertical: 30 }} testID="rc-level-empty">{EMPTY[round]}</Text> : (
         <View style={[rc.card, { overflow: 'hidden' }]}>
@@ -124,7 +128,7 @@ export const RcLevelSheet = ({ departmentId, departmentName, level, semesterId, 
                 {d.rows.map((r, i) => (
                   <tr key={r.student_db_id} style={{ background: i % 2 ? '#fbfcfe' : '#fff' }} data-testid={`rc-level-row-${r.student_db_id}`}>
                     <td style={{ ...T.c, color: '#94a3b8' }}>{i + 1}</td>
-                    <td style={{ ...T.c, textAlign: 'right', fontWeight: 700, whiteSpace: 'nowrap', position: 'sticky', right: 0, background: i % 2 ? '#fbfcfe' : '#fff', zIndex: 1 }}>{r.name}</td>
+                    <td style={{ ...T.c, textAlign: 'right', fontWeight: 700, whiteSpace: 'nowrap', position: 'sticky', right: 0, background: i % 2 ? '#fbfcfe' : '#fff', zIndex: 1 }}>{r.name}{(r as any).r1?.label && <span title={`رسب في ${(r as any).r1.failed_units} من ${(r as any).r1.units} ساعة (${(r as any).r1.pct}%) بعد الدور الأول`} style={{ marginInlineStart: 6, padding: '1px 7px', borderRadius: 8, fontSize: 11, fontWeight: 800, color: '#fff', background: (r as any).r1.decision === 'dismiss' ? '#b71c1c' : '#e65100' }} data-testid={`rc-level-r1-${r.student_db_id}`}>{(r as any).r1.label} · {(r as any).r1.pct}%</span>}</td>
                     {r.cells.map((c, j) => (
                       <React.Fragment key={j}>
                         <td style={{ ...T.c, color: '#c2410c', fontWeight: 800 }}>{!c || c.state === 'pending' ? '' : n(c.points)}</td>
