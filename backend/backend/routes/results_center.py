@@ -721,11 +721,14 @@ async def delete_decision(course_id: str, student_db_id: str, kind: str, current
 
 
 # ==================== ✅ الاعتماد ← النتائج (مسودة) ====================
-async def _collect(db, user: dict, department_id: str, level: int, semester_id: str):
+async def _collect(db, user: dict, department_id: str, level: int, semester_id: str, with_excluded: bool = False):
     sc = await _user_scope(db, user)
     if sc is not None and department_id not in sc["deps"]:
         raise HTTPException(status_code=403, detail="هذا القسم خارج نطاقك")
     courses = await db.courses.find({"department_id": department_id, "level": level, "semester_id": semester_id}).sort("name", 1).to_list(200)
+    excl = set(((await db.rc_level_excluded.find_one({"_id": f"{department_id}|{level}|{semester_id}"})) or {}).get("course_ids") or [])
+    if not with_excluded:
+        courses = [c for c in courses if str(c["_id"]) not in excl]  # المقررات المستثناة من النتيجة كلياً
     if not courses:
         raise HTTPException(status_code=400, detail="لا توجد مقررات لهذا القسم والمستوى في الفصل المختار")
     cc = {c.get("curriculum_course_id"): c for c in courses if c.get("curriculum_course_id")}
@@ -792,6 +795,16 @@ async def publish(data: dict = Body(...), current_user: dict = Depends(get_curre
                                 "letter": r["letter"] or r["result"], "grade_letter": r["letter"] or r["result"],
                                 "stage": r["stage"] if r["stage"] in ("first", "second", "tasfiya") else "first"})
             p["rows"].append((r, s["credits"], s["settings"]))
+    async for pr in db.rc_prior_results.find({"department_id": dep_id, "level": level, "semester_id": sem_id}):
+        s = next((x for x in sheets if x["course"]["id"] == pr["course_id"]), None)
+        p = per.get(pr["student_db_id"])
+        if not s or not p or any(r["student_db_id"] == pr["student_db_id"] for r in s["rows"]):
+            continue
+        t = prior_total(pr)
+        lt = E.letter(t, s["settings"]) or "ناجح"
+        p["grades"].append({"course_name": s["course"]["name"], "credits": str(s["credits"] or ""), "total": E.fmt(t) or "", "letter": lt, "grade_letter": lt,
+                            "stage": "first", "prior": True, "prior_note": pr.get("note", "")})
+        p["rows"].append(({"pass1": True, "total1": t, "result": "ناجح"}, s["credits"], s["settings"]))
     rnd = next((k for k in ("exc", "second") if all(s["sheet"]["stages"].get(k) for s in sheets)), "first")
     rest_ids = [(s, {r["student_db_id"] for r in s["rows"]}) for s in rest]
     for sid, p in per.items():
@@ -898,6 +911,15 @@ def _lcell(r: dict, u: float, rnd: str) -> dict:
 R1_AR = {"repeat": "إعادة", "dismiss": "فصل"}
 
 
+def prior_total(pr: dict) -> float:
+    return round(float(pr.get("coursework") or 0) + float(pr.get("exam") or 0), 2)
+
+
+def _prior_cell(t: float, u: float, note: str = "") -> dict:
+    pt = E.points(t)
+    return {"points": pt, "letter": E.points_letter(pt), "weighted": round(pt * u, 2), "units": u, "state": "pass", "prior": True, "prior_total": t, "prior_note": note}
+
+
 def _r1(cells: list, cfg: dict):
     """قرار ما بعد الدور الأول بنسبة الساعات الراسبة (يشمل المحروم بالغياب) — لافتة فقط، لا يغيّر النتائج"""
     if not cells or any(c["state"] == "pending" for c in cells):
@@ -950,6 +972,14 @@ async def _level_sheet(db, user: dict, department_id: str, level: int, semester_
             if r[{"first": "eligible", "second": "in_second", "exc": "in_exc"}[rnd]]:
                 inr.add(r["student_db_id"])
             p["cells"][i] = _lcell(r, u, rnd)
+    idx = {s["course"]["id"]: i for i, s in enumerate(sheets)}
+    async for pr in db.rc_prior_results.find({"department_id": department_id, "level": level, "semester_id": semester_id}):
+        i, p = idx.get(pr["course_id"]), per.get(pr["student_db_id"])
+        if i is None or not p or p["cells"][i] is not None:
+            continue  # مقرر مستثنى/محذوف أو الطالب صار مسجّلاً فيه — تُتجاهل النتيجة السابقة
+        c = _prior_cell(prior_total(pr), _units(sheets[i]["credits"]), pr.get("note", ""))
+        p["cells"][i] = c
+        p["_c1"].append(c)
     per = {k: v for k, v in per.items() if k in inr}
     sids = list(per)
     base = {b["student_db_id"]: b async for b in db.rc_prev_totals.find({"semester_id": semester_id, "student_db_id": {"$in": sids}})}

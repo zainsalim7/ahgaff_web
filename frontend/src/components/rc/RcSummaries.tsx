@@ -3,6 +3,8 @@ import { View, Text, TouchableOpacity, TextInput, ActivityIndicator } from 'reac
 import api from '../../services/api';
 import { Badge, rc } from './rcUi';
 import { RcGraceLab } from './RcGraceLab';
+import { downloadBlob } from '../results/resultsUi';
+import { Btn } from './rcUi';
 
 export const ST_COLOR: Record<string, string> = { pass: '#2e7d32', second: '#ef6c00', exc: '#b45309', failed: '#c62828', incomplete: '#64748b', repeat: '#9f1239', dismiss: '#7f1d1d' };
 const ORDER = ['pass', 'second', 'exc', 'failed', 'repeat', 'dismiss', 'incomplete'];
@@ -50,6 +52,10 @@ export const RcSummaries = ({ departmentId, level, semesterId, onChanged }: { de
     && (!maxNeed || (r.need_count > 0 && r.total_need <= Number(maxNeed))) && (!q || r.name.includes(q) || String(r.reg_no).includes(q))), [d, sel, maxNeed, q]);
   if (err) return <Text style={{ color: '#c62828', textAlign: 'right' }} testID="rc-sum-error">{err}</Text>;
   if (!d) return <ActivityIndicator style={{ marginTop: 20 }} />;
+  const exportX = async (fmt: 'xlsx' | 'pdf') => {
+    try { downloadBlob((await api.get('/rc/summaries/export', { params: { department_id: departmentId, level, semester_id: semesterId, fmt, statuses: sel.join(','), max_need: maxNeed, q }, responseType: 'blob' })).data, `الملخصات م${level}.${fmt}`); }
+    catch { setErr('فشل التصدير'); }
+  };
   const toggle = (k: string) => setSel(sel.includes(k) ? sel.filter((x) => x !== k) : [...sel, k]);
   return (
     <View testID="rc-summaries">
@@ -64,6 +70,8 @@ export const RcSummaries = ({ departmentId, level, semesterId, onChanged }: { de
         <TextInput value={q} onChangeText={setQ} placeholder="بحث بالاسم أو القيد" style={[rc.input, { width: 180, textAlign: 'right', paddingHorizontal: 8 }]} testID="rc-sum-search" />
         <View style={{ flex: 1 }} />
         <Badge text={`${rows.length} طالب`} color="#1a2540" testID="rc-sum-count" />
+        <Btn icon="download-outline" label="Excel" color="#475569" outline onPress={() => exportX('xlsx')} testID="rc-sum-export-xlsx" />
+        <Btn icon="document-outline" label="PDF" color="#b91c1c" outline onPress={() => exportX('pdf')} testID="rc-sum-export-pdf" />
       </View>
       <View style={rc.card}>
         <View style={[rc.tr, { backgroundColor: '#f8fafc' }]}>

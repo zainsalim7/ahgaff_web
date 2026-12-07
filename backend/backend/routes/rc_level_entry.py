@@ -37,7 +37,7 @@ def _cell(row: dict, sheet: dict) -> dict:
 
 
 async def _grid(db, user: dict, department_id: str, level: int, semester_id: str) -> dict:
-    _, sheets = await _collect(db, user, department_id, level, semester_id)
+    _, sheets = await _collect(db, user, department_id, level, semester_id, with_excluded=True)
     groups: dict = {}
     for s in sheets:
         g = groups.setdefault(_norm(s["course"]["name"]), {"key": _norm(s["course"]["name"]), "name": s["course"]["name"].strip(), "code": s["course"]["code"],
