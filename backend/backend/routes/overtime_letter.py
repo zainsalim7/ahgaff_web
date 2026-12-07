@@ -57,6 +57,7 @@ class RaiseIn(BaseModel):
     base_url: Optional[str] = ""
     exclude_teacher_ids: List[str] = []   # أساتذة يُستبعدون من الخطاب (سبق رفعهم)
     tag_previous: bool = False            # إدراج من سبق رفعهم مع وسم بدل استبعادهم
+    ignore_previous: bool = False         # الرفع السابق كان لمقررات مختلفة — إدراجهم دون وسم
 
 
 def _fs(db):
@@ -134,7 +135,8 @@ async def find_raised(db, teacher_ids: List[str], start_date: str, end_date: str
             if te["teacher_id"] in teacher_ids:
                 out.setdefault(te["teacher_id"], []).append({"letter_id": str(lt["_id"]), "number": lt.get("number_display"), "status": lt.get("status"),
                                                              "start_date": lr["start_date"], "end_date": lr["end_date"], "overtime_hours": te.get("overtime_hours"),
-                                                             "same_period": lr["start_date"] == start_date and lr["end_date"] == end_date})
+                                                             "same_period": lr["start_date"] == start_date and lr["end_date"] == end_date,
+                                                             "course_ids": te.get("course_ids") or [], "courses": te.get("courses") or []})
     return out
 
 
@@ -229,6 +231,10 @@ async def raise_letter(data: RaiseIn, current_user: dict = Depends(get_current_u
     if not report["teachers"]:
         raise HTTPException(status_code=400, detail="لا يوجد أساتذة في الكشف لهذه الفلاتر (بعد الاستبعاد)")
     raised = await find_raised(db, [t["teacher_db_id"] for t in report["teachers"]], data.start_date, data.end_date)
+    mine = {t["teacher_db_id"]: {c.get("course_id") for c in t.get("courses") or []} for t in report["teachers"]}
+    raised = {tid: ls for tid, ls in ((tid, [x for x in ls if not x["course_ids"] or set(x["course_ids"]) & mine.get(tid, set())]) for tid, ls in raised.items()) if ls}  # مقررات مختلفة ≠ تكرار
+    if data.ignore_previous:
+        raised = {}
     if raised and not data.tag_previous:
         names = "، ".join(f"{t['teacher_name']} ({raised[t['teacher_db_id']][0]['number']})" for t in report["teachers"] if t["teacher_db_id"] in raised)
         raise HTTPException(status_code=409, detail=f"سبق رفع {len(raised)} أستاذاً عن فترة متداخلة: {names} — استبعدهم أو اختر إدراجهم بوسم «سبق رفعه»")
@@ -272,7 +278,8 @@ async def raise_letter(data: RaiseIn, current_user: dict = Depends(get_current_u
         fid = await fs.upload_from_stream(fname, content, metadata={"letter_id": lid, "content_type": ctype})
         atts.append({"id": str(fid), "filename": fname, "content_type": ctype, "size": len(content)})
     teachers_list = [{"teacher_id": t["teacher_db_id"], "name": t["teacher_name"], "department_name": t.get("department_name"), "overtime_hours": round(max(0.0, t["summary"]["overtime_hours"]), 2),
-                      "amount": t["summary"].get("overtime_amount"), "prev_letter": t.get("prev_letter")} for t in report["teachers"]]
+                      "amount": t["summary"].get("overtime_amount"), "prev_letter": t.get("prev_letter"),
+                      "course_ids": [c.get("course_id") for c in t.get("courses") or []], "courses": [c.get("course_name") for c in t.get("courses") or []]} for t in report["teachers"]]
     await db.letters.update_one({"_id": ObjectId(lid)}, {"$set": {"attachments": atts, "table": _summary_table(report), "custom_table": True, "created_by_name": current_user.get("full_name", ""),
                                                                  "linked_report": {"type": "overtime", "period_key": key, "start_date": data.start_date, "end_date": data.end_date, "only_overtime": data.only_overtime,
                                                                                    "faculty_id": data.faculty_id, "department_id": data.department_id, "teach_department_id": data.teach_department_id, "teachers": tot["total_teachers"],

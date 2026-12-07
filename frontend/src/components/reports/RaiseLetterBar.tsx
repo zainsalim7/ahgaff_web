@@ -40,7 +40,7 @@ export const RaiseLetterBar: React.FC<{ params: any; disabled?: boolean; raised?
 
 const RaiseLetterModal: React.FC<{ visible: boolean; onClose: () => void; params: any; hasActive: boolean; raised: any[]; reportTeachers: any[]; onDone: () => void }> = ({ visible, onClose, params, hasActive, raised, reportTeachers, onDone }) => {
   const router = useRouter();
-  const [dupMode, setDupMode] = useState<'exclude' | 'tag'>('exclude');
+  const [dupMode, setDupMode] = useState<'exclude' | 'tag' | 'ignore'>('exclude');
   const [keep, setKeep] = useState<Record<string, boolean>>({});  // أساتذة مكررون اختار المستخدم إبقاءهم رغم ذلك
   const [excluded, setExcluded] = useState<Record<string, boolean>>({});  // 🆕 أساتذة استبعدهم المستخدم يدوياً من هذا الخطاب
   const [tpls, setTpls] = useState<any[]>([]);
@@ -75,7 +75,7 @@ const RaiseLetterModal: React.FC<{ visible: boolean; onClose: () => void; params
       const dupExcludeIds = dupMode === 'exclude' ? raised.filter((r) => !keep[r.teacher_id]).map((r) => r.teacher_id) : [];
       const manualExcludeIds = Object.keys(excluded).filter((id) => excluded[id]);
       const exclude_teacher_ids = Array.from(new Set([...dupExcludeIds, ...manualExcludeIds]));
-      const r = await api.post('/reports/teacher-workload/raise-letter', { template_key: tpl, start_date: params.start_date, end_date: params.end_date, faculty_id: params.faculty_id, department_id: params.department_id, teach_department_id: params.teach_department_id, teacher_id: params.teacher_id, hide_empty: !!params.hide_empty, only_overtime: !!params.only_overtime, recipient, extra_note: note, mode: hasActive ? 'amend' : 'new', base_url: Platform.OS === 'web' ? window.location.origin : '', exclude_teacher_ids, tag_previous: dupMode === 'tag' || Object.values(keep).some(Boolean) });
+      const r = await api.post('/reports/teacher-workload/raise-letter', { template_key: tpl, start_date: params.start_date, end_date: params.end_date, faculty_id: params.faculty_id, department_id: params.department_id, teach_department_id: params.teach_department_id, teacher_id: params.teacher_id, hide_empty: !!params.hide_empty, only_overtime: !!params.only_overtime, recipient, extra_note: note, mode: hasActive ? 'amend' : 'new', base_url: Platform.OS === 'web' ? window.location.origin : '', exclude_teacher_ids, tag_previous: dupMode === 'tag' || Object.values(keep).some(Boolean), ignore_previous: dupMode === 'ignore' });
       setResult(r.data); onDone();
     } catch (e: any) { notify(e?.response?.data?.detail || 'فشل إنشاء الخطاب'); } finally { setBusy(false); }
   };
@@ -128,12 +128,13 @@ const RaiseLetterModal: React.FC<{ visible: boolean; onClose: () => void; params
                   {raised.map((r) => (
                     <View key={r.teacher_id} style={st.dupLine} testID={`raise-dup-${r.teacher_id}`}>
                       {dupMode === 'exclude' && <TouchableOpacity onPress={() => setKeep({ ...keep, [r.teacher_id]: !keep[r.teacher_id] })} testID={`raise-dup-keep-${r.teacher_id}`}><Ionicons name={keep[r.teacher_id] ? 'checkbox' : 'square-outline'} size={18} color={keep[r.teacher_id] ? DASH.blue : '#94a3b8'} /></TouchableOpacity>}
-                      <Text style={st.dupText}>{r.teacher_name} — {r.letters.map((l: any) => `${l.number} (${l.start_date} → ${l.end_date}${l.same_period ? '، نفس الفترة' : ''}، ${STATUS_AR[l.status] || l.status})`).join('؛ ')}</Text>
+                      <Text style={st.dupText}>{r.teacher_name} — {r.letters.map((l: any) => `${l.number} (${l.start_date} → ${l.end_date}${l.same_period ? '، نفس الفترة' : ''}، ${STATUS_AR[l.status] || l.status}${l.courses?.length ? `، المقررات: ${l.courses.join('، ')}` : ''})`).join('؛ ')}</Text>
                     </View>
                   ))}
                   <View style={st.chips}>
                     <TouchableOpacity style={[st.chip, dupMode === 'exclude' && st.chipOn]} onPress={() => setDupMode('exclude')} testID="raise-dup-exclude"><Text style={[st.chipText, dupMode === 'exclude' && { color: '#fff' }]}>استبعادهم من الخطاب{dupMode === 'exclude' ? ' (علّم من تريد إبقاءه بوسم)' : ''}</Text></TouchableOpacity>
                     <TouchableOpacity style={[st.chip, dupMode === 'tag' && st.chipOn]} onPress={() => setDupMode('tag')} testID="raise-dup-tag"><Text style={[st.chipText, dupMode === 'tag' && { color: '#fff' }]}>إدراج الجميع بوسم «سبق رفعه»</Text></TouchableOpacity>
+                    <TouchableOpacity style={[st.chip, dupMode === 'ignore' && st.chipOn]} onPress={() => setDupMode('ignore')} testID="raise-dup-ignore"><Text style={[st.chipText, dupMode === 'ignore' && { color: '#fff' }]}>إدراجهم دون وسم — الرفع السابق لمقررات مختلفة</Text></TouchableOpacity>
                   </View>
                 </View>
               )}

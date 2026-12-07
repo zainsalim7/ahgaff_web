@@ -54,7 +54,6 @@ export default function TeacherWorkloadReport() {
   const [hideEmpty, setHideEmpty] = useState(true);
   const [onlyOvertime, setOnlyOvertime] = useState(false);
   const [raised, setRaised] = useState<any[]>([]);
-  const raisedMap = useMemo(() => Object.fromEntries(raised.map((r) => [r.teacher_id, r.letters])), [raised]);
   const loadRaised = async (p: any) => {
     try { const r = await api.get('/reports/teacher-workload/raised', { params: { start_date: p.start_date, end_date: p.end_date, faculty_id: p.faculty_id, department_id: p.department_id, teach_department_id: p.teach_department_id, teacher_id: p.teacher_id }, skip403Redirect: true } as any); setRaised(r.data.items || []); }
     catch { setRaised([]); }
@@ -240,6 +239,10 @@ export default function TeacherWorkloadReport() {
     list.sort((a, b) => sort === 'name' ? a.teacher_name.localeCompare(b.teacher_name, 'ar') : sort === 'hours' ? b.summary.total_actual_hours - a.summary.total_actual_hours : b.summary.completion_rate - a.summary.completion_rate);
     return list;
   }, [data, search, sort]);
+  // الرفع السابق لمقررات مختلفة لا يُعد تكراراً (الخطابات الأقدم بلا قائمة مقررات تبقى ظاهرة)
+  const raisedEff = useMemo(() => raised.map((r) => { const t: any = rows.find((x: any) => x.teacher_db_id === r.teacher_id); const mine = new Set((t?.courses || []).map((c: any) => c.course_id));
+    return { ...r, letters: r.letters.filter((l: any) => !l.course_ids?.length || !t || l.course_ids.some((c: string) => mine.has(c))) }; }).filter((r) => r.letters.length), [raised, rows]);
+  const raisedMap = useMemo(() => Object.fromEntries(raisedEff.map((r) => [r.teacher_id, r.letters])), [raisedEff]);
 
   const deptName = (id: string) => allDepartments.find((d) => d.id === id)?.name || '';
   const facDepts = departments.filter((d) => !fac || d.faculty_id === fac);
@@ -424,7 +427,7 @@ export default function TeacherWorkloadReport() {
             )}
 
             {view === 'sheet' ? (
-              <View style={dashStyles.card} testID="tw-sheet-card">{!isTeacher && <RaiseLetterBar params={params} disabled={rows.length === 0} raised={raised} reportTeachers={rows} onDone={() => loadRaised(params)} />}<OvertimeSheet teachers={rows} period={period} threshold={75} raisedMap={raisedMap} muteOvertime={!showFull} /></View>
+              <View style={dashStyles.card} testID="tw-sheet-card">{!isTeacher && <RaiseLetterBar params={params} disabled={rows.length === 0} raised={raisedEff} reportTeachers={rows} onDone={() => loadRaised(params)} />}<OvertimeSheet teachers={rows} period={period} threshold={75} raisedMap={raisedMap} muteOvertime={!showFull} /></View>
             ) : (
             <View style={dashStyles.card} testID="tw-table">
               <View style={styles.tableHead}>
