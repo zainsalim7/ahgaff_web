@@ -251,7 +251,7 @@ def test_12_summaries_export(env, sts, mx, q):
     r = requests.get(f"{API}/rc/summaries/export", headers=env["h"], params={**prm, "fmt": "xlsx"}, timeout=90)
     assert r.status_code == 200, r.text[:200]
     ws = openpyxl.load_workbook(io.BytesIO(r.content)).active
-    names = [row[1].value for row in ws.iter_rows(min_row=3)]
+    names = [row[1].value for row in ws.iter_rows(min_row=4)]  # rows: title, subtitle, header
     assert names == [x["name"] for x in exp], (names, [x["name"] for x in exp])
     p = requests.get(f"{API}/rc/summaries/export", headers=env["h"], params={**prm, "fmt": "pdf"}, timeout=90)
     assert p.status_code == 200 and p.content[:4] == b"%PDF"

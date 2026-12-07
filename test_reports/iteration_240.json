@@ -1,0 +1,28 @@
+{
+  "summary": "Tested the 4 Results Center follow-ups on backend and UI, using self-seeded TEST_R1_* data: a current semester plus an earlier semester TEST_OLD_SEM with old courses that have the same codes, rc_marks, grade_imports (source results_center) and result_batches (one published, one draft). New suite tests/test_rc_level_extras2.py: 11 of 12 pass. (a) Summaries export with group=course works for xlsx and pdf: one section per course with its count and total shortfall, students sorted by amount, filters respected (statuses, max_need, q, empty case). The non-grouped export is unchanged apart from a new title row. (b) Auto prior preview works: it finds D and B (passed in the published old semester) with the right coursework/exam/total and from=TEST_OLD_SEM. It skips C (failed), E (no marks) and the course whose batch is a draft, giving not_found=3. Commit saves the ok rows with note 'تلقائي: TEST_OLD_SEM', does not overwrite a manual prior, a second run gives ok=0, the level is locked → 400, and a user without rc_approve → 403. (c) The prior list export (xlsx and pdf) has the right columns, including who entered each result and the date. (d) Level sheet: excluded_courses is returned for all rounds, the xlsx has a red note row 'ملاحظة: المقررات المستثناة...' below the last student row, the pdf returns 200, and there is no note when nothing is excluded. UI checks all passed: rc-level-excl-note shows the excluded course name, rc-prior-list-pdf and rc-prior-list-xlsx download, rc-prior-auto-btn shows the counts, rc-prior-auto-commit-btn saves 2 results and the sheet then shows 2 'ج س' cells, and rc-sum-export-course-xlsx/pdf download the expected grouped content. Regression: test_rc_level_extras.py 16/16 pass after fixing a stale row offset in the test. r1_level_api, summaries_api, level_rounds and round_export pass. Two tests in test_rc_entry_sheet.py fail because of the state of real data (unrelated).",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/rc/prior-results/auto", "issue": "The 'exists' status can never happen. A cell that already has a prior result is not None in the level sheet (it holds prior:true), so the candidate list built with `row['cells'][i] is None` already leaves it out. Existing priors are silently skipped instead of showing as 'مُدخلة سابقاً', and counts.exists is always 0. Nothing is overwritten, which is correct. Fix: also add cells where cells[i].get('prior') is true to `want`."},
+      {"endpoint": "POST /api/rc/prior-results/auto", "issue": "'Earlier' semester is not enforced. Only semester_id != current is checked, so a later published semester would also be used as a source. Matching keys are not compared across types: if the current course has curriculum_course_id and the old one has only a code, they never match."},
+      {"endpoint": "GET /api/rc/summaries/export?group=course", "issue": "The amount column 'ينقصه' is written as text ('25', from E.fmt), not as a number, so Excel cannot add it up."}
+    ]
+  },
+  "frontend_issues": {"ui_bugs": [], "integration_issues": [], "design_issues": []},
+  "test_report_links": ["/app/backend/tests/test_rc_level_extras2.py", "/app/backend/tests/test_rc_level_extras.py", "/app/test_reports/pytest/rc_extras2.xml"],
+  "action_items": [
+    "auto_prior: include prior-filled cells (cells[i] and cells[i].get('prior')) in `want` so already-entered priors show as status 'exists', as the spec says",
+    "Optional: limit the auto lookup to semesters that come before the current one, and write the summaries-by-course amount as a number"
+  ],
+  "critical_code_review_comments": [
+    "rc_level_extras.py auto_prior line 208: `if row['cells'][i] is None` makes the 'exists' branch unreachable",
+    "auto_prior: `cur[c['id']]` raises KeyError if a sheet course is missing from the courses collection (unlikely)",
+    "_out xlsx now writes a title row before the subtitle, so data starts at row 4. Any consumer that reads row 3 breaks (I fixed the existing test)."
+  ],
+  "updated_files": ["/app/backend/tests/test_rc_level_extras2.py (new)", "/app/backend/tests/test_rc_level_extras.py (test_12 min_row 3→4 for the new title row)"],
+  "success_rate": {"backend": "92% (11/12 new; 16/16 existing extras)", "frontend": "100%"},
+  "seed_data_creation": "All data was TEST_ and self-seeded (rc_r1_seed + old semester, courses, imports and batches), then deleted by id. A check after cleanup found 0 leftovers.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run: cd /app/backend && set -a && . ./.env && set +a && export REACT_APP_BACKEND_URL=... && python -m pytest tests/test_rc_level_extras2.py -p no:xdist. test_02 fails until the 'exists' fix is made. test_rc_entry_sheet.py runs on REAL data (DEP 698e501d...). Its first row now has cw30/exam45, so test_save_sync_and_eligibility and test_import_preview fail on data state. Do not 'fix' them by changing real data. It needs PYTHONPATH=tests when run alone. UI seed helper: /tmp/ui/ui_seed.py seed|cleanup."
+}

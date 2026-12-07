@@ -190,8 +190,8 @@ async def import_prior(file: UploadFile = File(...), department_id: str = Form(.
     return {"counts": counts, "rows": out, "message": f"حُفظت {counts['ok']} نتيجة سابقة"}
 
 
-def _ckey(c: dict) -> str:
-    return f'cc:{c["curriculum_course_id"]}' if c.get("curriculum_course_id") else f'code:{c["code"].strip()}' if (c.get("code") or "").strip() else f'name:{(c.get("name") or "").strip()}'
+def _ckeys(c: dict) -> list:
+    return [k for k in (f'cc:{c.get("curriculum_course_id") or ""}', f'code:{(c.get("code") or "").strip()}', f'name:{(c.get("name") or "").strip()}') if not k.endswith(":")]
 
 
 @router.post("/rc/prior-results/auto")
@@ -205,17 +205,24 @@ async def auto_prior(data: dict = Body(...), current_user: dict = Depends(get_cu
     want: dict = {}
     for sid, row in studs.items():
         for i, c in enumerate(d["courses"]):
-            if row["cells"][i] is None:
-                want.setdefault(_ckey(cur[c["id"]]), []).append((sid, c["id"]))
+            if (row["cells"][i] is None or row["cells"][i].get("prior")) and c["id"] in cur:
+                for k in _ckeys(cur[c["id"]]):
+                    want.setdefault(k, set()).add((sid, c["id"]))
     pub = {b["grade_import_id"] async for b in db.result_batches.find({"grade_import_id": {"$exists": True, "$ne": None}, "draft": {"$ne": True}, "undone": {"$ne": True}}, {"grade_import_id": 1})}
     pcids = set()
     async for i in db.grade_imports.find({"source": "results_center", "_id": {"$in": [ObjectId(x) for x in pub if ObjectId.is_valid(x)]}, "semester_id": {"$ne": sem}}, {"course_ids": 1}):
         pcids |= set(i.get("course_ids") or [])
+    from ._active_semester import normalize_sem_date
     olds = [c async for c in db.courses.find({"_id": {"$in": [ObjectId(x) for x in pcids if ObjectId.is_valid(x)]}})]
-    sems = {str(x["_id"]): x.get("name", "") async for x in db.semesters.find({"_id": {"$in": [ObjectId(o["semester_id"]) for o in olds if ObjectId.is_valid(str(o.get("semester_id") or ""))]}}, {"name": 1})}
+    sdocs = {str(x["_id"]): x async for x in db.semesters.find({"_id": {"$in": [ObjectId(o["semester_id"]) for o in olds if ObjectId.is_valid(str(o.get("semester_id") or ""))]
+                                                                                 + ([ObjectId(sem)] if ObjectId.is_valid(sem) else [])}}, {"name": 1, "start_date": 1})}
+    sems = {k: v.get("name", "") for k, v in sdocs.items()}
+    cur_start = normalize_sem_date((sdocs.get(sem) or {}).get("start_date"))
+    if cur_start:  # الفصول السابقة فقط (التي تبدأ قبل الفصل الحالي)
+        olds = [o for o in olds if (normalize_sem_date((sdocs.get(str(o.get("semester_id") or "")) or {}).get("start_date")) or "9999") < cur_start]
     found: dict = {}
     for oc in olds:
-        pairs = want.get(_ckey(oc))
+        pairs = set().union(*[want.get(k, set()) for k in _ckeys(oc)])
         if not pairs:
             continue
         ocid = str(oc["_id"])
@@ -247,7 +254,7 @@ async def auto_prior(data: dict = Body(...), current_user: dict = Depends(get_cu
         out.append(it)
     out.sort(key=lambda x: (x["name"], x["course"]))
     counts = {k: sum(1 for i in out if i["status"] == k) for k in ("ok", "exists", "rejected")}
-    missing = sum(len(v) for v in want.values()) - len(found)
+    missing = len(set().union(*want.values()) if want else set()) - len(found)
     if not data.get("commit"):
         return {"preview": True, "rows": out, "counts": counts, "not_found": missing}
     for it in out:
@@ -359,7 +366,7 @@ async def summaries_export(department_id: str, level: int, semester_id: str, fmt
                     by.setdefault(c["name"], []).append((r, c))
         head = ["#", "الاسم", "رقم القيد", "حالة الطالب", "الخانة", "ينقصه"]
         groups = [(f"{name} — {len(lst)} طالب · مجموع النقص {E.fmt(round(sum(c['need']['amount'] for _, c in lst), 2))}",
-                   [[i + 1, r["name"], r["reg_no"], r["status_ar"], c["need"]["field_ar"], E.fmt(c["need"]["amount"])]
+                   [[i + 1, r["name"], r["reg_no"], r["status_ar"], c["need"]["field_ar"], c["need"]["amount"]]
                     for i, (r, c) in enumerate(sorted(lst, key=lambda x: (x[1]["need"]["amount"], x[0]["name"])))]) for name, lst in sorted(by.items())]
         return _out("الملخصات حسب المقرر", sub, head, [], fmt, "rc_summaries_by_course", (0.9, 7, 2.6, 2.6, 2.6, 1.8), groups or [("لا يوجد من ينقصه درجات في هذا النطاق", [])])
     head = ["#", "الاسم", "رقم القيد", "الحالة", "ما ينقصه لكل مقرر", "مجموع النقص"]
