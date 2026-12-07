@@ -138,7 +138,7 @@ export default function ResultsCenterPage() {
           semesterId={f.semester_id} perms={perms} onBack={toList} onAbsence={() => setTab('elig')} onWorkflow={bump} />
         : levelView && tab === 'final' ? <RcApprovalBar tab="final" facultyId={departments.find((d) => d.id === f.department_id)?.faculty_id} departmentId={f.department_id} level={f.level} semesterId={f.semester_id} tick={wfTick} onChanged={bump}
           onPublish={canApprove ? () => setPubCtx({ department_id: f.department_id, level: f.level, semester_id: f.semester_id }) : undefined} />
-        : levelView ? <RcLevelSheet key={tab} round={tab as any} departmentId={f.department_id} departmentName={departments.find((d) => d.id === f.department_id)?.name || ''} level={f.level}
+        : levelView ? <RcLevelSheet key={tab} tick={wfTick} round={tab as any} departmentId={f.department_id} departmentName={departments.find((d) => d.id === f.department_id)?.name || ''} level={f.level}
           semesterId={f.semester_id} canImport={hasPermission('rc_approve')} onBack={toList}>
             <RcApprovalBar tab={tab as any} departmentId={f.department_id} level={f.level} semesterId={f.semester_id} tick={wfTick} onChanged={bump} onExport={(r, fmt) => exportRound(r, fmt)} />
           </RcLevelSheet>

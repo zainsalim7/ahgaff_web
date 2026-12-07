@@ -1,0 +1,34 @@
+{
+  "summary": "Tested the new Results Center round-1 hours-% decision (إعادة >50%, فصل >75%, banner only) on the backend and in the UI. All requested items PASSED. Test data was self-seeded: a TEST_R1_DEP department under faculty 698e4f9297fef774e66e93a4, 7 TEST_R1_* students, 4 courses (3/3/2/2 credits = 10 units), coursework 30 for everyone, first exam 40 (pass) or 5 (second round), all courses locked. Cases: A failed 8/10 = 80% → فصل. B failed 6/10 = 60% → إعادة. C failed 5/10 = exactly 50% → no label. D passed everything → GPA 3.5. E was deprived by a board decision in C1 (state 'second') and failed C2 → 60% إعادة. F has a missing exam → r1 is null. G was blocked by absence in C2 and failed C1 → 60% إعادة. Backend: new pytest file test_rc_r1_level_api.py (9 tests) plus the existing unit file test_rc_r1_decision.py (4 tests): 13/13 pass. Regression on test_rc_level_rounds, test_rc_settings_scoped, test_rc_round_export and test_rc_summaries: 37 passed. What was verified: (1) level-sheet round=first returns r1_counts {repeat:3, dismiss:1}, r1_rule {50,75} and the right r1 object on each row (failed_units, units, pct, decision, label). (2) Existing cells, sem/cum labels and GPAs are as expected and unchanged. (3) round=second and round=exc return the same r1 as round=first. Entering a second-round exam for B changes B's cell to pass but B's r1 stays repeat. (4) The xlsx export contains 'TEST_R1_B (إعادة — رسوب 60.0% من الساعات)' and 'TEST_R1_A (فصل — رسوب 80.0% من الساعات)'; unflagged names are plain. The pdf export returns 200 with a %PDF header. (5) PUT /rc/settings returns 400 at faculty level for 75/50, 60/60, 0/50 and 50/101, and the faculty settings stay unchanged. At department scope, repeat=80 with an inherited dismiss of 75 returns 400. Department-scoped custom_keys 40/70 turns C into إعادة. A level-scoped 55/59 overrides the department and turns B/E/G into فصل. The course sheet (total1/pass1/in_second/eligible) is unchanged by these settings. Resetting the custom keys returns to 50/75. UI: rc-level-r1-summary shows the rule and counts. Badges rc-level-r1-{id} appear only for A, B, E and G, reading 'فصل · 80%' and 'إعادة · 60%'. The badges also show on the second-round tab. The Excel export button downloads. The settings modal shows the rc-set-r1_repeat_pct and rc-set-r1_dismiss_pct inputs (50/75). An invalid 80/75 at faculty level shows the Arabic error banner and nothing is saved. A department-scoped toggle for 'مخصص' plus 40/70 saves and, after reload, the sheet shows 40%/70% and C gets the badge 'إعادة · 50%'.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "/api/rc/level-sheet (r1 vs absence label)", "issue": "A student already dismissed by absence (sem/cum label 'فصل', cell blocked) can still get the r1 badge 'إعادة · 60%' and is counted in r1_counts.repeat. The sheet then shows two contradicting decisions on one row. Consider showing the more severe decision, or hiding the r1 badge when the absence-based label is فصل/إعادة. This is a product decision."},
+      {"endpoint": "GET /api/departments (server.py get_departments ~L2395)", "issue": "Uses d['code'] and d['created_at'] directly. One department document without created_at makes the whole list return 500 (KeyError). It happened briefly with my test department and is now fixed in the seed. This is fragile, so use .get()."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "RcLevelSheet after RcSettingsModal save", "issue": "From reading the code (not confirmed in the browser): RcLevelSheet's load() depends only on department/level/semester/round and gets no tick. After saving new r1 thresholds in the modal (onSaved=bump), the sheet behind it is not reloaded, even though the message says 'يُعاد حساب النتائج'. A page reload shows the new values.", "selector": "[data-testid=rc-level-r1-summary]", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_rc_r1_level_api.py", "/app/backend/tests/rc_r1_seed.py", "/app/backend/tests/test_rc_r1_decision.py", "/app/test_reports/pytest/rc_r1.xml"],
+  "action_items": [
+    "Optional: settle the r1 badge vs absence-based فصل conflict (student G case)",
+    "Optional: pass wfTick to RcLevelSheet (or reload it on onSaved) so threshold changes show without a page reload",
+    "Make backend/tests/conftest.py teardown read MONGO_URL/DB_NAME with a fallback to backend/.env. With only REACT_APP_BACKEND_URL exported, the teardown raises KeyError and leaves hr_contract_settings signature/stamp set. This happened twice in this run and I restored both to '' by hand."
+  ],
+  "critical_code_review_comments": [
+    "_r1 uses cfg1 = sheets[0]['settings'] (the first course's settings). This is fine today because settings scope is department/level, but it would be wrong if per-course overrides are ever added.",
+    "Faculty-level PUT correctly leaves the r1 keys out of the 'locked rules' guard, so thresholds can change after lock. This is consistent with r1 being a banner only.",
+    "get_departments .to_list(100) silently cuts the list at 100 departments (pre-existing)."
+  ],
+  "updated_files": ["/app/backend/tests/test_rc_r1_level_api.py", "/app/backend/tests/rc_r1_seed.py"],
+  "success_rate": {"backend": "100%", "frontend": "100%"},
+  "seed_data_creation": "rc_r1_seed.py creates TEST_R1_DEP, TEST_R1_A..G students, TEST_R1_C1..C4 courses, enrollments, a board decision, and lectures/attendance for C2, all with a random ObjectId semester. Cleanup deletes by id (state in /tmp/rc_r1_state.json). Everything was cleaned and verified at 0 left. No real faculty settings were changed (rc_settings for this faculty is still absent). hr_contract_settings.main signature/stamp were restored to '' after the conftest teardown failed.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run with: cd /app/backend && export REACT_APP_BACKEND_URL=... MONGO_URL=mongodb://localhost:27017 DB_NAME=test_database && python -m pytest tests/test_rc_r1_level_api.py -p no:xdist. Export MONGO_URL too, or conftest's teardown leaves the HR signature changed. For the UI: python tests/rc_r1_seed.py seed, then open /results-center?faculty_id=698e4f9297fef774e66e93a4&department_id=<dep>&level=1&semester_id=<sem>&view=first after setting the token/user in localStorage, then python tests/rc_r1_seed.py cleanup. The settings modal opens scoped to the URL's level (initialLevel). Toggling 'مخصص' there creates a level scope, not a department scope."
+}

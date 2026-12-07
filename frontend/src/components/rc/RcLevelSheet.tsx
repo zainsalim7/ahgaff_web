@@ -75,7 +75,8 @@ const FILLS = ['#FCE4D6', '#DDEBF7', '#E4DFEC', '#E2EFDA', '#FBE2E6', '#D9F2F2',
 const ROUND_AR: Record<string, string> = { first: 'الدور الأول', second: 'الدور الثاني', exc: 'التصفية' };
 const EMPTY: Record<string, string> = { first: 'لا يوجد مؤهلون للدور الأول في هذا المستوى', second: 'لا يوجد طلاب دور ثانٍ في هذا المستوى', exc: 'لا يوجد طلاب تصفية في هذا المستوى' };
 
-export const RcLevelSheet = ({ departmentId, departmentName, level, semesterId, canImport, onBack, round = 'first', children }: {
+export const RcLevelSheet = ({ departmentId, departmentName, level, semesterId, canImport, onBack, round = 'first', children, tick = 0 }: {
+  tick?: number;
   departmentId: string; departmentName: string; level: string; semesterId: string; canImport: boolean; onBack: () => void; round?: 'first' | 'second' | 'exc'; children?: React.ReactNode;
 }) => {
   const [d, setD] = useState<Data | null>(null);
@@ -86,7 +87,7 @@ export const RcLevelSheet = ({ departmentId, departmentName, level, semesterId, 
   const load = useCallback(async () => {
     setD(null); setErr(''); try { setD((await api.get('/rc/level-sheet', { params: rp })).data); } catch (e: any) { setErr(e?.response?.data?.detail || 'تعذر جلب الكشف'); }
   }, [departmentId, level, semesterId, round]);
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { load(); }, [load, tick]);
   const exportX = async (fmt: 'xlsx' | 'pdf') => {
     try { downloadBlob((await api.get('/rc/level-sheet/export', { params: { ...rp, fmt }, responseType: 'blob' })).data, `كشف ${ROUND_AR[round]} - ${departmentName.trim()} م${level}.${fmt}`); } catch { setErr('فشل التصدير'); }
   };
