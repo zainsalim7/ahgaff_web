@@ -944,7 +944,7 @@ def _llabel(cells: list):
     return None
 
 
-async def _level_sheet(db, user: dict, department_id: str, level: int, semester_id: str, rnd: str = "first") -> dict:
+async def _level_sheet(db, user: dict, department_id: str, level: int, semester_id: str, rnd: str = "first", all_students: bool = False) -> dict:
     if rnd not in LEVEL_ROUNDS:
         raise HTTPException(status_code=400, detail="دور غير معروف")
     _, sheets = await _collect(db, user, department_id, level, semester_id)
@@ -984,7 +984,8 @@ async def _level_sheet(db, user: dict, department_id: str, level: int, semester_
         c = _prior_cell(prior_total(pr), _units(sheets[i]["credits"]), pr.get("note", ""))
         p["cells"][i] = c
         p["_c1"].append(c)
-    per = {k: v for k, v in per.items() if k in inr}
+    if not all_students:  # all_students: كل طلاب المستوى (حتى المحروم في كل مقرراته) — للتحقق عند إدخال النتائج السابقة
+        per = {k: v for k, v in per.items() if k in inr}
     sids = list(per)
     base = {b["student_db_id"]: b async for b in db.rc_prev_totals.find({"semester_id": semester_id, "student_db_id": {"$in": sids}})}
     sysprev = await _prev_from_system(db, [x for x in sids if x not in base], level, term)

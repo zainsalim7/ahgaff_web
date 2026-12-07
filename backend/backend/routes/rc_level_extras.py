@@ -70,7 +70,7 @@ async def put_excluded(data: dict = Body(...), current_user: dict = Depends(get_
 
 # ==================== 📜 النتائج السابقة (مقرر نجح فيه سابقاً وغير مسجّل فيه الآن) ====================
 async def _ctx(db, u, dep, level, sem):
-    d = await _level_sheet(db, u, dep, level, sem, "first")
+    d = await _level_sheet(db, u, dep, level, sem, "first", all_students=True)
     studs = {r["student_db_id"]: r for r in d["rows"]}
     return d, studs
 
