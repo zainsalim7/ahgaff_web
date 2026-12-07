@@ -265,7 +265,7 @@ def parse_course_ids(course_ids: Optional[str]) -> Optional[set]:
     return ids or None
 
 
-async def compute_workload(db, teachers: List[dict], start: datetime, end: datetime, hide_empty: bool = False, only_overtime: bool = False, exclude_ids: Optional[set] = None, course_ids: Optional[set] = None, extra_course_ids: Optional[set] = None, teach_department_id: Optional[str] = None) -> dict:
+async def compute_workload(db, teachers: List[dict], start: datetime, end: datetime, hide_empty: bool = False, only_overtime: bool = False, exclude_ids: Optional[set] = None, course_ids: Optional[set] = None, extra_course_ids: Optional[set] = None, teach_department_id: Optional[str] = None, selected_quota: bool = False) -> dict:
     """يعيد نفس بنية /reports/teacher-workload القديمة + أعمدة كشف الساعات الإضافية
     extra_course_ids: مقررات مُستثناة من النصاب لفترة هذا التقرير فقط (مؤقتاً، محفوظة في report_load_exceptions)
     teach_department_id: 🆕 يقتصر عرض المقررات على هذا القسم فقط (دون تغيير «النصاب» الذي يبقى نصاب الأستاذ الكامل)"""
@@ -430,10 +430,13 @@ async def compute_workload(db, teachers: List[dict], start: datetime, end: datet
                 required_hours = round(weekly_hours * effective_weeks, 2)
                 teacher_note = (f"بداية المحاضرات {teacher_first.strftime('%Y-%m-%d')} (الأسبوع {teacher_start_week})"
                                 f" · النصاب محسوب من {effective_weeks} أسابيع بدل {total_weeks}")
-        if course_ids:
-            # نصاب مقررات مختارة: المطلوب = الافتراضية (الأسبوعي للمقرر × أسابيعه) للمقررات المختارة فقط
+        if course_ids and selected_quota:
+            # التقرير المجمّع (نفس الأستاذ بمقررات مختلفة): المطلوب = الافتراضية للمقررات المختارة فقط
             required_hours = round(total_expected, 2)
             teacher_note = (teacher_note + " · " if teacher_note else "") + f"نصاب {len(courses_data)} مقرر مختار (المطلوب = الساعات الافتراضية للمقررات المختارة)"
+        elif course_ids:
+            # الكشف العادي: يبقى نصاب الأستاذ الأسبوعي × الأسابيع، وتُحسب المقررات المختارة فقط
+            teacher_note = (teacher_note + " · " if teacher_note else "") + f"محسوب على {len(courses_data)} مقرر مختار · النصاب نصاب الأستاذ الأسبوعي"
         if teach_department_id:
             tdname = dep_docs.get(teach_department_id, {}).get("name", "")
             teacher_note = (teacher_note + " · " if teacher_note else "") + f"⚠ المعروض أعلاه فقط مقررات قسم «{tdname}»؛ النصاب هو نصاب الأستاذ الكامل لكل مقرراته وليس خاصاً بهذا القسم فقط"
@@ -499,7 +502,7 @@ async def build_custom_workload_report(db, start: datetime, end: datetime, entri
             continue
         cids = set(entry.course_ids) if entry.course_ids else None
         excl = set(entry.excluded_course_ids) if entry.excluded_course_ids else None
-        r = await compute_workload(db, [t], start, end, course_ids=cids, extra_course_ids=excl)
+        r = await compute_workload(db, [t], start, end, course_ids=cids, extra_course_ids=excl, selected_quota=True)
         if period is None:
             period = r["period"]
         if r["teachers"]:

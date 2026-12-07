@@ -365,7 +365,7 @@ export default function TeacherWorkloadReport() {
             </View>
             {!!teacherId && teacherCourses.length > 0 && (
               <View style={styles.courseBox} testID="tw-course-filter">
-                <Text style={styles.courseLbl}>📚 نصاب على مقررات محددة {courseIds.length ? `(${courseIds.length} من ${teacherCourses.length})` : '— كل مقررات المدرس'}</Text>
+                <Text style={styles.courseLbl}>📚 احتساب مقررات محددة {courseIds.length ? `(${courseIds.length} من ${teacherCourses.length})` : '— كل مقررات المدرس'}</Text>
                 <View style={styles.chips}>
                   <TouchableOpacity style={[styles.chip, !courseIds.length && styles.chipOn]} onPress={() => setCourseIds([])} testID="tw-course-all"><Text style={[styles.chipText, !courseIds.length && styles.chipTextOn]}>كل المقررات</Text></TouchableOpacity>
                   {teacherCourses.map((c) => { const on = courseIds.includes(c.id); return (
@@ -373,7 +373,7 @@ export default function TeacherWorkloadReport() {
                       <Text style={[styles.chipText, on && styles.chipTextOn]}>{on ? '✓ ' : ''}{c.name}{c.level ? ` · م${c.level}` : ''}{c.section ? `/${c.section}` : ''}{c.semester_name ? ` · ${c.semester_name}` : ''}</Text>
                     </TouchableOpacity>); })}
                 </View>
-                {courseIds.length > 0 && <Text style={styles.courseHint}>النصاب المطلوب سيُحسب من الساعات الافتراضية للمقررات المختارة فقط (أسبوعي المقرر × أسابيعه)</Text>}
+                {courseIds.length > 0 && <Text style={styles.courseHint}>تُحسب المقررات المختارة فقط، ويبقى النصاب نصاب الأستاذ الأسبوعي × الأسابيع</Text>}
               </View>
             )}
             <View style={[styles.chips, { zIndex: 1 }]}>
@@ -413,7 +413,7 @@ export default function TeacherWorkloadReport() {
             <View testID="tw-summary">
               <ReportKpis items={([
                 ['المدرسون', data.length, DASH.blue, `${period ? period.total_weeks : ''} أسبوع`],
-                ['النصاب المطلوب', `${Math.round(totals.req * 10) / 10} س`, DASH.navy2, data.some((t) => t.summary.course_filter) ? `نصاب ${data[0]?.courses.length || 0} مقرر مختار — الافتراضية للمقررات المختارة` : lateTeachers.length ? (data.length === 1 ? `من بداية المحاضرات · ${lateTeachers[0].summary.effective_weeks} أسابيع بدل ${period?.total_weeks}` : `${lateTeachers.length} مدرس بدأت محاضراته بعد بداية الفترة`) : 'أسبوعي × الأسابيع الكاملة (حد قاطع)'],
+                ['النصاب المطلوب', `${Math.round(totals.req * 10) / 10} س`, DASH.navy2, data.some((t) => t.summary.course_filter) ? `محسوب على ${data[0]?.courses.length || 0} مقرر مختار — النصاب الأسبوعي × الأسابيع` : lateTeachers.length ? (data.length === 1 ? `من بداية المحاضرات · ${lateTeachers[0].summary.effective_weeks} أسابيع بدل ${period?.total_weeks}` : `${lateTeachers.length} مدرس بدأت محاضراته بعد بداية الفترة`) : 'أسبوعي × الأسابيع الكاملة (حد قاطع)'],
                 ['الساعات المنفَّذة', `${Math.round(totals.act * 10) / 10} س`, DASH.teal, `من ${Math.round(totals.sch * 10) / 10} س مجدولة`],
                 ['المحاضرات المنفَّذة', `${totals.exe}/${totals.lec}`, DASH.purple, 'منفَّذة / مجدولة'],
                 ['نسبة الإنجاز', showFull ? `${totals.rate}%` : '—', showFull ? rateColor(totals.rate) : DASH.muted, showFull ? (totals.below ? `${totals.below} مدرس تحت 75%` : 'الجميع ≥ 75%') : '⚠ غير دقيق — يقارن مقررات هذا القسم فقط بالنصاب الكامل'],
