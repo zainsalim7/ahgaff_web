@@ -145,7 +145,7 @@ export const RcLevelSheet = ({ departmentId, departmentName, level, semesterId, 
                         <td style={{ ...T.c, fontWeight: 800, color: c && c.state !== 'pass' ? '#c62828' : '#1a2540', cursor: canImport && round === 'first' && (!c || c.prior) ? 'pointer' : undefined, background: c?.prior ? '#ecfdf5' : undefined }}
                           title={c?.prior ? `نتيجة سابقة: ${c.prior_total}${c.prior_note ? ` · ${c.prior_note}` : ''}` : c?.grace ? 'بدرجات رأفة' : !c ? 'غير مسجّل في المقرر هذا الفصل' : undefined}
                           onClick={canImport && round === 'first' && (!c || c.prior) ? () => openPrior(r, j) : undefined} data-testid={`rc-level-cell-${r.student_db_id}-${j}`}>
-                          {c?.letter || (!c && canImport && round === 'first' ? <span style={{ color: '#cbd5e1', fontSize: 11 }}>+ سابق</span> : '')}{c?.grace ? <sup style={{ color: '#3730a3', fontSize: 9 }}> ر</sup> : null}{c?.prior ? <sup style={{ color: '#047857', fontSize: 9 }}> س</sup> : null}</td>
+                          {c?.letter || (!c && canImport && round === 'first' ? <span style={{ color: '#0f766e', fontSize: 11, fontWeight: 700, opacity: 0.75 }}>+ سابق</span> : '')}{c?.grace ? <sup style={{ color: '#3730a3', fontSize: 9 }}> ر</sup> : null}{c?.prior ? <sup style={{ color: '#047857', fontSize: 9 }}> س</sup> : null}</td>
                         <td style={T.c}>{!c || c.state === 'pending' ? '' : n(c.weighted)}</td>
                       </React.Fragment>
                     ))}

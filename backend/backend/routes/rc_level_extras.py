@@ -198,8 +198,8 @@ async def prior_template(department_id: str, level: int, semester_id: str, curre
     d, studs = await _ctx(db, current_user, department_id, level, semester_id)
     body = [[r["reg_no"], r["name"], c["name"], "", "", ""] for r in sorted(studs.values(), key=lambda x: x["name"])
             for i, c in enumerate(d["courses"]) if r["cells"][i] is None]
-    return _xlsx("النتائج السابقة — المقررات غير المسجّل فيها", ["رقم القيد", "الاسم (للمرجع)", "المقرر", "السعي", "الامتحان", "ملاحظة (الفصل السابق)"],
-                 [[b[0], b[2], b[3], b[4], b[5]] for b in body], "rc_prior_results.xlsx")
+    return _xlsx("النتائج السابقة — المقررات غير المسجّل فيها", ["رقم القيد", "المقرر", "السعي", "الامتحان", "ملاحظة (الفصل السابق)", "الاسم (للمرجع فقط)"],
+                 [[b[0], b[2], b[3], b[4], b[5], b[1]] for b in body], "rc_prior_results.xlsx")
 
 
 # ==================== 📊 تصدير الملخصات المصفّاة ====================

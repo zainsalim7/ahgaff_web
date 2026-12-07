@@ -1,0 +1,32 @@
+{
+  "summary": "Tested Results Center level-sheet extras (excluded courses, prior results for unenrolled cells incl. Excel import/template, publish with priors, filtered summaries export) on backend + UI using self-seeded TEST_R1_* data (rc_r1_seed + removing D/B enrollment in C4). Backend new suite tests/test_rc_level_extras.py: 15/16 pass. ONE BUG: GET /api/rc/prior-results/template has 6 header columns but writes 5-value rows → course name sits under 'الاسم (للمرجع)', 'المقرر' column empty, and السعي/الامتحان headers are shifted one column right of where import reads them. Everything else works: exclusion (all rounds, GPA/units, r1, summaries, publish preview, stepper 3/3) with entry-sheet still including the course; reject-all 400, lock 400, non-approver 403; prior PUT validation (enrolled/non-level/cw>max/exam>max/total<pass/missing/unknown course → 400), cell prior:true points=total/20 counted in units/GPA/r1; DELETE + 404; import preview/commit with all rejection reasons; publish includes prior grade (prior:true) and counts it in sem_gpa, excluded course not in grades; summaries export xlsx rows == filtered rows for 5 filter combos, PDF valid. UI: rc-prior-open-btn/rc-excl-open-btn visible, '+ سابق' cell opens rc-prior-modal, validation message shown, save → 'ج س' with tooltip and correct sem totals (35.5/10=3.55), reopen shows prefilled + delete works, enrolled cell not clickable; excl modal toggle+save hides course and recomputes; prior import modal template download/preview/commit; summaries export downloads with search filter (xlsx had exactly 1 filtered row). Existing rc regression (r1_level_api, entry_sheet, summaries_api, level_rounds): 36 pass/1 skip. All TEST data cleaned (verified 0 leftovers).",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/rc/prior-results/template", "issue": "rc_level_extras.py prior_template: head has 6 columns ['رقم القيد','الاسم (للمرجع)','المقرر','السعي','الامتحان','ملاحظة'] but body rows are [reg, course, '', '', ''] (name dropped via [b[0], b[2], ...]). Result: course name appears under 'الاسم', 'المقرر' column empty; a user who fills السعي (col D) / الامتحان (col E) per headers will have import read cw from col C and exam from col D → wrong values/rejections. Template-fill round trip is broken. Fix: either drop 'الاسم (للمرجع)' from head (matches import: reg|course|cw|exam|note), or keep name column in rows AND shift import to read course=x[2], cw=x[3], ex=x[4] (would break the documented 5-col format)."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Level sheet first round", "issues": ["'+ سابق' placeholder in unenrolled cells uses #cbd5e1 at 11px — very low contrast, easy to miss (minor)"]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_rc_level_extras.py", "/app/test_reports/pytest/rc_level_extras.xml"],
+  "action_items": [
+    "Fix /api/rc/prior-results/template header/row column mismatch (remove 'الاسم (للمرجع)' header or align rows+import) so a downloaded, filled template imports correctly; then test_02_template in tests/test_rc_level_extras.py will pass"
+  ],
+  "critical_code_review_comments": [
+    "prior_template header/body mismatch (see above).",
+    "Prior results are not re-validated against pass_mark/coursework_max at read time (level sheet/publish) — if settings change after entry, a prior below the new pass mark still shows as pass. Acceptable but worth noting.",
+    "PUT /rc/level-excluded silently drops unknown course ids (returns filtered list) — fine, but consider 400 for clarity.",
+    "summaries_export relies on _students/_collect for scope check (OK) — no rc_approve needed, consistent with /rc/summaries."
+  ],
+  "updated_files": ["/app/backend/tests/test_rc_level_extras.py"],
+  "success_rate": {"backend": "94% (15/16)", "frontend": "100%"},
+  "seed_data_creation": "Self-seeded via tests/rc_r1_seed.py (TEST_R1_DEP, 7 students, 4 courses) with D & B enrollment in C4 removed; prior results/exclusion/publish artifacts (grade_imports/student_grades/result_batches/result_entries academic_year TEST_2099_EXTRAS) all deleted by id/key. Verified 0 leftovers.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run: cd /app/backend && set -a && . ./.env && set +a && export REACT_APP_BACKEND_URL=... && python -m pytest tests/test_rc_level_extras.py -p no:xdist (sequential module, fixture seeds+cleans). For UI: python tests/rc_r1_seed.py seed, delete D/B enrollments in C4, set localStorage token/user, open /results-center?faculty_id=698e4f9297fef774e66e93a4&department_id=<dep>&level=1&semester_id=<sem>&view=first (view=sum for summaries); cleanup rc_prior_results/rc_level_excluded for the key then rc_r1_seed.py cleanup."
+}
