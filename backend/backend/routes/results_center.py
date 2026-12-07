@@ -975,7 +975,8 @@ async def _level_sheet(db, user: dict, department_id: str, level: int, semester_
                 inr.add(r["student_db_id"])
             p["cells"][i] = _lcell(r, u, rnd)
     idx = {s["course"]["id"]: i for i, s in enumerate(sheets)}
-    nm = [(s["course"]["name"] or "").strip() for s in sheets]
+    from .rc_level_entry import _norm
+    nm = [_norm(s["course"]["name"]) for s in sheets]
     async for pr in db.rc_prior_results.find({"department_id": department_id, "level": level, "semester_id": semester_id}):
         i, p = idx.get(pr["course_id"]), per.get(pr["student_db_id"])
         if i is None or not p or any(p["cells"][j] is not None for j in range(len(sheets)) if nm[j] == nm[i]):
@@ -1004,9 +1005,9 @@ async def _level_sheet(db, user: dict, department_id: str, level: int, semester_
         prev["gpa"] = round(prev["points"] / prev["units"], 2) if prev["units"] else None
         cu = round(prev["units"] + units, 2)
         cpts = round(prev["points"] + spts, 2) if spts is not None else None
-        slabel = (p["r1"] or {}).get("label") or label if label else None  # الحالة في المعدل الفصلي: فصل/إعادة/دور… وإن نجح تظهر درجاته
+        slabel = ((p["r1"] or {}).get("label") or label) if label else None  # الحالة: فصل/إعادة/دور… وإن نجح تظهر درجاته
         rows.append({**p, "sem": {"points": spts, "units": units, "gpa": round(spts / units, 2) if spts is not None and units else None, "label": slabel},
-                     "prev": prev, "cum": {"points": cpts, "units": cu, "gpa": round(cpts / cu, 2) if cpts is not None and cu else None, "label": label}})
+                     "prev": prev, "cum": {"points": cpts, "units": cu, "gpa": round(cpts / cu, 2) if cpts is not None and cu else None, "label": slabel}})
     rows.sort(key=lambda x: x["name"])
     r1c = {k: sum(1 for x in rows if (x.get("r1") or {}).get("decision") == k) for k in R1_AR}
     return {"courses": courses, "rows": rows, "r1_counts": r1c, "r1_rule": {"repeat_pct": cfg1["r1_repeat_pct"], "dismiss_pct": cfg1["r1_dismiss_pct"]}, "excluded": sorted(others.values(), key=lambda x: x["name"]), "excluded_courses": sorted(excl_names), "missing_credits": [c["name"] for c in courses if not c["credits"]]}

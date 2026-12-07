@@ -1,0 +1,35 @@
+{
+  "summary": "Tested the 4 Results Center follow-ups on backend and UI with self-seeded TEST_R1_* data. New suite tests/test_rc_multisection_prior.py passes 9/9. It covers: a student in section B of a same-name course gets 400 on PUT prior for section A; the template has no row for that student/course and has exactly one row per course name for a student in neither section; auto preview offers no such cell; a prior inserted directly into the DB is ignored by the level sheet, so units stay 10; a prior for an unenrolled course shows prior:true and adds its units; sem.label equals the r1 decision label (A فصل, B/E إعادة, G فصل), C shows دور ثانٍ, F shows غير مكتمل, D is null and shows its GPA; cum.label is unchanged (A shows دور ثانٍ); the second and exc rounds return 200; the xlsx has plain names (no '(فصل — رسوب…' suffix) and 'فصل' appears in the sheet. Regression: r1_level_api, level_extras, level_extras2, level_rounds, round_export and the new file give 74/74 passing. UI (admin): the entry sheet has rc-prior-open-btn, which opens the import modal with auto lookup, template and list exports (auto counts shown). The grey cells for B and D on C4 show '+ سابق'. Clicking opens rc-prior-modal. Saving 35+45 shows 'س · سعي 35 + امتحان 45 = 80'. A failing total gives the error message 'المجموع 20 أقل من درجة النجاح 50'. Editing pre-fills the values and updates to 85. Delete (after confirm) brings back '+ سابق'. The guest row's 3 grey cells are empty, with no '+ سابق'. With a user lacking rc_approve (simulated in localStorage) there is no button and no '+ سابق'. Level sheet: no '+ سابق' or rc-prior-open-btn; rc-excl-open-btn and rc-level-r1-summary are present; D/C4 shows 'ب س'; clicking the cell opens no modal; the sem GPA column shows فصل/إعادة/دور ثانٍ/غير مكتمل, or 3.65 for D; names have no badge.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "PUT /api/rc/prior-results", "issue": "For a student enrolled in neither section, a prior on section A and then another on section B both return 200, so 2 docs are stored for one course. The level sheet counts only the first, so there is no double counting. But the duplicate shows in the prior list/export, and which one counts depends on DB order. Suggest rejecting or replacing when another same-name section already has a prior."},
+      {"endpoint": "results_center._level_sheet / rc_level_extras guards vs rc_level_entry._grid", "issue": "The entry sheet groups sections by _norm(name), which removes underscores, spaces and similar. The level sheet and prior guards compare name.strip() only. Names that differ only in spacing or punctuation are merged on the entry sheet but treated as different courses by the guard. Use the same _norm in both."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "RcEntrySheet prior cell", "issue": "'+ سابق' still shows (and is clickable) for an excluded course: the entry sheet uses with_excluded=True. It also shows for home students who are not eligible for round 1 and are therefore missing from the level-sheet context. Saving then fails with 400 ('المقرر ليس ضمن كشف المستوى (أو مستثنى)' / 'ليس من طلاب هذا المستوى'). The message is shown in the modal, so this is UX only. Suggest hiding '+ سابق' for excluded courses.", "selector": "[data-testid^=rc-es-prior-]", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Level sheet", "issues": ["A student with sem label 'فصل' still shows 'دور ثانٍ' in the cumulative column. This was intended ('cumulative unchanged') but users may find it contradictory."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_rc_multisection_prior.py", "/app/test_reports/pytest/iteration_241.xml"],
+  "action_items": [
+    "(Optional) Prevent a duplicate prior on a second section of the same course name in put_prior/import.",
+    "(Optional) Use _norm() for same-course grouping in the level sheet and prior guards, to match the entry sheet.",
+    "(Optional) Hide '+ سابق' in the entry sheet for excluded courses and for students not in the level sheet."
+  ],
+  "critical_code_review_comments": [
+    "slabel = (r1.label or label) if label else None works because of Python precedence, but it is hard to read; add parentheses.",
+    "The same-name list comprehension is repeated in 4 places (put/import/auto/template, plus _level_sheet). Extract a helper."
+  ],
+  "updated_files": ["/app/backend/tests/test_rc_multisection_prior.py"],
+  "success_rate": {"backend": "100% (74/74)", "frontend": "100% of requested flows"},
+  "seed_data_creation": "Only TEST_R1_* data via rc_r1_seed (plus a C4 section-B doc and a TEST_R1_GUEST student), deleted by id. The check after cleanup found 0 leftovers. Real data was not touched.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run: cd /app/backend && set -a && . ./.env && set +a && export REACT_APP_BACKEND_URL=<url> PYTHONPATH=tests && python -m pytest tests/test_rc_multisection_prior.py -p no:xdist. UI seed: /tmp/ui/ui_seed2.py seed|cleanup (rc_r1_seed with B and D removed from C4, plus a guest). Entry-sheet course keys are _norm(name), e.g. TESTR1C4. The prior delete button uses window.confirm, so accept the dialog in Playwright."
+}

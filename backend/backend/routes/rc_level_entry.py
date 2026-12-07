@@ -64,6 +64,9 @@ async def _grid(db, user: dict, department_id: str, level: int, semester_id: str
         x["home"] = f"{names.get(x.pop('home_dep_id'), '') or 'قسم آخر'} · م{x.pop('home_level') or '؟'}" if x["guest"] else ""
         if not x["guest"]:
             x.pop("home_dep_id", None); x.pop("home_level", None)
+    exd = await db.rc_level_excluded.find_one({"_id": f"{department_id}|{level}|{semester_id}"}) or {}
+    for g in groups.values():
+        g["excluded"] = bool(set(g["course_ids"]) & set(exd.get("course_ids") or []))
     return {"courses": list(groups.values()), "rows": rows, "sections": sorted({r["section"] for r in rows if r["section"]})}
 
 

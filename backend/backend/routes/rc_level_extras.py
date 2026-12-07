@@ -14,6 +14,13 @@ from services import rc_engine as E
 router = APIRouter()
 
 
+def _same(courses: list, i: int) -> list:
+    """شعب نفس المقرر (نفس الاسم بعد التطبيع كما في كشف الرصد) — أول عنصر هو المقرر المعتمد للنتيجة السابقة"""
+    from .rc_level_entry import _norm
+    n = _norm(courses[i]["name"])
+    return [k for k, c in enumerate(courses) if _norm(c["name"]) == n]
+
+
 def _key(dep: str, level: int, sem: str) -> str:
     return f"{dep}|{level}|{sem}"
 
@@ -111,7 +118,10 @@ async def put_prior(data: dict = Body(...), current_user: dict = Depends(get_cur
     i = next((k for k, c in enumerate(d["courses"]) if c["id"] == cid), None)
     if i is None:
         raise HTTPException(status_code=400, detail="المقرر ليس ضمن كشف المستوى (أو مستثنى)")
-    same = [k for k, c in enumerate(d["courses"]) if c["name"].strip() == d["courses"][i]["name"].strip()]
+    same = _same(d["courses"], i)
+    i, cid = same[0], d["courses"][same[0]]["id"]  # نتيجة واحدة لكل مقرر مهما تعددت شعبه
+    await db.rc_prior_results.delete_many({"department_id": dep, "level": level, "semester_id": sem, "student_db_id": sid,
+                                           "course_id": {"$in": [d["courses"][k]["id"] for k in same[1:]]}}) if len(same) > 1 else None
     if any(studs[sid]["cells"][k] and not studs[sid]["cells"][k].get("prior") for k in same):
         raise HTTPException(status_code=400, detail="الطالب مسجّل في هذا المقرر هذا الفصل — النتيجة السابقة للمقرر غير المسجّل فيه فقط")
     vals, err = await _check(db, cid, data.get("coursework"), data.get("exam"))
@@ -164,7 +174,7 @@ async def import_prior(file: UploadFile = File(...), department_id: str = Form(.
             it.update(status="rejected", reason="ليس من طلاب هذا المستوى")
         elif i is None:
             it.update(status="rejected", reason="المقرر غير موجود في كشف المستوى (أو مستثنى)")
-        elif any(st["cells"][k] and not st["cells"][k].get("prior") for k, x in enumerate(d["courses"]) if x["name"].strip() == d["courses"][i]["name"].strip()):
+        elif (i := _same(d["courses"], i)[0]) is not None and any(st["cells"][k] and not st["cells"][k].get("prior") for k in _same(d["courses"], i)):
             it.update(status="rejected", reason="مسجّل في المقرر هذا الفصل")
         elif (reg, i) in seen:
             it.update(status="rejected", reason="مكرر في الملف")
@@ -205,7 +215,7 @@ async def auto_prior(data: dict = Body(...), current_user: dict = Depends(get_cu
     want: dict = {}
     for sid, row in studs.items():
         for i, c in enumerate(d["courses"]):
-            same = [k for k, x in enumerate(d["courses"]) if x["name"].strip() == c["name"].strip()]
+            same = _same(d["courses"], i)
             if c["id"] in cur and same[0] == i and all(row["cells"][k] is None or row["cells"][k].get("prior") for k in same):
                 for k in _ckeys(cur[c["id"]]):
                     want.setdefault(k, set()).add((sid, c["id"]))
@@ -326,8 +336,7 @@ async def prior_template(department_id: str, level: int, semester_id: str, curre
     await _guard(db, current_user, department_id, level, semester_id, edit=False)
     d, studs = await _ctx(db, current_user, department_id, level, semester_id)
     body = [[r["reg_no"], r["name"], c["name"], "", "", ""] for r in sorted(studs.values(), key=lambda x: x["name"])
-            for i, c in enumerate(d["courses"]) if all(r["cells"][k] is None for k, x in enumerate(d["courses"]) if x["name"].strip() == c["name"].strip())
-            and next(k for k, x in enumerate(d["courses"]) if x["name"].strip() == c["name"].strip()) == i]
+            for i, c in enumerate(d["courses"]) if _same(d["courses"], i)[0] == i and all(r["cells"][k] is None for k in _same(d["courses"], i))]
     return _xlsx("النتائج السابقة — المقررات غير المسجّل فيها", ["رقم القيد", "المقرر", "السعي", "الامتحان", "ملاحظة (الفصل السابق)", "الاسم (للمرجع فقط)"],
                  [[b[0], b[2], b[3], b[4], b[5], b[1]] for b in body], "rc_prior_results.xlsx")
 

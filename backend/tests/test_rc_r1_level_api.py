@@ -53,7 +53,7 @@ def test_existing_fields_unchanged(env):
     lab = {k: v["sem"]["label"] for k, v in rows.items()}
     assert lab == {"A": "فصل", "B": "إعادة", "C": "دور ثانٍ", "D": None, "E": "إعادة", "F": "غير مكتمل", "G": "فصل"}  # الحالة في المعدل الفصلي
     assert rows["D"]["sem"]["gpa"] == 3.5 and rows["D"]["cum"]["gpa"] == 3.5 and rows["D"]["cum"]["label"] is None
-    assert rows["A"]["cum"]["label"] == "دور ثانٍ"
+    assert rows["A"]["cum"]["label"] == "فصل"
 
 
 @pytest.mark.parametrize("rnd", ["second", "exc"])

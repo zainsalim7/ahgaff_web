@@ -217,7 +217,7 @@ export const RcEntrySheet = ({ departmentId, departmentName, level, semesterId, 
                       {courses.map((c, ci) => {
                         const cell = r.cells[c.key];
                         if (!cell) {
-                          const pr = !r.guest ? priorOf(r.student_db_id, c) : null; const can = canPrior && !r.guest;
+                          const pr = !r.guest ? priorOf(r.student_db_id, c) : null; const can = canPrior && !r.guest && !(c as any).excluded;
                           return <td key={c.key} colSpan={5} title={pr ? `نتيجة سابقة · ${pr.note || ''}` : 'غير مسجّل في هذا المقرر'} data-testid={`rc-es-prior-${r.student_db_id}-${c.key}`}
                             onClick={can ? () => setPe({ student_db_id: r.student_db_id, name: r.name, course_id: pr?.course_id || c.course_ids[0], course: c.name, cur: pr }) : undefined}
                             style={{ ...T.c, background: pr ? '#ecfdf5' : '#f1f5f9', borderLeft: '2px solid #e0e7ff', cursor: can ? 'pointer' : undefined }}>
