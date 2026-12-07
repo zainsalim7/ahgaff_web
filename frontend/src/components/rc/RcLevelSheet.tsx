@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { View, Text, ScrollView, TouchableOpacity, ActivityIndicator, Platform } from 'react-native';
+import { View, Text, ScrollView, TouchableOpacity, ActivityIndicator, Platform, TextInput } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import api from '../../services/api';
 import { ModalShell, downloadBlob } from '../results/resultsUi';
@@ -83,7 +83,9 @@ export const RcLevelSheet = ({ departmentId, departmentName, level, semesterId, 
   const [d, setD] = useState<Data | null>(null);
   const [err, setErr] = useState('');
   const [imp, setImp] = useState(false);
-  const [modal, setModal] = useState<'' | 'excl'>('');
+  const [modal, setModal] = useState<'' | 'excl'>(''); const [q, setQ] = useState('');
+  const nq = (x: string) => String(x || '').replace(/[إأآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').toLowerCase().trim();
+  const shown = !d ? [] : !q.trim() ? d.rows : d.rows.filter((r) => nq(r.name).includes(nq(q)) || String(r.reg_no || '').includes(q.trim()));
   const params = { department_id: departmentId, level, semester_id: semesterId };
   const rp = { ...params, round };
   const load = useCallback(async () => {
@@ -113,28 +115,34 @@ export const RcLevelSheet = ({ departmentId, departmentName, level, semesterId, 
         <Text style={{ fontWeight: '800', color: '#e65100' }}> إعادة: {d.r1_counts?.repeat || 0}</Text> · <Text style={{ fontWeight: '800', color: '#b71c1c' }}>فصل: {d.r1_counts?.dismiss || 0}</Text></Text>}
       {!!(d as any)?.excluded_courses?.length && <Text style={{ color: '#b91c1c', textAlign: 'right', marginBottom: 8, fontSize: 12.5, fontWeight: '700' }} testID="rc-level-excl-note">المقررات المستثناة من هذه النتيجة: {(d as any).excluded_courses.join('، ')}</Text>}
       {!!d?.missing_credits.length && <Text style={{ color: '#ef6c00', textAlign: 'right', marginBottom: 8 }} testID="rc-level-credits-warn">مقررات بلا وحدات دراسية مسجلة (تُحسب 0): {d.missing_credits.join('، ')}</Text>}
+      {!!d?.rows.length && <View style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 8, marginBottom: 8 }}>
+        <TextInput value={q} onChangeText={setQ} placeholder="بحث باسم الطالب أو رقم القيد" style={[rc.input, { width: 280, textAlign: 'right' }]} testID="rc-level-search" />
+        {!!q.trim() && <Text style={{ fontSize: 12, color: '#64748b' }} testID="rc-level-search-count">{shown.length} من {d.rows.length}</Text>}
+      </View>}
       {!d ? <ActivityIndicator style={{ marginTop: 20 }} /> : !d.rows.length ? <Text style={{ textAlign: 'center', color: '#94a3b8', marginVertical: 30 }} testID="rc-level-empty">{EMPTY[round]}</Text> : (
         <View style={[rc.card, { overflow: 'hidden' }]}>
           <ScrollBox testID="rc-level-table">
             <table style={T.table}>
               <thead>
                 <tr>
-                  <th style={{ ...T.g, ...T.stick0, background: '#fff' }} colSpan={2} rowSpan={1}></th>
+                  <th style={{ ...T.g, ...T.stick0, background: '#fff' }} colSpan={3} rowSpan={1}></th>
                   {d.courses.map((c, i) => <th key={c.id} colSpan={3} style={{ ...T.g, ...T.stick0, background: FILLS[i % FILLS.length] }}>{c.name} · {c.credits || '-'} و</th>)}
                   {['التحصيل الفصلي الحالي', 'التحصيل التراكمي السابق', 'التحصيل التراكمي الحالي'].map((x) => <th key={x} colSpan={3} style={{ ...T.g, ...T.stick0, background: '#fff7e0' }}>{x}</th>)}
                 </tr>
                 <tr>
                   <th style={{ ...T.h, ...T.stick1, width: 36 }}>الرقم</th>
                   <th style={{ ...T.h, ...T.stick1, minWidth: 200, right: 0 }}>الاسم</th>
+                  <th style={{ ...T.h, ...T.stick1, minWidth: 80 }}>رقم القيد</th>
                   {d.courses.map((c, i) => { const bg = { background: FILLS[i % FILLS.length] }; return <React.Fragment key={c.id}><th style={{ ...T.h, ...T.stick1, ...bg }}>المعدل بالنقاط</th><th style={{ ...T.h, ...T.stick1, ...bg }}>التقدير</th><th style={{ ...T.h, ...T.stick1, ...bg }}>النقاط المرجحة</th></React.Fragment>; })}
                   {['المعدل الفصلي', 'المعدل السابق', 'المعدل التراكمي'].map((x) => <React.Fragment key={x}><th style={{ ...T.h, ...T.stick1 }}>مجموع النقاط المرجحة</th><th style={{ ...T.h, ...T.stick1 }}>مجموع الوحدات</th><th style={{ ...T.h, ...T.stick1 }}>{x}</th></React.Fragment>)}
                 </tr>
               </thead>
               <tbody>
-                {d.rows.map((r, i) => (
+                {shown.map((r, i) => (
                   <tr key={r.student_db_id} style={{ background: i % 2 ? '#fbfcfe' : '#fff' }} data-testid={`rc-level-row-${r.student_db_id}`}>
                     <td style={{ ...T.c, color: '#94a3b8' }}>{i + 1}</td>
                     <td style={{ ...T.c, textAlign: 'right', fontWeight: 700, whiteSpace: 'nowrap', position: 'sticky', right: 0, background: i % 2 ? '#fbfcfe' : '#fff', zIndex: 1 }}>{r.name}</td>
+                    <td style={{ ...T.c, color: '#475569', whiteSpace: 'nowrap' }} data-testid={`rc-level-reg-${r.student_db_id}`}>{r.reg_no}</td>
                     {r.cells.map((c, j) => (
                       <React.Fragment key={j}>
                         <td style={{ ...T.c, color: '#c2410c', fontWeight: 800 }}>{!c || c.state === 'pending' ? '' : n(c.points)}</td>

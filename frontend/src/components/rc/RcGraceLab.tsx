@@ -10,6 +10,7 @@ const COLOR: Record<string, string> = { pass: '#2e7d32', second: '#ef6c00', exc:
 const SimRow = ({ x, ov, setOv }: { x: any; ov: Record<string, string>; setOv: (k: string, v: string) => void }) => (
   <View style={[rc.tr, { alignItems: 'flex-start', backgroundColor: x.changed ? '#f0fdf4' : '#fff' }]} testID={`rc-sim-row-${x.student_db_id}`}>
     <Text style={[rc.td, { flex: 2, fontWeight: '700' }]} numberOfLines={1}>{x.name}</Text>
+    <Text style={[rc.td, { width: 80, color: '#64748b' }]}>{x.reg_no}</Text>
     <View style={{ width: 190, flexDirection: 'row-reverse', alignItems: 'center', gap: 4 }}>
       <Badge text={x.before_ar} color={COLOR[x.before]} /><Ionicons name="arrow-back" size={13} color="#94a3b8" /><Badge text={x.after_ar} color={COLOR[x.after]} />
     </View>
