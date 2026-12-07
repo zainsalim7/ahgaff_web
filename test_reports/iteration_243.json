@@ -1,0 +1,28 @@
+{
+  "summary": "Tested both backend and frontend for overtime-letter duplicate detection by course overlap. Ran as admin for teacher حسن صالح (698e533beb4c6eb021c50302), who teaches in two departments, over 2026-10-24 → 2026-11-27. The local DB has no real overtime letters (23/ح/26 is not present), so every scenario used TEST letters that were created and then deleted. BACKEND (7 pytest tests + 1 legacy script, all passed): (1) a letter raised with teach_department_id=الشريعة stores course_ids and course names for its 2 courses in teachers_list; (2) /raised returns it with course_ids and courses; (3) a letter raised with teach_department_id=الدراسات (2 other courses, disjoint) returns 200 with tagged=0 and no prev_letter; (4) raising all courses with no flags returns 409 'سبق رفع'; (5) ignore_previous=true returns 200 with tagged=0 and no prev_letter; (6) tag_previous=true returns 200 with tagged=1 and prev_letter set; (7) in amend mode, the same department courses again return 409; (8) a legacy letter with course_ids/courses unset still counts: disjoint returns 409 and ignore_previous returns 200. FRONTEND: with all courses, the row badge and sheet badge both show '✉ سبق رفعه: م-173'. The dup box lists the prior letter's courses ('المقررات: الفقه الإسلامي، مقرر اختبار للحذف') and shows all three chips (raise-dup-exclude/tag/ignore). Choosing ignore and submitting created a draft, and the API confirmed it has no prev_letter. With dept=الدراسات (teach mode) plus the teacher, /raised returned م-173 but the UI correctly hid the row badge, the sheet badge, the raised-count chip and the dup box. A minor UI issue was found (see below).",
+  "backend_issues": {"critical": [], "minor": [
+    {"endpoint": "DELETE /api/letters/{lid}", "issue": "Deleting an overtime draft leaves an orphan overtime_letter_links row. It is harmless because letter_status skips missing letters, but it accumulates."}
+  ]},
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "report-teacher-workload raisedEff", "issue": "raisedEff keeps a letter when the teacher is not in rows (`!t ||`). With hide_empty ON and a teach-dept filter, the sheet had 0 rows but the chip still showed '1 أستاذاً سبق رفعهم عن فترة متداخلة' for a letter whose courses were disjoint. Suggested fix: drop entries whose teacher is not in rows.", "selector": "[data-testid=raise-letter-raised-count]", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_overtime_letter_dup_courses.py", "/app/backend/tests/overtime_dup_legacy_check.py", "/app/test_reports/pytest/overtime_dup_courses.xml"],
+  "action_items": [
+    "(Low) In raisedEff, filter out raised entries for teachers that are not in the current rows, so the count chip matches the sheet.",
+    "(Low, optional) When an overtime draft is deleted, also delete its overtime_letter_links row."
+  ],
+  "critical_code_review_comments": [
+    "RaiseLetterBar does not send the UI course filter (course_ids) to raise-letter, and RaiseIn has no course_ids. If the user narrows a teacher to specific courses, the letter and the dup check still use all of that teacher's courses. The teach_department_id path works. This is a possible gap if users rely on the course chips to raise 'other courses'.",
+    "The raise-letter 409 period_key check still blocks a second 'new' letter for the exact same filter scope, even when ignore_previous is set. This is by design (use amend), but users raising other courses must change the scope (teach dept) or use amend."
+  ],
+  "updated_files": ["/app/backend/tests/test_overtime_letter_dup_courses.py", "/app/backend/tests/overtime_dup_legacy_check.py"],
+  "success_rate": {"backend": "100%", "frontend": "100% (1 low-priority UI edge case)"},
+  "seed_data_creation": "None kept. TEST letters م-171..م-174 (and others created during pytest) were deleted by id, and their overtime_letter_links rows were removed. The DB now has 0 overtime letters, the same as before.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run: cd /app/backend && PYTHONPATH=tests python3 -m pytest tests/test_overtime_letter_dup_courses.py -p no:xdist (do not export REACT_APP_BACKEND_URL, or conftest needs vp_sig). Legacy check: set -a && . ./.env && set +a && python3 tests/overtime_dup_legacy_check.py. Teacher 698e533beb4c6eb021c50302 has courses in depts 698e500997fef774e66e93a8 (faculty 698e4f92...) and 698e501d97fef774e66e93a9 (faculty 698e4fb4...). Use hide_empty=false: he has 0 lectures in this period. UI: log in by putting token/user in localStorage. /report-teacher-workload?teacherId=..&teacherName=.. pre-fills the teacher. The teacher dropdown option needs page.mouse.down/up (onPressIn)."
+}

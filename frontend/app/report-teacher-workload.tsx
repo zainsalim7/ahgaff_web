@@ -241,7 +241,7 @@ export default function TeacherWorkloadReport() {
   }, [data, search, sort]);
   // الرفع السابق لمقررات مختلفة لا يُعد تكراراً (الخطابات الأقدم بلا قائمة مقررات تبقى ظاهرة)
   const raisedEff = useMemo(() => raised.map((r) => { const t: any = rows.find((x: any) => x.teacher_db_id === r.teacher_id); const mine = new Set((t?.courses || []).map((c: any) => c.course_id));
-    return { ...r, letters: r.letters.filter((l: any) => !l.course_ids?.length || !t || l.course_ids.some((c: string) => mine.has(c))) }; }).filter((r) => r.letters.length), [raised, rows]);
+    return { ...r, letters: !t ? [] : r.letters.filter((l: any) => !l.course_ids?.length || l.course_ids.some((c: string) => mine.has(c))) }; }).filter((r) => r.letters.length), [raised, rows]);
   const raisedMap = useMemo(() => Object.fromEntries(raisedEff.map((r) => [r.teacher_id, r.letters])), [raisedEff]);
 
   const deptName = (id: string) => allDepartments.find((d) => d.id === id)?.name || '';
