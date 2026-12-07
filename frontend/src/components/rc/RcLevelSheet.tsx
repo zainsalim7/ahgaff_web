@@ -85,7 +85,7 @@ export const RcLevelSheet = ({ departmentId, departmentName, level, semesterId, 
   const [imp, setImp] = useState(false);
   const [modal, setModal] = useState<'' | 'excl'>(''); const [q, setQ] = useState('');
   const nq = (x: string) => String(x || '').replace(/[إأآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').toLowerCase().trim();
-  const shown = !d ? [] : !q.trim() ? d.rows : d.rows.filter((r) => nq(r.name).includes(nq(q)) || String(r.reg_no || '').includes(q.trim()));
+  const shown = !d ? [] : !q.trim() ? d.rows : d.rows.filter((r) => nq(r.name).includes(nq(q)) || String(r.reg_no || '').toLowerCase().includes(q.trim().toLowerCase()));
   const params = { department_id: departmentId, level, semester_id: semesterId };
   const rp = { ...params, round };
   const load = useCallback(async () => {

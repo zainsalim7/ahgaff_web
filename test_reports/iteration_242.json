@@ -1,0 +1,26 @@
+{
+  "summary": "Frontend-only test of the Results Center level sheet search and the new رقم القيد column, run as admin on an isolated TEST_ dataset (rc_grace_seed.py: dept TEST_قسم الرأفة, level 3, four level students plus one guest). Level sheet, first round: the header is الرقم | الاسم | رقم القيد | ..., the group row spans 18 columns, the sub-header row spans 18 and each body row has 18 cells. rc-level-reg-{id} shows T9001-T9004. Search rc-level-search works. 'طالب ا' and 'طالب أ' both match TEST_طالب أ, so alef normalization works. 'T9003' gives 1 من 4, '900' gives 4 من 4, 'ج' gives 1, 'zzz' gives 0 من 4, and '  T9002  ' is trimmed and gives 1. Clearing the box brings back all 4 rows and hides the count. Filtered rows are numbered from 1. Second round: 3 rows, each with its reg no, and searching 'ج' gives 1 من 3. The التصفية tab had no students in the seed, so it shows the empty state and the search box is correctly hidden; search on التصفية with real rows was not tested. Still working: the r1 summary, the excluded-students note, and the Excel/PDF export buttons (the Excel download worked: 'كشف الدور الأول - TEST_قسم الرأفة م3.xlsx'). Summaries rows still show reg no. The Grace lab simulation rows now show reg no (T9001/T9003/T9002/T9004). One layout problem: the Grace lab simulation header has no column for the new reg no cell. Seed data was cleaned up by id.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "RcGraceLab simulation table header", "issue": "SimRow gained a reg no cell (width 80), but the header row (line ~84: الطالب flex2 | قبل ← بعد 190 | ...) has no matching header cell. The header columns are now offset from the data: 'قبل ← بعد' sits above the reg no column. Add <Text style={[rc.th,{width:80}]}>القيد</Text> after الطالب.", "selector": "[data-testid=rc-grace-result] header", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [],
+  "action_items": [
+    "RcGraceLab.tsx: add a header cell (width 80, 'القيد') to the simulation table header so the columns line up with the new reg no cell in SimRow.",
+    "Optional: the reg no match is case-sensitive (String(r.reg_no).includes(q.trim())). Lowercasing both sides would let 't9003' match T9003."
+  ],
+  "critical_code_review_comments": [
+    "RcLevelSheet: the search does not normalize هـ/ة on the reg side. That is fine. The name side applies nq to both sides.",
+    "The reg no column is not sticky, and the name cell is sticky at right:0, which was already the case before this change. The table scrolled very little in the test data, so sticky behaviour during a long horizontal scroll was not checked visually."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "N/A", "frontend": "95%"},
+  "seed_data_creation": "Ran backend/tests/rc_grace_seed.py create and then delete. Everything was removed by id and verified as 0 remaining.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Login is injected via localStorage token/user from POST /api/auth/login. Navigate directly to /results-center?department_id=..&level=3&semester_id=..&view=first|second|exc|sum. Seed: cd backend && set -a && . ./.env && set +a && python3 tests/rc_grace_seed.py create|delete. That seed has no exc students."
+}

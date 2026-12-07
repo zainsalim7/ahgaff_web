@@ -110,7 +110,7 @@ export const RcGraceLab = ({ departmentId, level, semesterId, statuses, statusAr
             ))}
           </View>
           <View style={[rc.tr, { backgroundColor: '#f8fafc' }]}>
-            <Text style={[rc.th, { flex: 2 }]}>الطالب</Text><Text style={[rc.th, { width: 190 }]}>قبل ← بعد</Text><Text style={[rc.th, { flex: 4 }]}>الرأفة المقترحة لكل مقرر</Text><Text style={[rc.th, { width: 50 }]}>المجموع</Text>
+            <Text style={[rc.th, { flex: 2 }]}>الطالب</Text><Text style={[rc.th, { width: 80 }]}>رقم القيد</Text><Text style={[rc.th, { width: 190 }]}>قبل ← بعد</Text><Text style={[rc.th, { flex: 4 }]}>الرأفة المقترحة لكل مقرر</Text><Text style={[rc.th, { width: 50 }]}>المجموع</Text>
           </View>
           {shown.length ? shown.map((x: any) => <SimRow key={x.student_db_id} x={x} ov={ov} setOv={(k, v) => { setOvAll({ ...ov, [k]: v }); setDirty(true); }} />)
             : <Text style={{ textAlign: 'center', color: '#94a3b8', padding: 20 }}>لا يوجد طلاب في النطاق</Text>}
