@@ -4,6 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import api from '../../services/api';
 import { ModalShell, downloadBlob } from '../results/resultsUi';
 import { Btn, Msg, Badge, rc, resultColor } from './rcUi';
+import { RcPriorEdit, RcPriorImport } from './RcLevelExtras';
 import { ScrollBox } from '../ScrollBox';
 import { RcApprovalBar } from './RcWorkflow';
 
@@ -101,7 +102,8 @@ const ImportModal = ({ params, onClose, onDone }: { params: any; onClose: () => 
 
 const ROUND_AR: Record<string, string> = { coursework: 'السعي', first: 'الدور الأول', second: 'الدور الثاني', exc: 'التصفية' };
 
-export const RcEntrySheet = ({ departmentId, departmentName, level, semesterId, perms, onBack, onWorkflow, onAbsence }: {
+export const RcEntrySheet = ({ departmentId, departmentName, level, semesterId, perms, onBack, onWorkflow, onAbsence, canPrior = false }: {
+  canPrior?: boolean;
   departmentId: string; departmentName: string; level: string; semesterId: string; perms: { cw: boolean; exams: boolean }; onBack: () => void;
   onWorkflow: () => void; onAbsence: () => void;
 }) => {
@@ -120,6 +122,11 @@ export const RcEntrySheet = ({ departmentId, departmentName, level, semesterId, 
     try { setD((await api.get('/rc/entry-sheet', { params })).data); } catch (e: any) { setErr(e?.response?.data?.detail || 'تعذر جلب الكشف'); }
   }, [departmentId, level, semesterId]);
   useEffect(() => { load(); }, [load]);
+  const [priors, setPriors] = useState<any[]>([]); const [pe, setPe] = useState<any>(null); const [pimp, setPimp] = useState(false);
+  const loadPriors = useCallback(() => { api.get('/rc/prior-results', { params }).then((x) => setPriors(x.data.items)).catch(() => {}); }, [departmentId, level, semesterId]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { loadPriors(); }, [loadPriors]);
+  const priorDone = () => { loadPriors(); setTick((x) => x + 1); };
+  const priorOf = (sid: string, c: any) => priors.find((p) => p.student_db_id === sid && (c.course_ids || []).includes(p.course_id));
   const refreshCourse = async (cid: string) => {
     const r = (await api.get(`/rc/entry-sheet/course/${cid}`)).data;
     setD((p) => p && ({ ...p, rows: p.rows.map((row) => (r.cells[row.student_db_id] ? { ...row, cells: { ...row.cells, [r.key]: r.cells[row.student_db_id] } } : row)) }));
@@ -158,6 +165,7 @@ export const RcEntrySheet = ({ departmentId, departmentName, level, semesterId, 
         <View style={{ flex: 1 }} />
         {(perms.cw || perms.exams) && <Btn icon="cloud-upload-outline" label="استيراد من Excel" color="#0f766e" onPress={() => setImp(true)} testID="rc-es-import-open-btn" />}
         <Btn icon="download-outline" label="تصدير Excel" color="#475569" outline onPress={exportX} testID="rc-es-export-btn" />
+        {canPrior && <Btn icon="time-outline" label="النتائج السابقة" color="#0f766e" outline onPress={() => setPimp(true)} testID="rc-prior-open-btn" />}
       </View>
       <RcApprovalBar tab="entry" departmentId={departmentId} level={level} semesterId={semesterId} tick={tick} onChanged={() => { load(); onWorkflow(); }} onExport={exportRound} onAbsence={onAbsence} />
       {!!d && (
@@ -208,7 +216,14 @@ export const RcEntrySheet = ({ departmentId, departmentName, level, semesterId, 
                       </td>
                       {courses.map((c, ci) => {
                         const cell = r.cells[c.key];
-                        if (!cell) return <td key={c.key} colSpan={5} title="غير مسجّل في هذا المقرر" style={{ ...T.c, background: '#f1f5f9', borderLeft: '2px solid #e0e7ff' }} />;
+                        if (!cell) {
+                          const pr = !r.guest ? priorOf(r.student_db_id, c) : null; const can = canPrior && !r.guest;
+                          return <td key={c.key} colSpan={5} title={pr ? `نتيجة سابقة · ${pr.note || ''}` : 'غير مسجّل في هذا المقرر'} data-testid={`rc-es-prior-${r.student_db_id}-${c.key}`}
+                            onClick={can ? () => setPe({ student_db_id: r.student_db_id, name: r.name, course_id: pr?.course_id || c.course_ids[0], course: c.name, cur: pr }) : undefined}
+                            style={{ ...T.c, background: pr ? '#ecfdf5' : '#f1f5f9', borderLeft: '2px solid #e0e7ff', cursor: can ? 'pointer' : undefined }}>
+                            {pr ? <span style={{ color: '#047857', fontWeight: 800 }}>س · سعي {pr.coursework} + امتحان {pr.exam} = {pr.total}</span>
+                              : can ? <span style={{ color: '#0f766e', fontSize: 11, fontWeight: 700, opacity: 0.75 }}>+ سابق</span> : null}</td>;
+                        }
                         return (
                           <React.Fragment key={c.key}>
                             {FIELDS.map((f, fi) => <td key={f} style={T.c}><MarkInput cell={cell} sid={r.student_db_id} f={f} can={canF(f)} id={`e-${i}-${ci * 4 + fi}`} onSave={save} /></td>)}
@@ -226,6 +241,8 @@ export const RcEntrySheet = ({ departmentId, departmentName, level, semesterId, 
           </ScrollBox>
         </View>
       )}
+      {pimp && <RcPriorImport params={params} onClose={() => setPimp(false)} onDone={priorDone} />}
+      {!!pe && <RcPriorEdit params={params} ctx={pe} onClose={() => setPe(null)} onDone={priorDone} />}
       {imp && <ImportModal params={params} onClose={() => setImp(false)} onDone={() => { load(); setTick((x) => x + 1); }} />}
     </View>
   );

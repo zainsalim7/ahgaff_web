@@ -43,8 +43,7 @@ def layout(d: dict):
         m += [(3, k + j, 3, k + j, s) for j, s in enumerate(["مجموع النقاط المرجحة", "مجموع الوحدات الدراسية", avg])]
     body = []
     for i, r in enumerate(d["rows"], 1):
-        r1 = (r.get("r1") or {}).get("label")
-        line = [i, f'{r["name"]} ({r1} — رسوب {r["r1"]["pct"]}% من الساعات)' if r1 else r["name"], r["reg_no"]]
+        line = [i, r["name"], r["reg_no"]]
         for c in r["cells"]:
             c = c or {}
             line += [_n(c.get("points")), c.get("letter") or "", _n(c.get("weighted"))]

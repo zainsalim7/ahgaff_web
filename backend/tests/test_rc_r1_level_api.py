@@ -51,7 +51,7 @@ def test_existing_fields_unchanged(env):
     assert states["G"] == ["second", "blocked", "pass", "pass"]
     assert states["F"] == ["second", "pass", "pending", "pass"]
     lab = {k: v["sem"]["label"] for k, v in rows.items()}
-    assert lab == {"A": "دور ثانٍ", "B": "دور ثانٍ", "C": "دور ثانٍ", "D": None, "E": "دور ثانٍ", "F": "غير مكتمل", "G": "فصل"}
+    assert lab == {"A": "فصل", "B": "إعادة", "C": "دور ثانٍ", "D": None, "E": "إعادة", "F": "غير مكتمل", "G": "فصل"}  # الحالة في المعدل الفصلي
     assert rows["D"]["sem"]["gpa"] == 3.5 and rows["D"]["cum"]["gpa"] == 3.5 and rows["D"]["cum"]["label"] is None
     assert rows["A"]["cum"]["label"] == "دور ثانٍ"
 
@@ -76,8 +76,7 @@ def test_export(env, fmt):
         return
     wb = openpyxl.load_workbook(io.BytesIO(r.content))
     vals = [str(c.value) for row in wb.active.iter_rows() for c in row if c.value]
-    assert "TEST_R1_B (إعادة — رسوب 60.0% من الساعات)" in vals, [v for v in vals if "TEST_R1" in v]
-    assert "TEST_R1_A (فصل — رسوب 80.0% من الساعات)" in vals
+    assert "TEST_R1_B" in vals and "إعادة" in vals and "فصل" in vals, [v for v in vals if "TEST_R1" in v]  # الحالة في عمود المعدل الفصلي
     assert "TEST_R1_C" in vals and "TEST_R1_D" in vals  # unflagged keep plain name
 
 

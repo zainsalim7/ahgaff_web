@@ -975,9 +975,10 @@ async def _level_sheet(db, user: dict, department_id: str, level: int, semester_
                 inr.add(r["student_db_id"])
             p["cells"][i] = _lcell(r, u, rnd)
     idx = {s["course"]["id"]: i for i, s in enumerate(sheets)}
+    nm = [(s["course"]["name"] or "").strip() for s in sheets]
     async for pr in db.rc_prior_results.find({"department_id": department_id, "level": level, "semester_id": semester_id}):
         i, p = idx.get(pr["course_id"]), per.get(pr["student_db_id"])
-        if i is None or not p or p["cells"][i] is not None:
+        if i is None or not p or any(p["cells"][j] is not None for j in range(len(sheets)) if nm[j] == nm[i]):
             continue  # مقرر مستثنى/محذوف أو الطالب صار مسجّلاً فيه — تُتجاهل النتيجة السابقة
         c = _prior_cell(prior_total(pr), _units(sheets[i]["credits"]), pr.get("note", ""))
         p["cells"][i] = c
@@ -1003,7 +1004,8 @@ async def _level_sheet(db, user: dict, department_id: str, level: int, semester_
         prev["gpa"] = round(prev["points"] / prev["units"], 2) if prev["units"] else None
         cu = round(prev["units"] + units, 2)
         cpts = round(prev["points"] + spts, 2) if spts is not None else None
-        rows.append({**p, "sem": {"points": spts, "units": units, "gpa": round(spts / units, 2) if spts is not None and units else None, "label": label},
+        slabel = (p["r1"] or {}).get("label") or label if label else None  # الحالة في المعدل الفصلي: فصل/إعادة/دور… وإن نجح تظهر درجاته
+        rows.append({**p, "sem": {"points": spts, "units": units, "gpa": round(spts / units, 2) if spts is not None and units else None, "label": slabel},
                      "prev": prev, "cum": {"points": cpts, "units": cu, "gpa": round(cpts / cu, 2) if cpts is not None and cu else None, "label": label}})
     rows.sort(key=lambda x: x["name"])
     r1c = {k: sum(1 for x in rows if (x.get("r1") or {}).get("decision") == k) for k in R1_AR}

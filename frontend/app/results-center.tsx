@@ -135,7 +135,7 @@ export default function ResultsCenterPage() {
         {levelView && tab === 'sum' ? <RcSummaries departmentId={f.department_id} level={f.level} semesterId={f.semester_id} onChanged={bump} />
         : levelView && tab === 'elig' ? <RcEligibility departmentId={f.department_id} level={f.level} semesterId={f.semester_id} onChanged={bump} onOpenFull={openAbsence} />
         : levelView && tab === 'entry' ? <RcEntrySheet departmentId={f.department_id} departmentName={departments.find((d) => d.id === f.department_id)?.name || ''} level={f.level}
-          semesterId={f.semester_id} perms={perms} onBack={toList} onAbsence={() => setTab('elig')} onWorkflow={bump} />
+          semesterId={f.semester_id} perms={perms} canPrior={hasPermission('rc_approve')} onBack={toList} onAbsence={() => setTab('elig')} onWorkflow={bump} />
         : levelView && tab === 'final' ? <RcApprovalBar tab="final" facultyId={departments.find((d) => d.id === f.department_id)?.faculty_id} departmentId={f.department_id} level={f.level} semesterId={f.semester_id} tick={wfTick} onChanged={bump}
           onPublish={canApprove ? () => setPubCtx({ department_id: f.department_id, level: f.level, semester_id: f.semester_id }) : undefined} />
         : levelView ? <RcLevelSheet key={tab} tick={wfTick} round={tab as any} departmentId={f.department_id} departmentName={departments.find((d) => d.id === f.department_id)?.name || ''} level={f.level}

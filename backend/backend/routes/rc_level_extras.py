@@ -111,8 +111,8 @@ async def put_prior(data: dict = Body(...), current_user: dict = Depends(get_cur
     i = next((k for k, c in enumerate(d["courses"]) if c["id"] == cid), None)
     if i is None:
         raise HTTPException(status_code=400, detail="المقرر ليس ضمن كشف المستوى (أو مستثنى)")
-    cell = studs[sid]["cells"][i]
-    if cell and not cell.get("prior"):
+    same = [k for k, c in enumerate(d["courses"]) if c["name"].strip() == d["courses"][i]["name"].strip()]
+    if any(studs[sid]["cells"][k] and not studs[sid]["cells"][k].get("prior") for k in same):
         raise HTTPException(status_code=400, detail="الطالب مسجّل في هذا المقرر هذا الفصل — النتيجة السابقة للمقرر غير المسجّل فيه فقط")
     vals, err = await _check(db, cid, data.get("coursework"), data.get("exam"))
     if err:
@@ -164,7 +164,7 @@ async def import_prior(file: UploadFile = File(...), department_id: str = Form(.
             it.update(status="rejected", reason="ليس من طلاب هذا المستوى")
         elif i is None:
             it.update(status="rejected", reason="المقرر غير موجود في كشف المستوى (أو مستثنى)")
-        elif st["cells"][i] and not st["cells"][i].get("prior"):
+        elif any(st["cells"][k] and not st["cells"][k].get("prior") for k, x in enumerate(d["courses"]) if x["name"].strip() == d["courses"][i]["name"].strip()):
             it.update(status="rejected", reason="مسجّل في المقرر هذا الفصل")
         elif (reg, i) in seen:
             it.update(status="rejected", reason="مكرر في الملف")
@@ -205,7 +205,8 @@ async def auto_prior(data: dict = Body(...), current_user: dict = Depends(get_cu
     want: dict = {}
     for sid, row in studs.items():
         for i, c in enumerate(d["courses"]):
-            if (row["cells"][i] is None or row["cells"][i].get("prior")) and c["id"] in cur:
+            same = [k for k, x in enumerate(d["courses"]) if x["name"].strip() == c["name"].strip()]
+            if c["id"] in cur and same[0] == i and all(row["cells"][k] is None or row["cells"][k].get("prior") for k in same):
                 for k in _ckeys(cur[c["id"]]):
                     want.setdefault(k, set()).add((sid, c["id"]))
     pub = {b["grade_import_id"] async for b in db.result_batches.find({"grade_import_id": {"$exists": True, "$ne": None}, "draft": {"$ne": True}, "undone": {"$ne": True}}, {"grade_import_id": 1})}
@@ -325,7 +326,8 @@ async def prior_template(department_id: str, level: int, semester_id: str, curre
     await _guard(db, current_user, department_id, level, semester_id, edit=False)
     d, studs = await _ctx(db, current_user, department_id, level, semester_id)
     body = [[r["reg_no"], r["name"], c["name"], "", "", ""] for r in sorted(studs.values(), key=lambda x: x["name"])
-            for i, c in enumerate(d["courses"]) if r["cells"][i] is None]
+            for i, c in enumerate(d["courses"]) if all(r["cells"][k] is None for k, x in enumerate(d["courses"]) if x["name"].strip() == c["name"].strip())
+            and next(k for k, x in enumerate(d["courses"]) if x["name"].strip() == c["name"].strip()) == i]
     return _xlsx("النتائج السابقة — المقررات غير المسجّل فيها", ["رقم القيد", "المقرر", "السعي", "الامتحان", "ملاحظة (الفصل السابق)", "الاسم (للمرجع فقط)"],
                  [[b[0], b[2], b[3], b[4], b[5], b[1]] for b in body], "rc_prior_results.xlsx")
 

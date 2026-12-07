@@ -5,7 +5,7 @@ import api from '../../services/api';
 import { ModalShell, downloadBlob } from '../results/resultsUi';
 import { Btn, Msg, Badge, rc } from './rcUi';
 import { ScrollBox } from '../ScrollBox';
-import { RcExcludedCourses, RcPriorEdit, RcPriorImport } from './RcLevelExtras';
+import { RcExcludedCourses } from './RcLevelExtras';
 
 type Cell = { points: number | null; letter: string | null; weighted: number | null; state: 'pass' | 'second' | 'pending' | 'blocked' | 'exc' | 'failed'; grace?: boolean; prior?: boolean; prior_total?: number; prior_note?: string } | null;
 type Tot = { points: number | null; units: number; gpa: number | null; label?: string | null; source?: string };
@@ -83,18 +83,14 @@ export const RcLevelSheet = ({ departmentId, departmentName, level, semesterId, 
   const [d, setD] = useState<Data | null>(null);
   const [err, setErr] = useState('');
   const [imp, setImp] = useState(false);
-  const [modal, setModal] = useState<'' | 'excl' | 'prior'>(''); const [pe, setPe] = useState<any>(null); const [priors, setPriors] = useState<any[]>([]);
+  const [modal, setModal] = useState<'' | 'excl'>('');
   const params = { department_id: departmentId, level, semester_id: semesterId };
   const rp = { ...params, round };
   const load = useCallback(async () => {
     setD(null); setErr(''); try { setD((await api.get('/rc/level-sheet', { params: rp })).data); } catch (e: any) { setErr(e?.response?.data?.detail || 'تعذر جلب الكشف'); }
   }, [departmentId, level, semesterId, round]);
   useEffect(() => { load(); }, [load, tick]);
-  const loadPriors = useCallback(() => { if (canImport) api.get('/rc/prior-results', { params }).then((x) => setPriors(x.data.items)).catch(() => {}); }, [departmentId, level, semesterId, canImport]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { loadPriors(); }, [loadPriors, tick]);
-  const reload = () => { load(); loadPriors(); };
-  const openPrior = (r: Row, j: number) => { const c = d!.courses[j]; setPe({ student_db_id: r.student_db_id, name: r.name, course_id: c.id, course: c.name,
-    cur: priors.find((p) => p.student_db_id === r.student_db_id && p.course_id === c.id) }); };
+  const reload = load;
   const exportX = async (fmt: 'xlsx' | 'pdf') => {
     try { downloadBlob((await api.get('/rc/level-sheet/export', { params: { ...rp, fmt }, responseType: 'blob' })).data, `كشف ${ROUND_AR[round]} - ${departmentName.trim()} م${level}.${fmt}`); } catch { setErr('فشل التصدير'); }
   };
@@ -105,7 +101,6 @@ export const RcLevelSheet = ({ departmentId, departmentName, level, semesterId, 
         <Text style={{ fontSize: 18, fontWeight: '800', color: '#1a2540' }}>كشف نتيجة {ROUND_AR[round]}{departmentName.trim() ? ` · ${departmentName.trim()}` : ''} · المستوى {level}</Text>
         <View style={{ flex: 1 }} />
         {canImport && round === 'first' && <Btn icon="cloud-upload-outline" label="رفع التراكمي السابق" color="#0f766e" onPress={() => setImp(true)} testID="rc-prev-open-btn" />}
-        {canImport && round === 'first' && <Btn icon="time-outline" label="النتائج السابقة" color="#0f766e" outline onPress={() => setModal('prior')} testID="rc-prior-open-btn" />}
         {canImport && round === 'first' && <Btn icon="remove-circle-outline" label="المقررات المستثناة" color="#b91c1c" outline onPress={() => setModal('excl')} testID="rc-excl-open-btn" />}
         <Btn icon="download-outline" label="تصدير النتيجة Excel" color="#475569" outline onPress={() => exportX('xlsx')} testID="rc-level-export-btn" />
         <Btn icon="document-outline" label="تصدير النتيجة PDF" color="#b91c1c" outline onPress={() => exportX('pdf')} testID="rc-level-export-pdf-btn" />
@@ -139,14 +134,14 @@ export const RcLevelSheet = ({ departmentId, departmentName, level, semesterId, 
                 {d.rows.map((r, i) => (
                   <tr key={r.student_db_id} style={{ background: i % 2 ? '#fbfcfe' : '#fff' }} data-testid={`rc-level-row-${r.student_db_id}`}>
                     <td style={{ ...T.c, color: '#94a3b8' }}>{i + 1}</td>
-                    <td style={{ ...T.c, textAlign: 'right', fontWeight: 700, whiteSpace: 'nowrap', position: 'sticky', right: 0, background: i % 2 ? '#fbfcfe' : '#fff', zIndex: 1 }}>{r.name}{(r as any).r1?.label && <span title={`رسب في ${(r as any).r1.failed_units} من ${(r as any).r1.units} ساعة (${(r as any).r1.pct}%) بعد الدور الأول`} style={{ marginInlineStart: 6, padding: '1px 7px', borderRadius: 8, fontSize: 11, fontWeight: 800, color: '#fff', background: (r as any).r1.decision === 'dismiss' ? '#b71c1c' : '#e65100' }} data-testid={`rc-level-r1-${r.student_db_id}`}>{(r as any).r1.label} · {(r as any).r1.pct}%</span>}</td>
+                    <td style={{ ...T.c, textAlign: 'right', fontWeight: 700, whiteSpace: 'nowrap', position: 'sticky', right: 0, background: i % 2 ? '#fbfcfe' : '#fff', zIndex: 1 }}>{r.name}</td>
                     {r.cells.map((c, j) => (
                       <React.Fragment key={j}>
                         <td style={{ ...T.c, color: '#c2410c', fontWeight: 800 }}>{!c || c.state === 'pending' ? '' : n(c.points)}</td>
-                        <td style={{ ...T.c, fontWeight: 800, color: c && c.state !== 'pass' ? '#c62828' : '#1a2540', cursor: canImport && round === 'first' && (!c || c.prior) ? 'pointer' : undefined, background: c?.prior ? '#ecfdf5' : undefined }}
+                        <td style={{ ...T.c, fontWeight: 800, color: c && c.state !== 'pass' ? '#c62828' : '#1a2540', background: c?.prior ? '#ecfdf5' : undefined }}
                           title={c?.prior ? `نتيجة سابقة: ${c.prior_total}${c.prior_note ? ` · ${c.prior_note}` : ''}` : c?.grace ? 'بدرجات رأفة' : !c ? 'غير مسجّل في المقرر هذا الفصل' : undefined}
-                          onClick={canImport && round === 'first' && (!c || c.prior) ? () => openPrior(r, j) : undefined} data-testid={`rc-level-cell-${r.student_db_id}-${j}`}>
-                          {c?.letter || (!c && canImport && round === 'first' ? <span style={{ color: '#0f766e', fontSize: 11, fontWeight: 700, opacity: 0.75 }}>+ سابق</span> : '')}{c?.grace ? <sup style={{ color: '#3730a3', fontSize: 9 }}> ر</sup> : null}{c?.prior ? <sup style={{ color: '#047857', fontSize: 9 }}> س</sup> : null}</td>
+                          data-testid={`rc-level-cell-${r.student_db_id}-${j}`}>
+                          {c?.letter || ''}{c?.grace ? <sup style={{ color: '#3730a3', fontSize: 9 }}> ر</sup> : null}{c?.prior ? <sup style={{ color: '#047857', fontSize: 9 }}> س</sup> : null}</td>
                         <td style={T.c}>{!c || c.state === 'pending' ? '' : n(c.weighted)}</td>
                       </React.Fragment>
                     ))}
@@ -166,8 +161,7 @@ export const RcLevelSheet = ({ departmentId, departmentName, level, semesterId, 
       <Text style={{ fontSize: 11.5, color: '#64748b', textAlign: 'right' }}>المعدل بالنقاط = المجموع ÷ 20 · أ ≥ 4.5 · ب ≥ 4 · ج ≥ 3.25 · د ≥ 2.5 · هـ أقل · {round === 'first' ? 'يظهر هنا المؤهلون للدور الأول (بالغياب والسعي). خانة المقرر تُظهر التقدير فقط («هـ» لغير الناجح)، والقرار (دور ثان · فصل · إعادة) يظهر في عمود النتيجة آخر الكشف.' : round === 'second' ? 'يظهر هنا من له مقرر في الدور الثاني فقط، مع نقاط مقرراته الناجحة من الدور الأول ونتيجة الدور الثاني. خانة المقرر تُظهر التقدير فقط («هـ» لغير الناجح)، والقرار (تصفية · راسب · فصل · إعادة) يظهر في عمود النتيجة آخر الكشف.' : 'يظهر هنا من له مقرر في دور التصفية فقط.'} التراكمي السابق من الملف المرفوع، وإلا من الفصول المعتمدة في النظام. «س» = نتيجة سابقة لمقرر غير مسجّل فيه هذا الفصل (تُحسب في الساعات والمعدل).</Text>
       {imp && <PrevImport params={params} onClose={() => setImp(false)} onDone={load} />}
       {modal === 'excl' && <RcExcludedCourses params={params} onClose={() => setModal('')} onDone={reload} />}
-      {modal === 'prior' && <RcPriorImport params={params} onClose={() => setModal('')} onDone={reload} />}
-      {!!pe && <RcPriorEdit params={params} ctx={pe} onClose={() => setPe(null)} onDone={reload} />}
+
     </View>
   );
 };
