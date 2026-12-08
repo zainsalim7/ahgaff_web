@@ -11,7 +11,7 @@ type Cell = { points: number | null; letter: string | null; weighted: number | n
 type Tot = { points: number | null; units: number; gpa: number | null; label?: string | null; source?: string };
 type Row = { student_db_id: string; name: string; reg_no: string; cells: Cell[]; sem: Tot; prev: Tot; cum: Tot };
 type R1 = { failed_units: number; units: number; pct: number; decision: 'repeat' | 'dismiss' | null; label: string | null } | null;
-type Data = { blank_as_zero?: boolean; pending_courses?: string[]; zero_cells?: number; r1_counts?: { repeat: number; dismiss: number }; r1_rule?: { repeat_pct: number; dismiss_pct: number }; courses: { id: string; name: string; credits: any }[]; rows: Row[]; missing_credits: string[]; excluded?: { name: string; reg_no: string; level: any; courses: string[] }[] };
+type Data = { blank_as_zero?: boolean; pending_courses?: string[]; unmarked_zero_courses?: string[]; zero_cells?: number; r1_counts?: { repeat: number; dismiss: number }; r1_rule?: { repeat_pct: number; dismiss_pct: number }; courses: { id: string; name: string; credits: any }[]; rows: Row[]; missing_credits: string[]; excluded?: { name: string; reg_no: string; level: any; courses: string[] }[] };
 
 const T: Record<string, any> = {
   table: { borderCollapse: 'separate', borderSpacing: 0, direction: 'rtl', fontFamily: 'inherit', minWidth: '100%' },
@@ -114,7 +114,8 @@ export const RcLevelSheet = ({ departmentId, departmentName, level, semesterId, 
         قرار ما بعد الدور الأول (بنسبة الساعات الراسبة شاملة المحروم بالغياب): أكثر من {d.r1_rule.repeat_pct}% = إعادة · أكثر من {d.r1_rule.dismiss_pct}% = فصل —
         <Text style={{ fontWeight: '800', color: '#e65100' }}> إعادة: {d.r1_counts?.repeat || 0}</Text> · <Text style={{ fontWeight: '800', color: '#b71c1c' }}>فصل: {d.r1_counts?.dismiss || 0}</Text></Text>}
       {!!(d as any)?.excluded_courses?.length && <Text style={{ color: '#b91c1c', textAlign: 'right', marginBottom: 8, fontSize: 12.5, fontWeight: '700' }} testID="rc-level-excl-note">المقررات المستثناة من هذه النتيجة: {(d as any).excluded_courses.join('، ')}</Text>}
-      {!!d?.pending_courses?.length && <Text style={{ color: '#c62828', textAlign: 'right', marginBottom: 8, fontSize: 12.5, fontWeight: '700' }} testID="rc-level-pending-note">«غير مكتمل» بسبب مقررات لم تُرصد درجاتها{d.blank_as_zero ? ' لأي طالب' : ''}: {d.pending_courses.join('، ')}{d.blank_as_zero ? '' : ' — يمكن تفعيل «احتساب غير المرصود صفراً» من إعدادات اللائحة'}</Text>}
+      {!!d?.pending_courses?.length && <Text style={{ color: '#c62828', textAlign: 'right', marginBottom: 8, fontSize: 12.5, fontWeight: '700' }} testID="rc-level-pending-note">«غير مكتمل» بسبب خانات لم تُرصد في: {d.pending_courses.join('، ')}{d.blank_as_zero ? ' — لطلاب لم تُرصد لهم أي درجة في هذا الدور' : ' — يمكن تفعيل «احتساب غير المرصود صفراً» من إعدادات اللائحة'}</Text>}
+      {!!d?.unmarked_zero_courses?.length && <Text style={{ color: '#b45309', textAlign: 'right', marginBottom: 8, fontSize: 12.5, fontWeight: '700' }} testID="rc-level-unmarked-note">تنبيه: مقررات لم يُرصد امتحانها لأي طالب واحتُسبت صفراً للجميع — تأكد أنها ليست مكررة أو بانتظار الرصد: {d.unmarked_zero_courses.join('، ')}</Text>}
       {!!d?.zero_cells && <Text style={{ color: '#475569', textAlign: 'right', marginBottom: 8, fontSize: 12.5 }} testID="rc-level-zero-note">خانات لم تُرصد واحتُسبت صفراً (علامة «ص»): {d.zero_cells}</Text>}
       {!!d?.missing_credits.length && <Text style={{ color: '#ef6c00', textAlign: 'right', marginBottom: 8 }} testID="rc-level-credits-warn">مقررات بلا وحدات دراسية مسجلة (تُحسب 0): {d.missing_credits.join('، ')}</Text>}
       {!!d?.rows.length && <View style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 8, marginBottom: 8 }}>

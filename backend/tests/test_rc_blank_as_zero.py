@@ -44,7 +44,7 @@ def test_off_by_default(env):
 def test_on_blank_counts_zero(env):
     assert toggle(env, True)["blank_as_zero"] is True
     d, rows = sheet(env)
-    assert d["blank_as_zero"] is True and d["zero_cells"] == 1 and d["pending_courses"] == []
+    assert d["blank_as_zero"] is True and d["zero_cells"] == 1 and d["pending_courses"] == [] and d["unmarked_zero_courses"] == []
     c = rows["F"]["cells"][2]
     assert c["state"] == "second" and c["zero"] is True
     assert rows["F"]["sem"]["label"] == "دور ثانٍ" and rows["F"]["r1"]["pct"] == 50
@@ -53,13 +53,27 @@ def test_on_blank_counts_zero(env):
     assert "F" in r2
 
 
-def test_ungraded_course_stays_incomplete(env):
+def test_ungraded_course_zero_with_warning(env):
     cid = env["cids"][2]
     saved = list(SD.db.rc_marks.find({"course_id": cid}))
     SD.db.rc_marks.update_many({"course_id": cid}, {"$set": {"first_exam": None}})
     try:
         d, rows = sheet(env)
-        assert len(d["pending_courses"]) == 1 and rows["D"]["sem"]["label"] == "غير مكتمل" and d["zero_cells"] == 0
+        assert d["unmarked_zero_courses"] == ["TEST_R1_C3"] and d["pending_courses"] == []
+        assert rows["D"]["sem"]["label"] == "دور ثانٍ" and rows["D"]["cells"][2]["zero"] is True
+    finally:
+        for m in saved:
+            SD.db.rc_marks.update_one({"_id": m["_id"]}, {"$set": {"first_exam": m.get("first_exam")}})
+
+
+def test_student_without_any_exam_stays_incomplete(env):
+    q = {"student_db_id": env["studs"]["D"], "course_id": {"$in": env["cids"]}}
+    saved = list(SD.db.rc_marks.find(q))
+    SD.db.rc_marks.update_many(q, {"$set": {"first_exam": None}})
+    try:
+        d, rows = sheet(env)
+        assert rows["D"]["sem"]["label"] == "غير مكتمل" and all(c["state"] == "pending" for c in rows["D"]["cells"])
+        assert len(d["pending_courses"]) == 4 and rows["F"]["sem"]["label"] == "دور ثانٍ"
     finally:
         for m in saved:
             SD.db.rc_marks.update_one({"_id": m["_id"]}, {"$set": {"first_exam": m.get("first_exam")}})

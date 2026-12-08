@@ -916,7 +916,7 @@ PEND_FIELD = {"بانتظار السعي": "coursework", "بانتظار الد�
 
 
 def _zeroed(r: dict, cfg: dict, has: dict, u: float, rnd: str):
-    """خانة فارغة في مقرر مرصود لغيره = صفر (في كشف المستوى فقط) — يعيد الصف محسوباً أو None إن لم يتغير"""
+    """has: ما رُصد للطالب في أي مقرر — خانته الفارغة في بقية المقررات = صفر (في كشف المستوى فقط) · يعيد الصف محسوباً أو None إن لم يتغير"""
     m = {**{k: r.get(k) for k in E.FIELDS}, "grace": r.get("grace")}
     att = {**(r.get("att") or {}), "eligibility_override": r.get("att_override")}
     x = r
@@ -978,12 +978,17 @@ async def _level_sheet(db, user: dict, department_id: str, level: int, semester_
     inr: set = set()
     cfg1 = sheets[0]["settings"] if sheets else E.DEFAULTS
     bz = bool(cfg1.get("blank_as_zero"))
+    marked: dict = {}  # لكل طالب: الخانات التي رُصدت له في أي مقرر
+    for s in sheets if bz else []:
+        for r in s["rows"]:
+            m = marked.setdefault(r["student_db_id"], {})
+            for k in E.FIELDS:
+                m[k] = m.get(k) or r.get(k) is not None
     for i, s in enumerate(sheets):
         try:
             u = float(s["credits"] or 0)
         except (TypeError, ValueError):
             u = 0.0
-        has = {k: any(r.get(k) is not None for r in s["rows"]) for k in E.FIELDS} if bz else {}
         for r in s["rows"]:
             if str(r.get("st_level") or "") != str(level) or (r.get("st_department_id") and r["st_department_id"] != department_id):
                 o = others.setdefault(r["student_db_id"], {"name": r["name"], "reg_no": r["reg_no"], "level": r.get("st_level"), "courses": []})
@@ -991,6 +996,7 @@ async def _level_sheet(db, user: dict, department_id: str, level: int, semester_
                 continue
             p = per.setdefault(r["student_db_id"], {"student_db_id": r["student_db_id"], "name": r["name"], "reg_no": r["reg_no"], "cells": [None] * len(sheets),
                                                     "_c1": [], "_in1": False})
+            has = marked.get(r["student_db_id"]) or {}
             z1 = _zeroed(r, s["settings"], has, u, "first") if bz else None
             zr = _zeroed(r, s["settings"], has, u, rnd) if bz else None
             p["_c1"].append({**_lcell(z1, u, "first"), "zero": True} if z1 else _lcell(r, u, "first"))
@@ -1037,7 +1043,9 @@ async def _level_sheet(db, user: dict, department_id: str, level: int, semester_
     r1c = {k: sum(1 for x in rows if (x.get("r1") or {}).get("decision") == k) for k in R1_AR}
     pend = [c["name"] for i, c in enumerate(courses) if any((x["cells"][i] or {}).get("state") == "pending" for x in rows)]
     zeros = sum(1 for x in rows for c in x["cells"] if c and c.get("zero"))
-    return {"courses": courses, "rows": rows, "blank_as_zero": bz, "pending_courses": pend, "zero_cells": zeros, "r1_counts": r1c, "r1_rule": {"repeat_pct": cfg1["r1_repeat_pct"], "dismiss_pct": cfg1["r1_dismiss_pct"]}, "excluded": sorted(others.values(), key=lambda x: x["name"]), "excluded_courses": sorted(excl_names), "missing_credits": [c["name"] for c in courses if not c["credits"]]}
+    allz = [c["name"] for i, c in enumerate(courses) if any((x["cells"][i] or {}).get("zero") for x in rows)
+            and not any(r.get("first_exam") is not None for r in sheets[i]["rows"])]
+    return {"courses": courses, "rows": rows, "blank_as_zero": bz, "pending_courses": pend, "zero_cells": zeros, "unmarked_zero_courses": allz, "r1_counts": r1c, "r1_rule": {"repeat_pct": cfg1["r1_repeat_pct"], "dismiss_pct": cfg1["r1_dismiss_pct"]}, "excluded": sorted(others.values(), key=lambda x: x["name"]), "excluded_courses": sorted(excl_names), "missing_credits": [c["name"] for c in courses if not c["credits"]]}
 
 
 @router.get("/rc/level-sheet")

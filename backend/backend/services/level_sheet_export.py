@@ -16,9 +16,9 @@ def excl_note(d: dict) -> str:
     ex = d.get("excluded_courses") or []
     notes = [f"ملاحظة: المقررات المستثناة من هذه النتيجة (لا تُحسب في الساعات ولا المعدل): {'، '.join(ex)}"] if ex else []
     if d.get("zero_cells"):
-        notes.append(f"الخانات غير المرصودة في مقررات مرصودة لبقية الطلاب احتُسبت صفراً: {d['zero_cells']} خانة")
-    if d.get("pending_courses"):
-        notes.append(f"«غير مكتمل» بسبب مقررات لم تُرصد بعد: {'، '.join(d['pending_courses'])}")
+        notes.append(f"الخانات غير المرصودة احتُسبت صفراً: {d['zero_cells']} خانة")
+    if d.get("unmarked_zero_courses"):
+        notes.append(f"مقررات لم يُرصد امتحانها لأي طالب واحتُسبت صفراً: {'، '.join(d['unmarked_zero_courses'])}")
     return " · ".join(notes)
 
 
