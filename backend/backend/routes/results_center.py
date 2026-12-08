@@ -326,6 +326,7 @@ async def _build(db, course: dict) -> dict:
             "st_level": st.get("level"), "st_department_id": str(st.get("department_id") or ""),
             **{k: m.get(k) for k in E.FIELDS},
             "att": {k: att.get(k) for k in ("pct_unexcused", "pct_excused", "pct_total", "status", "status_ar", "exceeded_unexcused", "exceeded_excused", "exceeded_total", "outcome", "outcome_ar")},
+            **({"att_override": True} if att.get("eligibility_override") else {}),
             "decisions": decs.get(sid) or {}, **r, "stage_label": STAGE_AR.get(r["stage"], ""),
         })
     rows.sort(key=lambda x: x["name"])

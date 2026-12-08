@@ -60,7 +60,8 @@ def compute(m: dict, cfg: dict, att: dict, decs: dict) -> dict:
     cw_ok = _num(cw) is not None and cw >= cw_need
     att_status = (att or {}).get("status", "excellent")
     outcome = (att or {}).get("outcome") or "first"
-    att_ok = att_status not in ATT_BLOCK and outcome == "first"
+    # استثناء الأهلية (دور أول) يغلب حالة الحضور (مرشح/محروم) — وإلا يبقى الحكم بالحضور كما هو
+    att_ok = outcome == "first" and (bool((att or {}).get("eligibility_override")) or att_status not in ATT_BLOCK)
     blocked = outcome in ("repeat", "dismiss")
     reasons = []
     if cw is None:

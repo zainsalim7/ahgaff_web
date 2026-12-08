@@ -33,7 +33,8 @@ def _cell(row: dict, sheet: dict) -> dict:
             "hard": {f: bool(stage_block(f, sheet["sheet"]) or (f == "coursework" and locked)) for f in ORDER},
             "in": {"first": bool(row.get("eligible")), "second": bool(row.get("in_second")), "exc": bool(row.get("in_exc"))},
             "t": {"first": row.get("total1"), "second": row.get("final2"), "exc": row.get("final3")},
-            "_sim": {"att": {"status": (row.get("att") or {}).get("status"), "outcome": (row.get("att") or {}).get("outcome")}, "dec": row.get("decisions") or {}, "locked": locked}}
+            "_sim": {"att": {"status": (row.get("att") or {}).get("status"), "outcome": (row.get("att") or {}).get("outcome"),
+                         "eligibility_override": row.get("att_override")}, "dec": row.get("decisions") or {}, "locked": locked}}
 
 
 async def _grid(db, user: dict, department_id: str, level: int, semester_id: str) -> dict:
