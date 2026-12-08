@@ -80,6 +80,17 @@ export const RcSettingsModal = ({ facultyId, facultyName, canEdit, onClose, onSa
               <TextInput style={rc.input} value={String(v[n.k])} editable={canEdit && isOn(n.k)} onChangeText={(x) => setV({ ...v, [n.k]: x })} testID={`rc-set-${n.k}`} />
             </View>
           ))}
+          <View style={[rc.tr, { borderBottomWidth: 1, opacity: isOn('blank_as_zero') ? 1 : 0.6 }]}>
+            <View style={{ flex: 1 }}>
+              <Text style={[rc.td, { fontWeight: '700' }]}>احتساب غير المرصود صفراً في كشف المستوى</Text>
+              <Text style={{ fontSize: 11.5, color: '#64748b', textAlign: 'right' }}>خانة الطالب الفارغة في مقرر مرصود لبقية الطلاب تُحسب صفراً وتصدر حالته، بعلامة «ص». المقرر الذي لم تُرصد له أي درجة يبقى «غير مكتمل». لا يغيّر الدرجات المحفوظة ولا البيان المعتمد.</Text>
+            </View>
+            {scoped && canEdit && <Toggle on={keys.includes('blank_as_zero')} onPress={() => flip('blank_as_zero')} testID="rc-set-custom-blank_as_zero" />}
+            <TouchableOpacity disabled={!(canEdit && isOn('blank_as_zero'))} onPress={() => setV({ ...v, blank_as_zero: !v.blank_as_zero })} testID="rc-set-blank_as_zero"
+              style={{ paddingHorizontal: 14, paddingVertical: 6, borderRadius: 8, backgroundColor: v.blank_as_zero ? '#2e7d32' : '#e2e8f0' }}>
+              <Text style={{ fontWeight: '800', fontSize: 12.5, color: v.blank_as_zero ? '#fff' : '#475569' }}>{v.blank_as_zero ? 'مفعّل' : 'مطفأ'}</Text>
+            </TouchableOpacity>
+          </View>
           <Text style={[rc.td, { marginVertical: 8, color: '#1565c0', fontWeight: '700' }]} testID="rc-set-final-max">الامتحان النهائي: {100 - Number(v.coursework_max || 0)} · المجموع 100</Text>
           <View style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 8, marginTop: 8, marginBottom: 4 }}>
             <Text style={rc.th}>سلّم التقديرات (الحد الأدنى من 100)</Text>

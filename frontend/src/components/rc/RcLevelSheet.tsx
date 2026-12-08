@@ -7,11 +7,11 @@ import { Btn, Msg, Badge, rc } from './rcUi';
 import { ScrollBox } from '../ScrollBox';
 import { RcExcludedCourses } from './RcLevelExtras';
 
-type Cell = { points: number | null; letter: string | null; weighted: number | null; state: 'pass' | 'second' | 'pending' | 'blocked' | 'exc' | 'failed'; grace?: boolean; prior?: boolean; prior_total?: number; prior_note?: string } | null;
+type Cell = { points: number | null; letter: string | null; weighted: number | null; state: 'pass' | 'second' | 'pending' | 'blocked' | 'exc' | 'failed'; grace?: boolean; zero?: boolean; prior?: boolean; prior_total?: number; prior_note?: string } | null;
 type Tot = { points: number | null; units: number; gpa: number | null; label?: string | null; source?: string };
 type Row = { student_db_id: string; name: string; reg_no: string; cells: Cell[]; sem: Tot; prev: Tot; cum: Tot };
 type R1 = { failed_units: number; units: number; pct: number; decision: 'repeat' | 'dismiss' | null; label: string | null } | null;
-type Data = { r1_counts?: { repeat: number; dismiss: number }; r1_rule?: { repeat_pct: number; dismiss_pct: number }; courses: { id: string; name: string; credits: any }[]; rows: Row[]; missing_credits: string[]; excluded?: { name: string; reg_no: string; level: any; courses: string[] }[] };
+type Data = { blank_as_zero?: boolean; pending_courses?: string[]; zero_cells?: number; r1_counts?: { repeat: number; dismiss: number }; r1_rule?: { repeat_pct: number; dismiss_pct: number }; courses: { id: string; name: string; credits: any }[]; rows: Row[]; missing_credits: string[]; excluded?: { name: string; reg_no: string; level: any; courses: string[] }[] };
 
 const T: Record<string, any> = {
   table: { borderCollapse: 'separate', borderSpacing: 0, direction: 'rtl', fontFamily: 'inherit', minWidth: '100%' },
@@ -114,6 +114,8 @@ export const RcLevelSheet = ({ departmentId, departmentName, level, semesterId, 
         قرار ما بعد الدور الأول (بنسبة الساعات الراسبة شاملة المحروم بالغياب): أكثر من {d.r1_rule.repeat_pct}% = إعادة · أكثر من {d.r1_rule.dismiss_pct}% = فصل —
         <Text style={{ fontWeight: '800', color: '#e65100' }}> إعادة: {d.r1_counts?.repeat || 0}</Text> · <Text style={{ fontWeight: '800', color: '#b71c1c' }}>فصل: {d.r1_counts?.dismiss || 0}</Text></Text>}
       {!!(d as any)?.excluded_courses?.length && <Text style={{ color: '#b91c1c', textAlign: 'right', marginBottom: 8, fontSize: 12.5, fontWeight: '700' }} testID="rc-level-excl-note">المقررات المستثناة من هذه النتيجة: {(d as any).excluded_courses.join('، ')}</Text>}
+      {!!d?.pending_courses?.length && <Text style={{ color: '#c62828', textAlign: 'right', marginBottom: 8, fontSize: 12.5, fontWeight: '700' }} testID="rc-level-pending-note">«غير مكتمل» بسبب مقررات لم تُرصد درجاتها{d.blank_as_zero ? ' لأي طالب' : ''}: {d.pending_courses.join('، ')}{d.blank_as_zero ? '' : ' — يمكن تفعيل «احتساب غير المرصود صفراً» من إعدادات اللائحة'}</Text>}
+      {!!d?.zero_cells && <Text style={{ color: '#475569', textAlign: 'right', marginBottom: 8, fontSize: 12.5 }} testID="rc-level-zero-note">خانات لم تُرصد واحتُسبت صفراً (علامة «ص»): {d.zero_cells}</Text>}
       {!!d?.missing_credits.length && <Text style={{ color: '#ef6c00', textAlign: 'right', marginBottom: 8 }} testID="rc-level-credits-warn">مقررات بلا وحدات دراسية مسجلة (تُحسب 0): {d.missing_credits.join('، ')}</Text>}
       {!!d?.rows.length && <View style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 8, marginBottom: 8 }}>
         <TextInput value={q} onChangeText={setQ} placeholder="بحث باسم الطالب أو رقم القيد" style={[rc.input, { width: 280, textAlign: 'right' }]} testID="rc-level-search" />
@@ -147,9 +149,9 @@ export const RcLevelSheet = ({ departmentId, departmentName, level, semesterId, 
                       <React.Fragment key={j}>
                         <td style={{ ...T.c, color: '#c2410c', fontWeight: 800 }}>{!c || c.state === 'pending' ? '' : n(c.points)}</td>
                         <td style={{ ...T.c, fontWeight: 800, color: c && c.state !== 'pass' ? '#c62828' : '#1a2540', background: c?.prior ? '#ecfdf5' : undefined }}
-                          title={c?.prior ? `نتيجة سابقة: ${c.prior_total}${c.prior_note ? ` · ${c.prior_note}` : ''}` : c?.grace ? 'بدرجات رأفة' : !c ? 'غير مسجّل في المقرر هذا الفصل' : undefined}
+                          title={c?.prior ? `نتيجة سابقة: ${c.prior_total}${c.prior_note ? ` · ${c.prior_note}` : ''}` : c?.zero ? 'لم تُرصد — احتُسبت صفراً' : c?.grace ? 'بدرجات رأفة' : !c ? 'غير مسجّل في المقرر هذا الفصل' : undefined}
                           data-testid={`rc-level-cell-${r.student_db_id}-${j}`}>
-                          {c?.letter || ''}{c?.grace ? <sup style={{ color: '#3730a3', fontSize: 9 }}> ر</sup> : null}{c?.prior ? <sup style={{ color: '#047857', fontSize: 9 }}> س</sup> : null}</td>
+                          {c?.letter || ''}{c?.grace ? <sup style={{ color: '#3730a3', fontSize: 9 }}> ر</sup> : null}{c?.prior ? <sup style={{ color: '#047857', fontSize: 9 }}> س</sup> : null}{c?.zero ? <sup style={{ color: '#64748b', fontSize: 9 }}> ص</sup> : null}</td>
                         <td style={T.c}>{!c || c.state === 'pending' ? '' : n(c.weighted)}</td>
                       </React.Fragment>
                     ))}

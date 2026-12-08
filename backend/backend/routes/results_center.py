@@ -63,7 +63,7 @@ async def _course_faculty(db, course: dict) -> Optional[str]:
 
 
 NUM_KEYS = ("coursework_max", "coursework_pass_pct", "exam_pass_pct", "pass_mark", "second_cap", "exceptional_cap", "r1_repeat_pct", "r1_dismiss_pct")
-SET_KEYS = (*NUM_KEYS, "grade_scale")
+SET_KEYS = (*NUM_KEYS, "grade_scale", "blank_as_zero")
 
 
 def _scope_id(dep: str, level) -> str:
@@ -103,6 +103,8 @@ def _validate(data: dict, base: dict) -> dict:
     except (KeyError, TypeError, ValueError):
         raise HTTPException(status_code=400, detail="سلم التقديرات غير صحيح")
     cfg["grade_scale"] = scale
+    bz = data.get("blank_as_zero")
+    cfg["blank_as_zero"] = bool(base.get("blank_as_zero") if bz is None else bz)
     return cfg
 
 
@@ -910,6 +912,23 @@ def _lcell(r: dict, u: float, rnd: str) -> dict:
 
 
 R1_AR = {"repeat": "إعادة", "dismiss": "فصل"}
+PEND_FIELD = {"بانتظار السعي": "coursework", "بانتظار الدور الأول": "first_exam", "بانتظار الدور الثاني": "second_exam", "بانتظار الدور الاستثنائي": "exceptional_exam"}
+
+
+def _zeroed(r: dict, cfg: dict, has: dict, u: float, rnd: str):
+    """خانة فارغة في مقرر مرصود لغيره = صفر (في كشف المستوى فقط) — يعيد الصف محسوباً أو None إن لم يتغير"""
+    m = {**{k: r.get(k) for k in E.FIELDS}, "grace": r.get("grace")}
+    att = {**(r.get("att") or {}), "eligibility_override": r.get("att_override")}
+    x = r
+    for _ in E.FIELDS:
+        if _lcell(x, u, rnd)["state"] != "pending":
+            break
+        k = PEND_FIELD.get(x.get("result"))
+        if not k or not has.get("first_exam" if k == "coursework" else k):
+            break
+        m[k] = 0
+        x = {**r, **E.compute(m, cfg, att, r.get("decisions") or {})}
+    return None if x is r else x
 
 
 def prior_total(pr: dict) -> float:
@@ -958,11 +977,13 @@ async def _level_sheet(db, user: dict, department_id: str, level: int, semester_
     others: dict = {}
     inr: set = set()
     cfg1 = sheets[0]["settings"] if sheets else E.DEFAULTS
+    bz = bool(cfg1.get("blank_as_zero"))
     for i, s in enumerate(sheets):
         try:
             u = float(s["credits"] or 0)
         except (TypeError, ValueError):
             u = 0.0
+        has = {k: any(r.get(k) is not None for r in s["rows"]) for k in E.FIELDS} if bz else {}
         for r in s["rows"]:
             if str(r.get("st_level") or "") != str(level) or (r.get("st_department_id") and r["st_department_id"] != department_id):
                 o = others.setdefault(r["student_db_id"], {"name": r["name"], "reg_no": r["reg_no"], "level": r.get("st_level"), "courses": []})
@@ -970,11 +991,13 @@ async def _level_sheet(db, user: dict, department_id: str, level: int, semester_
                 continue
             p = per.setdefault(r["student_db_id"], {"student_db_id": r["student_db_id"], "name": r["name"], "reg_no": r["reg_no"], "cells": [None] * len(sheets),
                                                     "_c1": [], "_in1": False})
-            p["_c1"].append(_lcell(r, u, "first"))
+            z1 = _zeroed(r, s["settings"], has, u, "first") if bz else None
+            zr = _zeroed(r, s["settings"], has, u, rnd) if bz else None
+            p["_c1"].append({**_lcell(z1, u, "first"), "zero": True} if z1 else _lcell(r, u, "first"))
             p["_in1"] = p["_in1"] or bool(r.get("eligible"))
-            if r[{"first": "eligible", "second": "in_second", "exc": "in_exc"}[rnd]]:
+            if (zr or r)[{"first": "eligible", "second": "in_second", "exc": "in_exc"}[rnd]]:
                 inr.add(r["student_db_id"])
-            p["cells"][i] = _lcell(r, u, rnd)
+            p["cells"][i] = {**_lcell(zr, u, rnd), "zero": True} if zr else _lcell(r, u, rnd)
     idx = {s["course"]["id"]: i for i, s in enumerate(sheets)}
     from .rc_level_entry import _norm
     nm = [_norm(s["course"]["name"]) for s in sheets]
@@ -1012,7 +1035,9 @@ async def _level_sheet(db, user: dict, department_id: str, level: int, semester_
                      "prev": prev, "cum": {"points": cpts, "units": cu, "gpa": round(cpts / cu, 2) if cpts is not None and cu else None, "label": slabel}})
     rows.sort(key=lambda x: x["name"])
     r1c = {k: sum(1 for x in rows if (x.get("r1") or {}).get("decision") == k) for k in R1_AR}
-    return {"courses": courses, "rows": rows, "r1_counts": r1c, "r1_rule": {"repeat_pct": cfg1["r1_repeat_pct"], "dismiss_pct": cfg1["r1_dismiss_pct"]}, "excluded": sorted(others.values(), key=lambda x: x["name"]), "excluded_courses": sorted(excl_names), "missing_credits": [c["name"] for c in courses if not c["credits"]]}
+    pend = [c["name"] for i, c in enumerate(courses) if any((x["cells"][i] or {}).get("state") == "pending" for x in rows)]
+    zeros = sum(1 for x in rows for c in x["cells"] if c and c.get("zero"))
+    return {"courses": courses, "rows": rows, "blank_as_zero": bz, "pending_courses": pend, "zero_cells": zeros, "r1_counts": r1c, "r1_rule": {"repeat_pct": cfg1["r1_repeat_pct"], "dismiss_pct": cfg1["r1_dismiss_pct"]}, "excluded": sorted(others.values(), key=lambda x: x["name"]), "excluded_courses": sorted(excl_names), "missing_credits": [c["name"] for c in courses if not c["credits"]]}
 
 
 @router.get("/rc/level-sheet")

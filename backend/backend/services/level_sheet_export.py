@@ -14,7 +14,12 @@ ROUND_AR = {"first": "الدور الأول", "second": "الدور الثاني
 
 def excl_note(d: dict) -> str:
     ex = d.get("excluded_courses") or []
-    return f"ملاحظة: المقررات المستثناة من هذه النتيجة (لا تُحسب في الساعات ولا المعدل): {'، '.join(ex)}" if ex else ""
+    notes = [f"ملاحظة: المقررات المستثناة من هذه النتيجة (لا تُحسب في الساعات ولا المعدل): {'، '.join(ex)}"] if ex else []
+    if d.get("zero_cells"):
+        notes.append(f"الخانات غير المرصودة في مقررات مرصودة لبقية الطلاب احتُسبت صفراً: {d['zero_cells']} خانة")
+    if d.get("pending_courses"):
+        notes.append(f"«غير مكتمل» بسبب مقررات لم تُرصد بعد: {'، '.join(d['pending_courses'])}")
+    return " · ".join(notes)
 
 
 def title_of(level: int, dept: str, rnd: str = "first") -> str:

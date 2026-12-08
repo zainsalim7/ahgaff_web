@@ -5,7 +5,7 @@ ABSENT = "غ"
 DEFAULT_SCALE = [{"min": 90, "label": "ممتاز"}, {"min": 80, "label": "جيد جداً"}, {"min": 65, "label": "جيد"},
                  {"min": 50, "label": "مقبول"}, {"min": 0, "label": "راسب"}]
 DEFAULTS = {"coursework_max": 40, "coursework_pass_pct": 40, "exam_pass_pct": 50, "pass_mark": 50, "second_cap": 50, "exceptional_cap": 50, "second_full_deduct_pct": 10,
-            "r1_repeat_pct": 50, "r1_dismiss_pct": 75, "grade_scale": DEFAULT_SCALE}
+            "r1_repeat_pct": 50, "r1_dismiss_pct": 75, "blank_as_zero": False, "grade_scale": DEFAULT_SCALE}
 FIELDS = {"coursework": "السعي", "first_exam": "الدور الأول", "second_exam": "الدور الثاني", "exceptional_exam": "الدور الاستثنائي"}
 ATT_BLOCK = ("candidate", "deprived")
 
