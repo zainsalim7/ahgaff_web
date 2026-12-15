@@ -508,3 +508,13 @@
   - الإدارة: `GET /results/blocks`، `PUT /results/blocks/settings` (تفعيل، أشهر، رسالة مع `{n}`)، `POST /results/blocks/exempt`. الواجهة: زر «حجب متأخرات التغذية» في صفحة النتائج (`ResultBlocksPanel`)، مع تنبيه تأخر المزامنة فوق 36 ساعة.
   - الاختبار: `tests/test_result_blocks.py` (المزامنة اختُبرت باستدعاء الدالة مباشرة لأن `RESULT_BLOCKS_SECRET` لم يُضبط بعد؛ عبر HTTP اختُبر الرفض فقط).
   - 2026-12-15: ضُبط `RESULT_BLOCKS_SECRET` واختُبرت المزامنة كاملة عبر HTTP (حجب، رفض الفارغة، رفع الحجب). المتبقي: تنفيذ الجزء الخاص بنظام الوافدين عندهم، والنشر.
+- 2026-12-15 (إعادة بناء حجب النتائج — يلغي وصف البند السابق حيث تعارض):
+  - صفحة جديدة `/result-blocks` «حجب النتائج» (تبويب في شريط مركز النتائج `ResultsNav`)؛ أُزيل زر النافذة من صفحة النتائج. المكوّنات: `ResultBlocksPanel` و`ResultBlocksSettings`.
+  - المزامنة: `POST /api/internal/result-blocks/sync` بجسم `{reason, students:[{student_id (رقم القيد), arrears_months, arrears_amount?}], confirm_empty?}` — كل الوافدين مع أشهر المتأخرات، استبدال كامل. قرار الحجب هنا: `arrears_months >= months`.
+  - سجل واحد لكل طالب في `result_blocks`: `in_feed`, `arrears_months`, `manual` (حجب الإدارة), `lifted` (رفع الإدارة، يصمد أمام المزامنة). `result_block_exempt` لم يعد مستخدماً.
+  - `POST /results/blocks/action {action: block|lift|auto, student_db_ids}` فردي وجماعي بلا سبب إلزامي؛ حجب طالب محجوب من الوافدين لا يكرره بل يعلّمه «مطلوب من الإدارة أيضاً»؛ رفع الحجب عن طالب من الموقع فقط يخرجه من القائمة.
+  - `GET /results/blocks` بفلاتر (q, state, source, status الحالة الأكاديمية, months_min) وترقيم؛ `GET /results/blocks/search` للبحث وإضافة طالب.
+  - الإعدادات: `enabled`, `sync_enabled` (إيقاف/تشغيل المزامنة يدوياً؛ المزامنة الموقوفة ترد `applied:false`), `months`, `message`, `manual_message`.
+  - المفتاح: `POST /results/blocks/key/rotate` (مدير النظام فقط) يولّد مفتاحاً يُعرض مرة واحدة وتُحفظ بصمته؛ يحل محل `RESULT_BLOCKS_SECRET` الذي يبقى مستخدماً ما لم يُولَّد مفتاح من الموقع.
+  - وثيقة مطوّر الوافدين: `/app/memory/WAFIDEEN_SYNC_SPEC.md`.
+  - الاختبار: `tests/test_result_blocks.py` (9) عبر HTTP كاملة + تجربة الواجهة (بحث، حجب، رفع جماعي). لم تُجرَّب من الواجهة: توليد المفتاح، الفلاتر، حفظ الإعدادات.

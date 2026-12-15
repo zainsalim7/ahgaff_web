@@ -1,11 +1,9 @@
-# Result blocks (feeding arrears): internal sync (replace list, empty guard, unmatched), student endpoints paused, toggle, manual exemption
-import asyncio
+# Result blocks: feed sync with arrears months (replace, guards, pause), threshold decision, manual block/lift/auto (bulk), filters, key rotation
 import os
 import sys
 
 import pytest
 import requests
-from motor.motor_asyncio import AsyncIOMotorClient
 from pymongo import MongoClient
 
 
@@ -16,15 +14,12 @@ def _env(path, key):
 
 
 API = (os.environ.get("REACT_APP_BACKEND_URL") or _env("/app/frontend/.env", "REACT_APP_BACKEND_URL")).rstrip("/") + "/api"
-MONGO, DBN = _env("/app/backend/.env", "MONGO_URL"), _env("/app/backend/.env", "DB_NAME")
-mdb = MongoClient(MONGO)[DBN]
+mdb = MongoClient(_env("/app/backend/.env", "MONGO_URL"))[_env("/app/backend/.env", "DB_NAME")]
 sys.path.insert(0, os.path.dirname(__file__))
-sys.path.insert(0, "/app/backend/backend")
-from fastapi import HTTPException  # noqa: E402
-from routes import deps, result_blocks as RB  # noqa: E402
-
 REG, REG2 = "1001", "234"
-MSG = "نتيجتك محجوبة لوجود متأخرات تغذية تزيد عن 3 أشهر — يرجى مراجعة إدارة شؤون الوافدين"
+MSG = "نتيجتك محجوبة لوجود متأخرات تغذية (3 أشهر فأكثر) — يرجى مراجعة إدارة شؤون الوافدين"
+MAN = "نتيجتك محجوبة — يرجى مراجعة الإدارة"
+BASE = {"enabled": True, "sync_enabled": True, "months": 3, "message": MSG.replace("3", "{n}"), "manual_message": MAN}
 
 
 def login(u, p):
@@ -33,88 +28,144 @@ def login(u, p):
     return {"Authorization": f"Bearer {r.json()['access_token']}"}
 
 
-def sync(body):
-    async def go():
-        deps.set_database(AsyncIOMotorClient(MONGO)[DBN])
-        return await RB.internal_sync(body)
-    return asyncio.run(go())
-
-
 @pytest.fixture(scope="module")
 def env():
     saved = mdb.result_block_settings.find_one({"_id": "feeding_arrears"})
     sids = [str(mdb.students.find_one({"student_id": r})["_id"]) for r in (REG, REG2)]
-    yield {"admin": login("admin", "admin123"), "stu": login(REG, "test1234"), "sid": sids[0]}
+    admin = login("admin", "admin123")
+    mdb.result_block_settings.delete_one({"_id": "feeding_arrears"})
+    r = requests.post(f"{API}/results/blocks/key/rotate", headers=admin, timeout=30)
+    assert r.status_code == 200, r.text
+    yield {"admin": admin, "stu": login(REG, "test1234"), "sid": sids[0], "sid2": sids[1], "key": {"Authorization": f"Bearer {r.json()['key']}"}}
     mdb.result_blocks.delete_many({"student_db_id": {"$in": sids}})
-    mdb.result_block_exempt.delete_many({"_id": {"$in": sids}})
-    mdb.result_block_syncs.delete_many({"unmatched": "TEST_NO_SUCH"})
+    mdb.result_block_syncs.delete_many({"$or": [{"unmatched": "TEST_NO_SUCH"}, {"received": {"$lte": 2}}]})
     mdb.result_block_settings.delete_one({"_id": "feeding_arrears"})
     if saved:
         mdb.result_block_settings.insert_one(saved)
 
 
+def sync(env, students, **kw):
+    return requests.post(f"{API}/internal/result-blocks/sync", headers=env["key"], json={"reason": "feeding_arrears", "students": students, **kw}, timeout=30)
+
+
+def feed(*pairs):
+    return [{"student_id": r, "arrears_months": m} for r, m in pairs]
+
+
 def me(env):
-    a = requests.get(f"{API}/students/me/results", headers=env["stu"], timeout=30).json()
-    b = requests.get(f"{API}/students/me/grades", headers=env["stu"], timeout=30).json()
-    return a, b
+    return (requests.get(f"{API}/students/me/results", headers=env["stu"], timeout=30).json(),
+            requests.get(f"{API}/students/me/grades", headers=env["stu"], timeout=30).json())
 
 
-def test_internal_requires_secret():
-    r = requests.post(f"{API}/internal/result-blocks/sync", json={"reason": "feeding_arrears", "student_ids": [REG]}, headers={"Authorization": "Bearer wrong"}, timeout=30)
-    assert r.status_code in (401, 503)
-    assert requests.post(f"{API}/internal/result-blocks/sync", json={}, timeout=30).status_code in (401, 503)
+def act(env, action, ids, h=None):
+    return requests.post(f"{API}/results/blocks/action", headers=h or env["admin"], json={"action": action, "student_db_ids": ids}, timeout=30)
 
 
-def test_sync_blocks_student(env):
-    a, b = me(env)
-    assert not a.get("paused") and not b.get("paused")
-    out = sync({"reason": "feeding_arrears", "student_ids": [REG, REG2, "TEST_NO_SUCH", REG]})
-    assert out["blocked"] == 2 and out["unmatched"] == ["TEST_NO_SUCH"] and out["months"] == 3
+def lst(env, **params):
+    r = requests.get(f"{API}/results/blocks", headers=env["admin"], params=params, timeout=30)
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def item(env, sid=None, **params):
+    return next((i for i in lst(env, limit=500, **params)["items"] if i["student_db_id"] == (sid or env["sid"])), None)
+
+
+def test_key_required(env):
+    body = {"reason": "feeding_arrears", "students": feed((REG, 5))}
+    assert requests.post(f"{API}/internal/result-blocks/sync", json=body, headers={"Authorization": "Bearer wrong"}, timeout=30).status_code == 401
+    assert requests.post(f"{API}/internal/result-blocks/sync", json=body, timeout=30).status_code == 401
+    assert requests.get(f"{API}/internal/result-blocks/config", headers=env["key"], timeout=30).json()["months"] == 3
+    assert requests.post(f"{API}/results/blocks/key/rotate", headers=env["stu"], timeout=30).status_code == 403
+    assert lst(env)["key"]["source"] == "site"
+
+
+def test_threshold_decides(env):
+    assert not me(env)[0].get("paused")
+    r = sync(env, feed((REG, 2), (REG2, 0), ("TEST_NO_SUCH", 9)))
+    assert r.status_code == 200, r.text
+    assert {k: r.json()[k] for k in ("applied", "matched", "over_limit", "unmatched")} == {"applied": True, "matched": 2, "over_limit": 0, "unmatched": ["TEST_NO_SUCH"]}
+    assert not me(env)[0].get("paused") and item(env)["state"] == "clear" and item(env)["arrears_months"] == 2
+    sync(env, feed((REG, 3), (REG2, 0)))
     a, b = me(env)
     assert a == {"levels": [], "paused": True, "message": MSG} and b == {"semesters": [], "paused": True, "message": MSG}
+    assert item(env)["state"] == "arrears" and item(env)["blocked"] is True
+    requests.put(f"{API}/results/blocks/settings", headers=env["admin"], json={**BASE, "months": 4}, timeout=30)
+    assert not me(env)[0].get("paused")
+    requests.put(f"{API}/results/blocks/settings", headers=env["admin"], json=BASE, timeout=30)
+    assert me(env)[0].get("paused") is True
 
 
 def test_guards(env):
-    for body in ({"reason": "feeding_arrears", "student_ids": []}, {"reason": "feeding_arrears", "student_ids": ["TEST_NO_SUCH"]},
-                 {"reason": "x", "student_ids": [REG]}, {"reason": "feeding_arrears"}):
-        with pytest.raises(HTTPException) as e:
-            sync(body)
-        assert e.value.status_code == 400
+    for students, kw in (([], {}), (feed(("TEST_NO_SUCH", 3)), {}), ([{"student_id": REG}], {}), ([{"student_id": REG, "arrears_months": -1}], {}), ("x", {})):
+        assert sync(env, students, **kw).status_code == 400
+    assert requests.post(f"{API}/internal/result-blocks/sync", headers=env["key"], json={"reason": "x", "students": feed((REG, 3))}, timeout=30).status_code == 400
     assert me(env)[0].get("paused") is True
 
 
-def test_admin_list_and_toggle(env):
-    d = requests.get(f"{API}/results/blocks", headers=env["admin"], timeout=30).json()
-    it = next(i for i in d["items"] if i["student_db_id"] == env["sid"])
-    assert it["in_list"] and not it["exempt"] and d["blocked_now"] >= 2 and d["last_sync"]["unmatched"] == ["TEST_NO_SUCH"] and d["stale"] is False
-    r = requests.put(f"{API}/results/blocks/settings", headers=env["admin"], json={"enabled": False, "months": 3, "message": d["message"]}, timeout=30)
-    assert r.status_code == 200, r.text
+def test_lift_survives_sync_then_auto(env):
+    r = act(env, "lift", [env["sid"]])
+    assert r.status_code == 200 and r.json()["done"] == 1
     assert not me(env)[0].get("paused")
-    r = requests.put(f"{API}/results/blocks/settings", headers=env["admin"], json={"enabled": True, "months": 4, "message": "محجوب {n}"}, timeout=30)
-    assert r.status_code == 200
-    assert me(env)[1]["message"] == "محجوب 4"
-    assert requests.get(f"{API}/results/blocks", headers=env["stu"], timeout=30).status_code == 403
-    assert requests.put(f"{API}/results/blocks/settings", headers=env["stu"], json={}, timeout=30).status_code == 403
+    sync(env, feed((REG, 6), (REG2, 0)))
+    assert not me(env)[0].get("paused") and item(env)["lifted"] is True and item(env, state="lifted")
+    act(env, "auto", [env["sid"]])
+    assert me(env)[0].get("paused") is True and item(env)["arrears_months"] == 6
 
 
-def test_exempt_survives_sync(env):
-    assert requests.post(f"{API}/results/blocks/exempt", headers=env["admin"], json={"student_db_id": env["sid"], "exempt": True}, timeout=30).status_code == 400
-    r = requests.post(f"{API}/results/blocks/exempt", headers=env["admin"], json={"student_db_id": env["sid"], "exempt": True, "note": "TEST"}, timeout=30)
-    assert r.status_code == 200, r.text
-    assert not me(env)[0].get("paused")
-    sync({"reason": "feeding_arrears", "student_ids": [REG, REG2]})
-    assert not me(env)[0].get("paused")
-    requests.post(f"{API}/results/blocks/exempt", headers=env["admin"], json={"student_db_id": env["sid"], "exempt": False}, timeout=30)
-    assert me(env)[0].get("paused") is True
+def test_manual_block_no_duplicate_and_bulk(env):
+    r = act(env, "block", [env["sid"], env["sid2"]])
+    assert r.status_code == 200 and r.json()["done"] == 2 and r.json()["already_from_feed"] == 1 and "مطلوب من الإدارة" in r.json()["message"]
+    assert mdb.result_blocks.count_documents({"student_db_id": env["sid"]}) == 1
+    it = item(env)
+    assert it["manual"] and it["in_feed"] and it["state"] == "manual" and me(env)[0]["message"] == MAN
+    assert item(env, env["sid2"], source="manual")["blocked"] is True
+    r = act(env, "lift", [env["sid"], env["sid2"]])
+    assert r.json()["done"] == 2 and not me(env)[0].get("paused")
+    mdb.result_blocks.update_one({"student_db_id": env["sid2"]}, {"$set": {"in_feed": False}})
+    act(env, "block", [env["sid2"]])
+    act(env, "lift", [env["sid2"]])
+    assert item(env, env["sid2"]) is None  # من الموقع فقط: يخرج من القائمة بعد الرفع
+    mdb.result_blocks.update_one({"student_db_id": env["sid2"]}, {"$set": {"in_feed": True}})
+    act(env, "auto", [env["sid"], env["sid2"]])
+    assert item(env, env["sid2"])["state"] == "clear" and me(env)[0].get("paused") is True
+    assert act(env, "block", [env["sid"]], env["stu"]).status_code == 403 and act(env, "x", [env["sid"]]).status_code == 400 and act(env, "block", []).status_code == 400
 
 
-def test_replace_lifts_and_stale(env):
-    sync({"reason": "feeding_arrears", "student_ids": [REG2]})
-    assert not me(env)[0].get("paused") and not me(env)[1].get("paused")
+def test_filters_and_search(env):
+    assert item(env, state="blocked") and item(env, months_min=6) and not item(env, months_min=7) and item(env, source="feed") and not item(env, source="manual")
+    st = item(env)["status"]
+    assert item(env, status=st) and not item(env, status="__none__") and item(env, q=REG) and st in lst(env)["statuses"]
+    r = requests.get(f"{API}/results/blocks/search", headers=env["admin"], params={"q": REG}, timeout=30).json()
+    assert any(i["student_db_id"] == env["sid"] and i["blocked"] for i in r["items"])
+    assert requests.get(f"{API}/results/blocks/search", headers=env["stu"], params={"q": REG}, timeout=30).status_code == 403
+
+
+def test_sync_pause_and_disable(env):
+    requests.put(f"{API}/results/blocks/settings", headers=env["admin"], json={**BASE, "sync_enabled": False}, timeout=30)
+    r = sync(env, feed((REG, 0), (REG2, 0)))
+    assert r.status_code == 200 and r.json()["applied"] is False
+    assert me(env)[0].get("paused") is True and item(env)["arrears_months"] == 6
+    requests.put(f"{API}/results/blocks/settings", headers=env["admin"], json={**BASE, "enabled": False}, timeout=30)
+    assert not me(env)[0].get("paused") and lst(env)["counts"]["blocked"] == 0
+    requests.put(f"{API}/results/blocks/settings", headers=env["admin"], json=BASE, timeout=30)
+    assert requests.put(f"{API}/results/blocks/settings", headers=env["stu"], json=BASE, timeout=30).status_code == 403
+
+
+def test_replace_stale_and_clear(env):
+    sync(env, feed((REG2, 1)))
+    assert not me(env)[0].get("paused") and item(env) is None and item(env, env["sid2"])["arrears_months"] == 1
     from datetime import datetime, timedelta, timezone
     mdb.result_block_settings.update_one({"_id": "feeding_arrears"}, {"$set": {"last_sync.at": datetime.now(timezone.utc) - timedelta(hours=40)}})
-    assert requests.get(f"{API}/results/blocks", headers=env["admin"], timeout=30).json()["stale"] is True
-    out = sync({"reason": "feeding_arrears", "student_ids": [], "confirm_empty": True})
-    assert out["blocked"] == 0
-    d = requests.get(f"{API}/results/blocks", headers=env["admin"], timeout=30).json()
-    assert d["stale"] is False and not any(i["in_list"] for i in d["items"])
+    assert lst(env)["stale"] is True
+    r = sync(env, [], confirm_empty=True)
+    assert r.status_code == 200 and r.json()["matched"] == 0
+    d = lst(env)
+    assert d["stale"] is False and d["counts"]["feed"] == 0
+
+
+def test_rotate_invalidates_old_key(env):
+    r = requests.post(f"{API}/results/blocks/key/rotate", headers=env["admin"], timeout=30)
+    assert r.status_code == 200 and len(r.json()["key"]) > 30
+    assert sync(env, feed((REG, 1))).status_code == 401
+    assert requests.post(f"{API}/internal/result-blocks/sync", headers={"Authorization": f"Bearer {r.json()['key']}"}, json={"reason": "feeding_arrears", "students": feed((REG, 1))}, timeout=30).status_code == 200

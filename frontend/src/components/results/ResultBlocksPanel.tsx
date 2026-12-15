@@ -2,78 +2,121 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { View, Text, TextInput, TouchableOpacity, ActivityIndicator } from 'react-native';
 import api from '../../services/api';
 import { rs } from './resultsUi';
+import { BlocksSettings } from './ResultBlocksSettings';
 
-type Item = { student_db_id: string; name: string; reg_no: string; department: string; level: any; in_list: boolean; synced_at: string | null; exempt: boolean; exempt_note: string; exempt_by_name: string };
-type Data = { enabled: boolean; months: number; message: string; items: Item[]; blocked_now: number; stale: boolean; stale_hours: number; secret_configured: boolean; can_manage: boolean; can_settings: boolean;
-  last_sync: { at: string; hours_ago: number; received: number; blocked: number; unmatched: string[]; unmatched_count: number } | null };
+export type BItem = { student_db_id: string; name: string; reg_no: string; department: string; level: any; status: string; in_feed: boolean; arrears_months: number | null;
+  manual: boolean; lifted: boolean; state: string; blocked: boolean; by_name: string };
+export type BData = { enabled: boolean; sync_enabled: boolean; months: number; message: string; manual_message: string; items: BItem[]; total: number; pages: number; statuses: string[];
+  counts: { total: number; blocked: number; lifted: number; feed: number; manual: number }; stale: boolean; stale_hours: number; can_manage: boolean; can_settings: boolean; can_key: boolean;
+  key: { source: string | null; rotated_at: string | null; rotated_by_name: string };
+  last_sync: { at: string; hours_ago: number; received: number; matched: number; over_limit: number; unmatched: string[]; unmatched_count: number } | null };
 
+export const ST_AR: Record<string, string> = { active: 'نشط', graduated: 'خريج', repeat: 'إعادة', inactive: 'غير نشط', suspended: 'موقوف', withdrawn: 'منسحب', dismissed: 'مفصول' };
 const inp: any = { borderWidth: 1, borderColor: '#d7dce5', borderRadius: 8, paddingHorizontal: 10, paddingVertical: 8, fontSize: 13, textAlign: 'right', backgroundColor: '#fff' };
-const warn = { backgroundColor: '#fff7ed', borderColor: '#fed7aa' };
+const sel: any = { height: 36, border: '1px solid #d7dce5', borderRadius: 8, padding: '0 8px', fontSize: 13, direction: 'rtl', background: '#fff', fontFamily: 'inherit' };
+const red = { backgroundColor: '#ffebee', borderColor: '#ffcdd2' };
+const EMPTY = { q: '', state: '', source: '', status: '', months_min: '' };
+const arrears = (i: BItem) => !i.in_feed ? '—' : !i.arrears_months ? 'لا متأخرات' : i.arrears_months === 1 ? 'شهر' : i.arrears_months === 2 ? 'شهران' : `${i.arrears_months} أشهر`;
+const stateOf = (i: BItem, on: boolean) => i.lifted ? ['مرفوع عنه', '#2e7d32'] : !on ? ['الحجب معطّل', '#64748b'] : i.state === 'manual' ? ['محجوب — من الإدارة', '#b91c1c']
+  : i.state === 'arrears' ? ['محجوب — متأخرات', '#b91c1c'] : ['غير محجوب', '#64748b'];
+
+const Act = ({ label, color, onPress, testID, disabled }: { label: string; color: string; onPress: () => void; testID: string; disabled?: boolean }) => (
+  <TouchableOpacity style={[rs.btn, { backgroundColor: color, opacity: disabled ? 0.45 : 1, paddingVertical: 7 }]} onPress={onPress} disabled={disabled} testID={testID}><Text style={rs.btnTxt}>{label}</Text></TouchableOpacity>
+);
+
+const Row = ({ i, on, picked, onPick, onAct, canManage, prefix }: { i: BItem; on: boolean; picked?: boolean; onPick?: () => void; onAct: (a: string, ids: string[]) => void; canManage: boolean; prefix: string }) => {
+  const [txt, color] = stateOf(i, on);
+  return (
+    <View style={[rs.card, { flexDirection: 'row-reverse', alignItems: 'center', gap: 10, flexWrap: 'wrap', paddingVertical: 10, marginBottom: 6 }]} testID={`${prefix}-item-${i.student_db_id}`}>
+      {onPick && canManage && <input type="checkbox" checked={!!picked} onChange={onPick} data-testid={`${prefix}-pick-${i.student_db_id}`} style={{ width: 17, height: 17 }} />}
+      <View style={{ flex: 1, minWidth: 220 }}>
+        <Text style={rs.title}>{i.name || '—'} · {i.reg_no}</Text>
+        <Text style={{ color: '#94a3b8', fontSize: 11.5, textAlign: 'right' }}>{i.department}{i.level ? ` · المستوى ${i.level}` : ''} · {ST_AR[i.status] || i.status} · {i.in_feed ? 'من الوافدين' : 'أُضيف من الموقع'}
+          {i.manual && i.in_feed ? ' · مطلوب من الإدارة أيضاً' : ''}{(i.manual || i.lifted) && i.by_name ? ` · ${i.by_name}` : ''}</Text>
+      </View>
+      <Text style={{ fontSize: 12.5, fontWeight: '700', color: '#475569', minWidth: 90, textAlign: 'center' }} testID={`${prefix}-arrears-${i.student_db_id}`}>{arrears(i)}</Text>
+      <Text style={{ fontSize: 12.5, fontWeight: '800', color, minWidth: 130, textAlign: 'center' }} testID={`${prefix}-state-${i.student_db_id}`}>{txt}</Text>
+      {canManage && <View style={{ flexDirection: 'row-reverse', gap: 6 }}>
+        {i.blocked || (!on && !i.lifted && i.state !== 'clear') ? <Act label="رفع الحجب" color="#16a34a" onPress={() => onAct('lift', [i.student_db_id])} testID={`${prefix}-lift-${i.student_db_id}`} />
+          : <Act label="حجب" color="#b91c1c" onPress={() => onAct('block', [i.student_db_id])} testID={`${prefix}-block-${i.student_db_id}`} />}
+        {(i.lifted || i.manual) && <Act label="تلقائي" color="#64748b" onPress={() => onAct('auto', [i.student_db_id])} testID={`${prefix}-auto-${i.student_db_id}`} />}
+      </View>}
+    </View>
+  );
+};
 
 export const ResultBlocksPanel = () => {
-  const [d, setD] = useState<Data | null>(null);
-  const [form, setForm] = useState({ enabled: true, months: '3', message: '' });
-  const [note, setNote] = useState<Record<string, string>>({});
+  const [d, setD] = useState<BData | null>(null);
+  const [f, setF] = useState(EMPTY);
+  const [page, setPage] = useState(1);
+  const [picked, setPicked] = useState<string[]>([]);
+  const [sq, setSq] = useState(''); const [found, setFound] = useState<BItem[] | null>(null);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
-  const load = useCallback(() => api.get('/results/blocks').then((r) => { setD(r.data); setForm({ enabled: r.data.enabled, months: String(r.data.months), message: r.data.message }); })
-    .catch((e) => setMsg({ ok: false, text: e?.response?.data?.detail || 'تعذر الجلب' })), []);
-  useEffect(() => { load(); }, [load]);
-  const call = async (fn: () => Promise<any>) => {
+  const [showSet, setShowSet] = useState(false);
+  const load = useCallback((pg = 1, flt = f) => api.get('/results/blocks', { params: { page: pg, limit: 50, ...Object.fromEntries(Object.entries(flt).filter(([, v]) => v !== '')) } })
+    .then((r) => { setD(r.data); setPage(pg); setPicked([]); }).catch((e) => setMsg({ ok: false, text: e?.response?.data?.detail || 'تعذر الجلب' })), [f]);
+  useEffect(() => { load(1); }, [f.state, f.source, f.status, f.months_min]); // eslint-disable-line react-hooks/exhaustive-deps
+  const search = (q = sq) => (q.trim().length < 2 ? setFound(null) : api.get('/results/blocks/search', { params: { q } }).then((r) => setFound(r.data.items)).catch(() => setFound([])));
+  const act = async (action: string, ids: string[]) => {
     setMsg(null);
-    try { const r = await fn(); setMsg({ ok: true, text: r.data?.message || 'تم' }); load(); } catch (e: any) { setMsg({ ok: false, text: e?.response?.data?.detail || 'فشلت العملية' }); }
+    try { const r = await api.post('/results/blocks/action', { action, student_db_ids: ids }); setMsg({ ok: true, text: r.data.message }); await load(page); if (found) search(); }
+    catch (e: any) { setMsg({ ok: false, text: e?.response?.data?.detail || 'فشلت العملية' }); }
   };
   if (!d) return msg ? <Text style={{ color: '#c62828', textAlign: 'right' }} testID="blocks-msg">{msg.text}</Text> : <ActivityIndicator style={{ margin: 20 }} />;
-  const ls = d.last_sync;
+  const ls = d.last_sync; const all = d.items.map((i) => i.student_db_id);
+  const pick = (id: string) => setPicked(picked.includes(id) ? picked.filter((x) => x !== id) : [...picked, id]);
   return (
     <View testID="result-blocks-panel">
-      <View style={[rs.card, warn]}>
-        <Text style={rs.hint}>تُحجب نتيجة الطالب الوافد الذي عليه متأخرات تغذية في التطبيق فقط. القائمة تصل تلقائياً من نظام الوافدين وتُستبدل كاملة في كل مزامنة، فيرتفع الحجب عمن سدّد. لا تُحذف ولا تتغير أي نتيجة.</Text>
-      </View>
-      {!d.secret_configured && <View style={[rs.card, { backgroundColor: '#ffebee', borderColor: '#ffcdd2' }]} testID="blocks-no-secret"><Text style={{ color: '#c62828', textAlign: 'right', fontWeight: '700' }}>مفتاح الربط مع نظام الوافدين غير مضبوط — لن تُقبل أي مزامنة حتى يُضاف.</Text></View>}
-      {d.stale && <View style={[rs.card, { backgroundColor: '#ffebee', borderColor: '#ffcdd2' }]} testID="blocks-stale"><Text style={{ color: '#c62828', textAlign: 'right', fontWeight: '700' }}>تنبيه: لم تصل مزامنة منذ أكثر من {d.stale_hours} ساعة — قد يبقى من سدّد محجوباً. راجع نظام الوافدين.</Text></View>}
-      <View style={rs.card}>
-        <Text style={rs.title} testID="blocks-last-sync">{ls ? `آخر مزامنة: ${new Date(ls.at).toLocaleString('ar-EG')} (قبل ${ls.hours_ago} ساعة) — وصل ${ls.received} · طُبّق ${ls.blocked}` : 'لم تصل أي مزامنة من نظام الوافدين بعد'}</Text>
-        {!!ls?.unmatched_count && <Text style={{ color: '#c2410c', textAlign: 'right', fontSize: 12.5, marginTop: 4 }} testID="blocks-unmatched">أرقام قيد لم تطابق أي طالب ({ls.unmatched_count}): {ls.unmatched.join('، ')}</Text>}
-        <Text style={{ textAlign: 'right', marginTop: 6, fontWeight: '800', color: d.enabled ? '#c62828' : '#64748b' }} testID="blocks-count">{d.enabled ? `المحجوبون حالياً: ${d.blocked_now}` : 'القاعدة معطّلة — لا أحد محجوب'}</Text>
-      </View>
-      {d.can_settings && <View style={rs.card}>
-        <Text style={[rs.title, { marginBottom: 8 }]}>الإعدادات</Text>
-        <View style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 8 }}>
-          <TouchableOpacity onPress={() => setForm({ ...form, enabled: !form.enabled })} testID="blocks-enabled-toggle"
-            style={{ paddingHorizontal: 14, paddingVertical: 8, borderRadius: 8, backgroundColor: form.enabled ? '#2e7d32' : '#e2e8f0' }}>
-            <Text style={{ fontWeight: '800', fontSize: 12.5, color: form.enabled ? '#fff' : '#475569' }}>{form.enabled ? 'الحجب مفعّل' : 'الحجب معطّل'}</Text>
-          </TouchableOpacity>
-          <Text style={{ fontSize: 12.5, color: '#475569' }}>عدد الأشهر:</Text>
-          <TextInput style={[inp, { width: 60, textAlign: 'center' }]} value={form.months} onChangeText={(x) => setForm({ ...form, months: x })} testID="blocks-months" />
+      {!d.key.source && <View style={[rs.card, red]} testID="blocks-no-secret"><Text style={{ color: '#c62828', textAlign: 'right', fontWeight: '700' }}>مفتاح المزامنة مع نظام الوافدين غير مضبوط — لن تُقبل أي مزامنة حتى يُولَّد من «الإعدادات والمفتاح».</Text></View>}
+      {!d.sync_enabled && <View style={[rs.card, { backgroundColor: '#fff7ed', borderColor: '#fed7aa' }]} testID="blocks-sync-paused"><Text style={{ color: '#c2410c', textAlign: 'right', fontWeight: '700' }}>المزامنة موقوفة يدوياً — بيانات التغذية تبقى كما هي حتى تُشغَّل.</Text></View>}
+      {d.stale && <View style={[rs.card, red]} testID="blocks-stale"><Text style={{ color: '#c62828', textAlign: 'right', fontWeight: '700' }}>تنبيه: لم تصل مزامنة منذ أكثر من {d.stale_hours} ساعة — قد يبقى من سدّد محجوباً. راجع نظام الوافدين.</Text></View>}
+      <View style={[rs.card, { flexDirection: 'row-reverse', alignItems: 'center', gap: 12, flexWrap: 'wrap' }]}>
+        <View style={{ flex: 1, minWidth: 260 }}>
+          <Text style={rs.title} testID="blocks-last-sync">{ls ? `آخر مزامنة: ${new Date(ls.at).toLocaleString('ar-EG')} (قبل ${ls.hours_ago} ساعة) — وصل ${ls.received} طالب · طابق ${ls.matched}` : 'لم تصل أي مزامنة من نظام الوافدين بعد'}</Text>
+          {!!ls?.unmatched_count && <Text style={{ color: '#c2410c', textAlign: 'right', fontSize: 12.5, marginTop: 4 }} testID="blocks-unmatched">أرقام قيد لم تطابق أي طالب ({ls.unmatched_count}): {ls.unmatched.join('، ')}</Text>}
+          <Text style={{ textAlign: 'right', marginTop: 6, fontWeight: '800', color: d.enabled ? '#c62828' : '#64748b' }} testID="blocks-count">
+            {d.enabled ? `المحجوبون حالياً: ${d.counts.blocked}` : 'الحجب معطّل — لا أحد محجوب'} · مرفوع عنهم: {d.counts.lifted} · من الوافدين: {d.counts.feed} · من الموقع: {d.counts.manual} · حد الحجب: {d.months} {d.months > 2 ? 'أشهر' : d.months === 2 ? 'شهران' : 'شهر'} فأكثر</Text>
         </View>
-        <Text style={{ fontSize: 11.5, color: '#64748b', textAlign: 'right', marginBottom: 4 }}>نص الرسالة للطالب — «{'{n}'}» يُستبدل بعدد الأشهر. نظام الوافدين يقرأ عدد الأشهر من هنا عند حساب المتعثرين.</Text>
-        <TextInput style={[inp, { minHeight: 56 }]} multiline value={form.message} onChangeText={(x) => setForm({ ...form, message: x })} testID="blocks-message" />
-        <TouchableOpacity style={[rs.btn, { backgroundColor: '#2962ff', alignSelf: 'flex-end', marginTop: 10 }]} testID="blocks-save-btn"
-          onPress={() => call(() => api.put('/results/blocks/settings', { ...form, months: Number(form.months) }))}>
-          <Text style={rs.btnTxt}>حفظ الإعدادات</Text>
-        </TouchableOpacity>
+        {d.can_settings && <Act label={showSet ? 'إخفاء الإعدادات' : 'الإعدادات والمفتاح'} color="#1a2540" onPress={() => setShowSet(!showSet)} testID="blocks-settings-toggle" />}
+      </View>
+      {showSet && d.can_settings && <BlocksSettings d={d} onSaved={(m) => { setMsg(m); load(page); }} />}
+      {d.can_manage && <View style={rs.card}>
+        <Text style={[rs.title, { marginBottom: 8 }]}>إضافة طالب للحجب من الموقع</Text>
+        <View style={{ flexDirection: 'row-reverse', gap: 8, alignItems: 'center' }}>
+          <TextInput style={[inp, { flex: 1 }]} placeholder="ابحث بالاسم أو رقم القيد" value={sq} onChangeText={setSq} onSubmitEditing={() => search()} testID="blocks-search-input" />
+          <Act label="بحث" color="#2962ff" onPress={() => search()} testID="blocks-search-btn" />
+        </View>
+        {found && (found.length ? <View style={{ marginTop: 8 }}>{found.map((i) => <Row key={i.student_db_id} i={i} on={d.enabled} onAct={act} canManage prefix="blocks-found" />)}</View>
+          : <Text style={{ color: '#94a3b8', textAlign: 'right', marginTop: 8 }} testID="blocks-found-none">لا يوجد طالب مطابق في نطاقك</Text>)}
       </View>}
       {msg && <View style={[rs.card, { backgroundColor: msg.ok ? '#e8f5e9' : '#ffebee' }]} testID="blocks-msg"><Text style={{ color: msg.ok ? '#2e7d32' : '#c62828', textAlign: 'right' }}>{msg.text}</Text></View>}
-      <Text style={[rs.title, { marginVertical: 8 }]}>قائمة الطلاب ({d.items.length})</Text>
-      {!d.items.length ? <Text style={{ color: '#94a3b8', textAlign: 'right' }} testID="blocks-none">لا يوجد طلاب في قائمة الحجب</Text> : d.items.map((i) => (
-        <View key={i.student_db_id} style={[rs.card, { flexDirection: 'row-reverse', alignItems: 'center', gap: 10, flexWrap: 'wrap' }]} testID={`blocks-item-${i.student_db_id}`}>
-          <View style={{ flex: 1, minWidth: 220 }}>
-            <Text style={rs.title}>{i.name || '—'} · {i.reg_no}</Text>
-            <Text style={{ color: '#94a3b8', fontSize: 11.5, textAlign: 'right' }}>{i.department}{i.level ? ` · المستوى ${i.level}` : ''}{i.in_list ? '' : ' · ليس في قائمة المتعثرين حالياً'}</Text>
-            {i.exempt && <Text style={{ color: '#2e7d32', fontSize: 12, textAlign: 'right', fontWeight: '700' }}>مستثنى: {i.exempt_note} — {i.exempt_by_name}</Text>}
-          </View>
-          {d.can_manage && (i.exempt ? (
-            <TouchableOpacity style={[rs.btn, { backgroundColor: '#b91c1c' }]} testID={`blocks-unexempt-${i.student_db_id}`}
-              onPress={() => call(() => api.post('/results/blocks/exempt', { student_db_id: i.student_db_id, exempt: false }))}><Text style={rs.btnTxt}>إلغاء الاستثناء</Text></TouchableOpacity>
-          ) : (
-            <>
-              <TextInput style={[inp, { width: 200 }]} placeholder="سبب الاستثناء" value={note[i.student_db_id] || ''} onChangeText={(x) => setNote({ ...note, [i.student_db_id]: x })} testID={`blocks-note-${i.student_db_id}`} />
-              <TouchableOpacity style={[rs.btn, { backgroundColor: '#16a34a' }]} testID={`blocks-exempt-${i.student_db_id}`}
-                onPress={() => call(() => api.post('/results/blocks/exempt', { student_db_id: i.student_db_id, exempt: true, note: note[i.student_db_id] || '' }))}><Text style={rs.btnTxt}>استثناء</Text></TouchableOpacity>
-            </>
-          ))}
-        </View>
-      ))}
+      <View style={[rs.card, { flexDirection: 'row-reverse', gap: 8, alignItems: 'center', flexWrap: 'wrap' }]}>
+        <TextInput style={[inp, { width: 220 }]} placeholder="تصفية بالاسم أو رقم القيد" value={f.q} onChangeText={(q) => setF({ ...f, q })} onSubmitEditing={() => load(1)} testID="blocks-filter-q" />
+        <select style={sel} value={f.state} onChange={(e) => setF({ ...f, state: e.target.value })} data-testid="blocks-filter-state">
+          <option value="">كل حالات الحجب</option><option value="blocked">محجوب</option><option value="lifted">مرفوع عنه</option><option value="clear">غير محجوب</option></select>
+        <select style={sel} value={f.source} onChange={(e) => setF({ ...f, source: e.target.value })} data-testid="blocks-filter-source">
+          <option value="">كل المصادر</option><option value="feed">من الوافدين</option><option value="manual">من الموقع</option></select>
+        <select style={sel} value={f.status} onChange={(e) => setF({ ...f, status: e.target.value })} data-testid="blocks-filter-status">
+          <option value="">كل الحالات الأكاديمية</option>{d.statuses.map((x) => <option key={x} value={x}>{ST_AR[x] || x}</option>)}</select>
+        <select style={sel} value={f.months_min} onChange={(e) => setF({ ...f, months_min: e.target.value })} data-testid="blocks-filter-months">
+          <option value="">كل المتأخرات</option>{[1, 2, 3, 4, 6].map((n) => <option key={n} value={n}>{n} {n > 2 ? 'أشهر' : n === 2 ? 'شهران' : 'شهر'} فأكثر</option>)}</select>
+        <Act label="تصفية" color="#2962ff" onPress={() => load(1)} testID="blocks-filter-btn" />
+        <Text style={{ fontSize: 12.5, color: '#64748b' }} testID="blocks-total">{d.total} طالب</Text>
+      </View>
+      {d.can_manage && !!d.items.length && <View style={{ flexDirection: 'row-reverse', gap: 8, alignItems: 'center', marginBottom: 8, flexWrap: 'wrap' }}>
+        <Act label={picked.length === all.length ? 'إلغاء التحديد' : 'تحديد الكل'} color="#475569" onPress={() => setPicked(picked.length === all.length ? [] : all)} testID="blocks-pick-all" />
+        <Text style={{ fontSize: 12.5, color: '#475569' }} testID="blocks-picked-count">المحدد: {picked.length}</Text>
+        <Act label="رفع الحجب عن المحدد" color="#16a34a" disabled={!picked.length} onPress={() => act('lift', picked)} testID="blocks-bulk-lift" />
+        <Act label="حجب المحدد" color="#b91c1c" disabled={!picked.length} onPress={() => act('block', picked)} testID="blocks-bulk-block" />
+        <Act label="إعادة المحدد للتلقائي" color="#64748b" disabled={!picked.length} onPress={() => act('auto', picked)} testID="blocks-bulk-auto" />
+      </View>}
+      {!d.items.length ? <Text style={{ color: '#94a3b8', textAlign: 'right' }} testID="blocks-none">لا يوجد طلاب مطابقون</Text>
+        : d.items.map((i) => <Row key={i.student_db_id} i={i} on={d.enabled} picked={picked.includes(i.student_db_id)} onPick={() => pick(i.student_db_id)} onAct={act} canManage={d.can_manage} prefix="blocks" />)}
+      {d.pages > 1 && <View style={{ flexDirection: 'row-reverse', gap: 8, justifyContent: 'center', alignItems: 'center', marginTop: 8 }}>
+        <Act label="السابق" color="#475569" disabled={page <= 1} onPress={() => load(page - 1)} testID="blocks-prev" />
+        <Text style={{ fontSize: 12.5 }}>{page} / {d.pages}</Text>
+        <Act label="التالي" color="#475569" disabled={page >= d.pages} onPress={() => load(page + 1)} testID="blocks-next" />
+      </View>}
     </View>
   );
 };

@@ -13,7 +13,6 @@ import { ResultsUploadWizard } from '../src/components/results/ResultsUploadWiza
 import { ResultsHistory } from '../src/components/results/ResultsHistory';
 import { ResultsTable, SRow } from '../src/components/results/ResultsTable';
 import { usePauses } from '../src/components/results/ResultsPausePanel';
-import { ResultBlocksPanel } from '../src/components/results/ResultBlocksPanel';
 
 type Dep = Opt & { faculty_id?: string };
 const EMPTY = { faculty_id: '', department_id: '', level: '', section: '', academic_year: '', q: '' };
@@ -45,7 +44,7 @@ export default function ResultsPage() {
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState('');
   const [openId, setOpenId] = useState<string | null>(null);
-  const [modal, setModal] = useState<'' | 'upload' | 'history' | 'blocks'>('');
+  const [modal, setModal] = useState<'' | 'upload' | 'history'>('');
   const pz = usePauses();
 
   useEffect(() => {
@@ -100,9 +99,6 @@ export default function ResultsPage() {
                 <Ionicons name="document-outline" size={16} color="#fff" /><Text style={st.hBtnTxt}>نموذج Excel فارغ</Text>
               </TouchableOpacity>
             )}
-            <TouchableOpacity style={[st.hBtn, st.ghost]} onPress={() => setModal('blocks')} testID="results-blocks-open-btn">
-              <Ionicons name="ban-outline" size={16} color="#b91c1c" /><Text style={[st.hBtnTxt, { color: '#b91c1c' }]}>حجب متأخرات التغذية</Text>
-            </TouchableOpacity>
             <TouchableOpacity style={[st.hBtn, st.ghost]} onPress={() => setModal('history')} testID="results-history-open-btn">
               <Ionicons name="time-outline" size={16} color="#1a2540" /><Text style={[st.hBtnTxt, { color: '#1a2540' }]}>سجل العمليات</Text>
             </TouchableOpacity>
@@ -166,11 +162,6 @@ export default function ResultsPage() {
       {modal === 'upload' && canManage && (
         <ModalShell title="رفع نتائج من Excel" icon="cloud-upload-outline" onClose={() => { setModal(''); load(page); }} testID="results-upload-modal">
           <ResultsUploadWizard years={years} faculties={fullFacs} departments={filterDepartments(departments)} restrictedFaculty={restricted && !fullFacs.length} allFaculties={faculties} onDone={() => load(page)} />
-        </ModalShell>
-      )}
-      {modal === 'blocks' && (
-        <ModalShell title="حجب نتائج الوافدين — متأخرات التغذية" icon="ban-outline" onClose={() => setModal('')} testID="results-blocks-modal">
-          <ResultBlocksPanel />
         </ModalShell>
       )}
       {modal === 'history' && (
