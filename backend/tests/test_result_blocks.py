@@ -15,11 +15,19 @@ def _env(path, key):
 
 API = (os.environ.get("REACT_APP_BACKEND_URL") or _env("/app/frontend/.env", "REACT_APP_BACKEND_URL")).rstrip("/") + "/api"
 mdb = MongoClient(_env("/app/backend/.env", "MONGO_URL"))[_env("/app/backend/.env", "DB_NAME")]
+MONGO, DBN = _env("/app/backend/.env", "MONGO_URL"), _env("/app/backend/.env", "DB_NAME")
 sys.path.insert(0, os.path.dirname(__file__))
+sys.path.insert(0, "/app/backend/backend")
+import asyncio  # noqa: E402
+from unittest import mock  # noqa: E402
+
+from fastapi import HTTPException  # noqa: E402
+from motor.motor_asyncio import AsyncIOMotorClient  # noqa: E402
+from routes import deps, result_blocks as RB  # noqa: E402
 REG, REG2 = "1001", "234"
 MSG = "نتيجتك محجوبة لوجود متأخرات تغذية (3 أشهر فأكثر) — يرجى مراجعة إدارة شؤون الوافدين"
 MAN = "نتيجتك محجوبة — يرجى مراجعة الإدارة"
-BASE = {"enabled": True, "sync_enabled": True, "months": 3, "message": MSG.replace("3", "{n}"), "manual_message": MAN}
+BASE = {"enabled": True, "months": 3, "message": MSG.replace("3", "{n}"), "manual_message": MAN}
 
 
 def login(u, p):
@@ -31,21 +39,38 @@ def login(u, p):
 @pytest.fixture(scope="module")
 def env():
     saved = mdb.result_block_settings.find_one({"_id": "feeding_arrears"})
+    keep = list(mdb.result_blocks.find({}))
     sids = [str(mdb.students.find_one({"student_id": r})["_id"]) for r in (REG, REG2)]
-    admin = login("admin", "admin123")
     mdb.result_block_settings.delete_one({"_id": "feeding_arrears"})
-    r = requests.post(f"{API}/results/blocks/key/rotate", headers=admin, timeout=30)
-    assert r.status_code == 200, r.text
-    yield {"admin": admin, "stu": login(REG, "test1234"), "sid": sids[0], "sid2": sids[1], "key": {"Authorization": f"Bearer {r.json()['key']}"}}
-    mdb.result_blocks.delete_many({"student_db_id": {"$in": sids}})
-    mdb.result_block_syncs.delete_many({"$or": [{"unmatched": "TEST_NO_SUCH"}, {"received": {"$lte": 2}}]})
+    mdb.result_blocks.delete_many({})
+    yield {"admin": login("admin", "admin123"), "stu": login(REG, "test1234"), "sid": sids[0], "sid2": sids[1]}
+    mdb.result_blocks.delete_many({})
+    if keep:
+        mdb.result_blocks.insert_many(keep)
+    mdb.result_block_syncs.delete_many({"by_name": "TEST_SYNC"})
     mdb.result_block_settings.delete_one({"_id": "feeding_arrears"})
     if saved:
         mdb.result_block_settings.insert_one(saved)
 
 
-def sync(env, students, **kw):
-    return requests.post(f"{API}/internal/result-blocks/sync", headers=env["key"], json={"reason": "feeding_arrears", "students": students, **kw}, timeout=30)
+def sync(env, students, reason="feeding_arrears"):
+    """يشغّل زر المزامنة داخل العملية مع رد وافدين مُحاكى"""
+    async def go():
+        deps.set_database(AsyncIOMotorClient(MONGO)[DBN])
+
+        async def fake():
+            if students == "DOWN":
+                raise HTTPException(status_code=400, detail="down")
+            return {"reason": reason, "generated_at": "2026-12-15T17:14:06+00:00", "students": students}
+        with mock.patch.object(RB, "_fetch_feed", fake), mock.patch.object(RB, "log_activity", mock.AsyncMock()):
+            return await RB.sync_now({"id": "t", "role": "admin", "full_name": "TEST_SYNC"})
+    return asyncio.run(go())
+
+
+def bad(env, students):
+    with pytest.raises(HTTPException) as e:
+        sync(env, students)
+    return e.value.status_code
 
 
 def feed(*pairs):
@@ -71,20 +96,16 @@ def item(env, sid=None, **params):
     return next((i for i in lst(env, limit=500, **params)["items"] if i["student_db_id"] == (sid or env["sid"])), None)
 
 
-def test_key_required(env):
-    body = {"reason": "feeding_arrears", "students": feed((REG, 5))}
-    assert requests.post(f"{API}/internal/result-blocks/sync", json=body, headers={"Authorization": "Bearer wrong"}, timeout=30).status_code == 401
-    assert requests.post(f"{API}/internal/result-blocks/sync", json=body, timeout=30).status_code == 401
-    assert requests.get(f"{API}/internal/result-blocks/config", headers=env["key"], timeout=30).json()["months"] == 3
-    assert requests.post(f"{API}/results/blocks/key/rotate", headers=env["stu"], timeout=30).status_code == 403
-    assert lst(env)["key"]["source"] == "site"
+def test_sync_needs_permission(env):
+    assert requests.post(f"{API}/results/blocks/sync", headers=env["stu"], timeout=30).status_code == 403
+    assert requests.post(f"{API}/internal/result-blocks/sync", json={}, timeout=30).status_code in (404, 405)
+    assert isinstance(lst(env)["key_configured"], bool)
 
 
 def test_threshold_decides(env):
     assert not me(env)[0].get("paused")
     r = sync(env, feed((REG, 2), (REG2, 0), ("TEST_NO_SUCH", 9)))
-    assert r.status_code == 200, r.text
-    assert {k: r.json()[k] for k in ("applied", "matched", "over_limit", "unmatched")} == {"applied": True, "matched": 2, "over_limit": 0, "unmatched": ["TEST_NO_SUCH"]}
+    assert {k: r[k] for k in ("matched", "over_limit", "unmatched")} == {"matched": 2, "over_limit": 0, "unmatched": ["TEST_NO_SUCH"]}
     assert not me(env)[0].get("paused") and item(env)["state"] == "clear" and item(env)["arrears_months"] == 2
     sync(env, feed((REG, 3), (REG2, 0)))
     a, b = me(env)
@@ -96,11 +117,10 @@ def test_threshold_decides(env):
     assert me(env)[0].get("paused") is True
 
 
-def test_guards(env):
-    for students, kw in (([], {}), (feed(("TEST_NO_SUCH", 3)), {}), ([{"student_id": REG}], {}), ([{"student_id": REG, "arrears_months": -1}], {}), ("x", {})):
-        assert sync(env, students, **kw).status_code == 400
-    assert requests.post(f"{API}/internal/result-blocks/sync", headers=env["key"], json={"reason": "x", "students": feed((REG, 3))}, timeout=30).status_code == 400
-    assert me(env)[0].get("paused") is True
+def test_guards_change_nothing(env):
+    for students in ([], feed(("TEST_NO_SUCH", 3)), [{"student_id": REG}], [{"student_id": REG, "arrears_months": -1}], "DOWN"):
+        assert bad(env, students) == 400
+    assert me(env)[0].get("paused") is True and item(env)["arrears_months"] == 3
 
 
 def test_lift_survives_sync_then_auto(env):
@@ -141,31 +161,18 @@ def test_filters_and_search(env):
     assert requests.get(f"{API}/results/blocks/search", headers=env["stu"], params={"q": REG}, timeout=30).status_code == 403
 
 
-def test_sync_pause_and_disable(env):
-    requests.put(f"{API}/results/blocks/settings", headers=env["admin"], json={**BASE, "sync_enabled": False}, timeout=30)
-    r = sync(env, feed((REG, 0), (REG2, 0)))
-    assert r.status_code == 200 and r.json()["applied"] is False
-    assert me(env)[0].get("paused") is True and item(env)["arrears_months"] == 6
+def test_disable(env):
     requests.put(f"{API}/results/blocks/settings", headers=env["admin"], json={**BASE, "enabled": False}, timeout=30)
     assert not me(env)[0].get("paused") and lst(env)["counts"]["blocked"] == 0
     requests.put(f"{API}/results/blocks/settings", headers=env["admin"], json=BASE, timeout=30)
     assert requests.put(f"{API}/results/blocks/settings", headers=env["stu"], json=BASE, timeout=30).status_code == 403
 
 
-def test_replace_stale_and_clear(env):
-    sync(env, feed((REG2, 1)))
-    assert not me(env)[0].get("paused") and item(env) is None and item(env, env["sid2"])["arrears_months"] == 1
+def test_replace_and_stale(env):
+    r = sync(env, feed((REG2, 1)))
+    assert r["removed"] == 1 and not me(env)[0].get("paused") and item(env) is None and item(env, env["sid2"])["arrears_months"] == 1
     from datetime import datetime, timedelta, timezone
     mdb.result_block_settings.update_one({"_id": "feeding_arrears"}, {"$set": {"last_sync.at": datetime.now(timezone.utc) - timedelta(hours=40)}})
     assert lst(env)["stale"] is True
-    r = sync(env, [], confirm_empty=True)
-    assert r.status_code == 200 and r.json()["matched"] == 0
-    d = lst(env)
-    assert d["stale"] is False and d["counts"]["feed"] == 0
-
-
-def test_rotate_invalidates_old_key(env):
-    r = requests.post(f"{API}/results/blocks/key/rotate", headers=env["admin"], timeout=30)
-    assert r.status_code == 200 and len(r.json()["key"]) > 30
-    assert sync(env, feed((REG, 1))).status_code == 401
-    assert requests.post(f"{API}/internal/result-blocks/sync", headers={"Authorization": f"Bearer {r.json()['key']}"}, json={"reason": "feeding_arrears", "students": feed((REG, 1))}, timeout=30).status_code == 200
+    sync(env, feed((REG2, 1)))
+    assert lst(env)["stale"] is False

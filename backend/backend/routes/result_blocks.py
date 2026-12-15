@@ -1,22 +1,20 @@
-"""⛔ حجب عرض نتيجة الطالب: بيانات تغذية الوافدين (مزامنة كاملة بأرقام القيد) + حجب/رفع يدوي من الإدارة — منع عرض فقط"""
-import hashlib
-import hmac
+"""⛔ حجب عرض نتيجة الطالب: متأخرات تغذية الوافدين (تُجلب بزر المزامنة، استبدال كامل) + حجب/رفع يدوي من الإدارة — منع عرض فقط"""
 import os
 import re
-import secrets
 import uuid
 from datetime import datetime, timezone
 from typing import Optional
 
+import httpx
 from bson import ObjectId
-from fastapi import APIRouter, Body, Depends, Header, HTTPException
+from fastapi import APIRouter, Body, Depends, HTTPException
 
 from .deps import get_current_user, get_db, has_permission, log_activity
 from .prep_leave import _user_scope
 
 router = APIRouter()
 REASON = "feeding_arrears"
-DEFAULTS = {"enabled": True, "sync_enabled": True, "months": 3,
+DEFAULTS = {"enabled": True, "months": 3,
             "message": "نتيجتك محجوبة لوجود متأخرات تغذية ({n} أشهر فأكثر) — يرجى مراجعة إدارة شؤون الوافدين",
             "manual_message": "نتيجتك محجوبة — يرجى مراجعة الإدارة"}
 STALE_HOURS = 36
@@ -62,71 +60,67 @@ async def student_block(db, student: dict) -> Optional[str]:
     return cfg["manual_message"] if st == "manual" else None
 
 
-def _hash(token: str) -> str:
-    return hashlib.sha256(token.encode()).hexdigest()
+async def _fetch_feed() -> dict:
+    """يجلب متأخرات التغذية من نظام الوافدين — يرفع HTTPException برسالة واضحة عند أي فشل"""
+    url, key = os.environ.get("WAFIDEEN_FEEDING_URL"), os.environ.get("WAFIDEEN_FEEDING_KEY")
+    if not url or not key:
+        raise HTTPException(status_code=503, detail="مفتاح أو رابط المزامنة مع نظام الوافدين غير مضبوط في إعدادات الخادم")
+    try:
+        async with httpx.AsyncClient(timeout=30) as c:
+            r = await c.get(url, headers={"Authorization": f"Bearer {key}"})
+    except httpx.HTTPError as e:
+        raise HTTPException(status_code=400, detail=f"تعذر الاتصال بنظام الوافدين ({type(e).__name__}) — لم يتغير شيء")
+    if r.status_code != 200:
+        why = {401: "مفتاح المزامنة خاطئ أو تغيّر في نظام الوافدين — حدّثه", 503: "لا مفتاح مضبوط في نظام الوافدين"}.get(r.status_code, "خطأ من نظام الوافدين")
+        raise HTTPException(status_code=400, detail=f"{why} (رمز {r.status_code}) — لم يتغير شيء")
+    try:
+        data = r.json()
+    except ValueError:
+        data = None
+    if not isinstance(data, dict) or data.get("reason") != REASON or not isinstance(data.get("students"), list):
+        raise HTTPException(status_code=400, detail="رد نظام الوافدين بصيغة غير متوقعة — لم يتغير شيء")
+    return data
 
 
-async def _service(authorization: Optional[str] = Header(None)):
-    """مفتاح مولَّد من الموقع (يُحفظ بصمةً فقط) وإلا مفتاح البيئة"""
-    token = (authorization or "").removeprefix("Bearer ").strip()
-    kh = (await _doc(get_db())).get("key_hash")
-    env = os.environ.get("RESULT_BLOCKS_SECRET")
-    if not kh and not env:
-        raise HTTPException(status_code=503, detail="sync key not configured")
-    ok = hmac.compare_digest(_hash(token), kh) if kh else hmac.compare_digest(token, env)
-    if not token or not ok:
-        raise HTTPException(status_code=401, detail="unauthorized")
-
-
-@router.get("/internal/result-blocks/config", dependencies=[Depends(_service)])
-async def internal_config():
-    cfg = _cfg(await _doc(get_db()))
-    return {"reason": REASON, "enabled": cfg["enabled"], "sync_enabled": cfg["sync_enabled"], "months": cfg["months"]}
-
-
-def _parse(data: dict) -> dict:
-    items = data.get("students")
-    if not isinstance(items, list):
-        raise HTTPException(status_code=400, detail="students must be a list of {student_id, arrears_months}")
+def _parse(items: list) -> dict:
     out: dict = {}
     for i, x in enumerate(items):
-        reg = str((x or {}).get("student_id") or "").strip() if isinstance(x, dict) else ""
         try:
-            m = int(x.get("arrears_months"))
-            amt = None if x.get("arrears_amount") in (None, "") else float(x["arrears_amount"])
-        except (AttributeError, TypeError, ValueError):
-            raise HTTPException(status_code=400, detail=f"students[{i}]: arrears_months must be an integer")
+            reg, m = str(x["student_id"] or "").strip(), int(x["arrears_months"])
+        except (KeyError, TypeError, ValueError):
+            raise HTTPException(status_code=400, detail=f"بيانات غير صالحة من نظام الوافدين في السطر {i + 1} — لم يتغير شيء")
         if not reg or m < 0:
-            raise HTTPException(status_code=400, detail=f"students[{i}]: student_id required and arrears_months >= 0")
-        out[reg] = {"arrears_months": m, "arrears_amount": amt}
+            raise HTTPException(status_code=400, detail=f"بيانات غير صالحة من نظام الوافدين في السطر {i + 1} — لم يتغير شيء")
+        out[reg] = {"arrears_months": m}
     return out
 
 
-@router.post("/internal/result-blocks/sync", dependencies=[Depends(_service)])
-async def internal_sync(data: dict = Body(...)):
-    """كل الوافدين مع عدد أشهر المتأخرات (replace) · القائمة الفارغة تُرفض إلا مع confirm_empty=true · قرار الحجب هنا بحسب الإعدادات"""
-    if data.get("reason") != REASON:
-        raise HTTPException(status_code=400, detail="unknown reason")
-    feed = _parse(data)
+@router.post("/results/blocks/sync")
+async def sync_now(current_user: dict = Depends(get_current_user)):
+    """زر المزامنة: يجلب القائمة من الوافدين ويطبّقها استبدالاً كاملاً · الفارغة أو الفاشلة لا تغيّر شيئاً · قرار الحجب هنا بحسب الحد"""
     db = get_db()
-    cfg = _cfg(await _doc(db))
-    if not cfg["sync_enabled"]:
-        return {"applied": False, "detail": "sync is paused by the academic system", "months": cfg["months"]}
-    if not feed and data.get("confirm_empty") is not True:
-        raise HTTPException(status_code=400, detail="empty list rejected — send confirm_empty=true to clear all feeding data")
+    await _full(db, current_user)
+    data = await _fetch_feed()
+    feed = _parse(data["students"])
+    if not feed:
+        raise HTTPException(status_code=400, detail="وصلت قائمة فارغة من نظام الوافدين — لم يتغير شيء")
     found = {str(s.get("student_id")).strip(): str(s["_id"]) async for s in db.students.find({"student_id": {"$in": list(feed)}}, {"student_id": 1})}
     unmatched = [r for r in feed if r not in found]
-    if feed and not found:
-        raise HTTPException(status_code=400, detail="no student_id matched any student — list not applied")
+    if not found:
+        raise HTTPException(status_code=400, detail=f"لم يطابق أي رقم جامعي من الوافدين ({len(feed)}) رقم قيد عندنا — لم يتغير شيء")
+    cfg = _cfg(await _doc(db))
     now, sync_id = _now(), uuid.uuid4().hex
     for reg, sid in found.items():
         await db.result_blocks.update_one({"student_db_id": sid, "reason": REASON}, {"$set": {"reg_no": reg, "in_feed": True, **feed[reg], "synced_at": now, "sync_id": sync_id}}, upsert=True)
-    await db.result_blocks.update_many({"reason": REASON, "in_feed": True, "sync_id": {"$ne": sync_id}}, {"$set": {"in_feed": False, "arrears_months": None, "arrears_amount": None, "left_feed_at": now}})
+    gone = await db.result_blocks.update_many({"reason": REASON, "in_feed": True, "sync_id": {"$ne": sync_id}}, {"$set": {"in_feed": False, "arrears_months": None, "left_feed_at": now}})
     hit = sum(1 for r in found if feed[r]["arrears_months"] >= cfg["months"])
-    last = {"at": now, "received": len(feed), "matched": len(found), "over_limit": hit, "unmatched": unmatched[:200], "unmatched_count": len(unmatched)}
+    last = {"at": now, "received": len(feed), "matched": len(found), "over_limit": hit, "unmatched": unmatched[:200], "unmatched_count": len(unmatched),
+            "generated_at": data.get("generated_at"), "by_name": current_user.get("full_name", "")}
     await db.result_block_settings.update_one({"_id": REASON}, {"$set": {"last_sync": last}}, upsert=True)
     await db.result_block_syncs.insert_one({"reason": REASON, **last})
-    return {"applied": True, "matched": len(found), "over_limit": hit, "unmatched": unmatched, "enabled": cfg["enabled"], "months": cfg["months"], "synced_at": now.isoformat()}
+    await log_activity(current_user, "result_blocks_sync", "result_blocks", REASON, "", {"received": len(feed), "matched": len(found)})
+    msg = f"تمت المزامنة: وصل {len(feed)} طالب · طابق {len(found)} · بلغ حد الحجب {hit} · خرج من القائمة {gone.modified_count}"
+    return {"matched": len(found), "over_limit": hit, "removed": gone.modified_count, "unmatched": unmatched, "message": msg + (f" · لم يطابق {len(unmatched)}" if unmatched else "")}
 
 
 def _view(user: dict):
@@ -149,7 +143,7 @@ def _row(sid: str, s: dict, b: dict, cfg: dict, deps: dict) -> dict:
     st = _state(b, cfg) if b else "clear"
     return {"student_db_id": sid, "name": s.get("full_name", ""), "reg_no": str(s.get("student_id") or b.get("reg_no") or ""),
             "department": deps.get(str(s.get("department_id") or ""), ""), "level": s.get("level"), "status": s.get("status") or "active",
-            "in_feed": bool(b.get("in_feed")), "arrears_months": b.get("arrears_months"), "arrears_amount": b.get("arrears_amount"), "synced_at": _iso(b.get("synced_at")),
+            "in_feed": bool(b.get("in_feed")), "arrears_months": b.get("arrears_months"), "synced_at": _iso(b.get("synced_at")),
             "manual": bool(b.get("manual")), "lifted": bool(b.get("lifted")), "state": st, "blocked": cfg["enabled"] and st in ("arrears", "manual"),
             "by_name": b.get("by_name", ""), "note": b.get("note", ""), "acted_at": _iso(b.get("acted_at"))}
 
@@ -188,10 +182,9 @@ async def list_blocks(q: str = "", state: str = "", source: str = "", status: st
     full = sc is None and has_permission(current_user, "manage_results")
     return {**cfg, "items": rows[(page - 1) * limit: page * limit], "total": len(rows), "page": page, "pages": max(1, -(-len(rows) // limit)), "counts": counts, "statuses": statuses,
             "last_sync": {**last, "at": _iso(at), "hours_ago": hours} if last else None,
-            "stale": bool(cfg["enabled"] and cfg["sync_enabled"] and counts["feed"] and (hours is None or hours > STALE_HOURS)), "stale_hours": STALE_HOURS,
-            "key": {"source": "site" if d.get("key_hash") else "env" if os.environ.get("RESULT_BLOCKS_SECRET") else None,
-                    "rotated_at": _iso(d.get("key_rotated_at")), "rotated_by_name": d.get("key_rotated_by_name", "")},
-            "can_manage": has_permission(current_user, "manage_results"), "can_settings": full, "can_key": full and current_user.get("role") == "admin"}
+            "stale": bool(cfg["enabled"] and counts["feed"] and (hours is None or hours > STALE_HOURS)), "stale_hours": STALE_HOURS,
+            "key_configured": bool(os.environ.get("WAFIDEEN_FEEDING_URL") and os.environ.get("WAFIDEEN_FEEDING_KEY")),
+            "can_manage": has_permission(current_user, "manage_results"), "can_settings": full}
 
 
 @router.get("/results/blocks/search")
@@ -255,20 +248,7 @@ async def put_block_settings(data: dict = Body(...), current_user: dict = Depend
     msg, mmsg = str(data.get("message") or "").strip(), str(data.get("manual_message") or "").strip()
     if not (1 <= months <= 24) or not msg or not mmsg:
         raise HTTPException(status_code=400, detail="عدد الأشهر بين 1 و24، ونصّا الرسالتين مطلوبان")
-    vals = {"enabled": bool(data.get("enabled")), "sync_enabled": bool(data.get("sync_enabled")), "months": months, "message": msg, "manual_message": mmsg}
+    vals = {"enabled": bool(data.get("enabled")), "months": months, "message": msg, "manual_message": mmsg}
     await db.result_block_settings.update_one({"_id": REASON}, {"$set": {**vals, "updated_at": _now(), "updated_by_name": current_user.get("full_name", "")}}, upsert=True)
     await log_activity(current_user, "result_blocks_settings", "result_block_settings", REASON, "", vals)
-    return {"message": "تم حفظ الإعدادات" + ("" if vals["enabled"] else " — الحجب معطّل والجميع يرى نتائجه") + ("" if vals["sync_enabled"] else " — المزامنة موقوفة"), **vals}
-
-
-@router.post("/results/blocks/key/rotate")
-async def rotate_key(current_user: dict = Depends(get_current_user)):
-    """يولّد مفتاح مزامنة جديداً ويعرضه مرة واحدة — يُحفظ هنا بصمته فقط، والمفتاح السابق يتوقف فوراً"""
-    db = get_db()
-    await _full(db, current_user)
-    if current_user.get("role") != "admin":
-        raise HTTPException(status_code=403, detail="تغيير مفتاح المزامنة لمدير النظام فقط")
-    key = secrets.token_urlsafe(36)
-    await db.result_block_settings.update_one({"_id": REASON}, {"$set": {"key_hash": _hash(key), "key_rotated_at": _now(), "key_rotated_by_name": current_user.get("full_name", "")}}, upsert=True)
-    await log_activity(current_user, "result_blocks_key_rotate", "result_block_settings", REASON, "", {})
-    return {"key": key, "message": "تم توليد مفتاح جديد — انسخه الآن وضعه في نظام الوافدين، فلن يُعرض مرة أخرى. المفتاح السابق توقف."}
+    return {"message": "تم حفظ الإعدادات" + ("" if vals["enabled"] else " — الحجب معطّل والجميع يرى نتائجه"), **vals}

@@ -6,10 +6,9 @@ import { BlocksSettings } from './ResultBlocksSettings';
 
 export type BItem = { student_db_id: string; name: string; reg_no: string; department: string; level: any; status: string; in_feed: boolean; arrears_months: number | null;
   manual: boolean; lifted: boolean; state: string; blocked: boolean; by_name: string };
-export type BData = { enabled: boolean; sync_enabled: boolean; months: number; message: string; manual_message: string; items: BItem[]; total: number; pages: number; statuses: string[];
-  counts: { total: number; blocked: number; lifted: number; feed: number; manual: number }; stale: boolean; stale_hours: number; can_manage: boolean; can_settings: boolean; can_key: boolean;
-  key: { source: string | null; rotated_at: string | null; rotated_by_name: string };
-  last_sync: { at: string; hours_ago: number; received: number; matched: number; over_limit: number; unmatched: string[]; unmatched_count: number } | null };
+export type BData = { enabled: boolean; months: number; message: string; manual_message: string; items: BItem[]; total: number; pages: number; statuses: string[];
+  counts: { total: number; blocked: number; lifted: number; feed: number; manual: number }; stale: boolean; stale_hours: number; can_manage: boolean; can_settings: boolean; key_configured: boolean;
+  last_sync: { at: string; hours_ago: number; received: number; matched: number; over_limit: number; unmatched: string[]; unmatched_count: number; by_name?: string } | null };
 
 export const ST_AR: Record<string, string> = { active: 'نشط', graduated: 'خريج', repeat: 'إعادة', inactive: 'غير نشط', suspended: 'موقوف', withdrawn: 'منسحب', dismissed: 'مفصول' };
 const inp: any = { borderWidth: 1, borderColor: '#d7dce5', borderRadius: 8, paddingHorizontal: 10, paddingVertical: 8, fontSize: 13, textAlign: 'right', backgroundColor: '#fff' };
@@ -53,6 +52,7 @@ export const ResultBlocksPanel = () => {
   const [sq, setSq] = useState(''); const [found, setFound] = useState<BItem[] | null>(null);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [showSet, setShowSet] = useState(false);
+  const [busy, setBusy] = useState(false);
   const load = useCallback((pg = 1, flt = f) => api.get('/results/blocks', { params: { page: pg, limit: 50, ...Object.fromEntries(Object.entries(flt).filter(([, v]) => v !== '')) } })
     .then((r) => { setD(r.data); setPage(pg); setPicked([]); }).catch((e) => setMsg({ ok: false, text: e?.response?.data?.detail || 'تعذر الجلب' })), [f]);
   useEffect(() => { load(1); }, [f.state, f.source, f.status, f.months_min]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -62,22 +62,28 @@ export const ResultBlocksPanel = () => {
     try { const r = await api.post('/results/blocks/action', { action, student_db_ids: ids }); setMsg({ ok: true, text: r.data.message }); await load(page); if (found) search(); }
     catch (e: any) { setMsg({ ok: false, text: e?.response?.data?.detail || 'فشلت العملية' }); }
   };
+  const syncNow = async () => {
+    setMsg(null); setBusy(true);
+    try { const r = await api.post('/results/blocks/sync'); setMsg({ ok: true, text: r.data.message }); await load(1); }
+    catch (e: any) { setMsg({ ok: false, text: e?.response?.data?.detail || 'فشلت المزامنة — لم يتغير شيء' }); }
+    setBusy(false);
+  };
   if (!d) return msg ? <Text style={{ color: '#c62828', textAlign: 'right' }} testID="blocks-msg">{msg.text}</Text> : <ActivityIndicator style={{ margin: 20 }} />;
   const ls = d.last_sync; const all = d.items.map((i) => i.student_db_id);
   const pick = (id: string) => setPicked(picked.includes(id) ? picked.filter((x) => x !== id) : [...picked, id]);
   return (
     <View testID="result-blocks-panel">
-      {!d.key.source && <View style={[rs.card, red]} testID="blocks-no-secret"><Text style={{ color: '#c62828', textAlign: 'right', fontWeight: '700' }}>مفتاح المزامنة مع نظام الوافدين غير مضبوط — لن تُقبل أي مزامنة حتى يُولَّد من «الإعدادات والمفتاح».</Text></View>}
-      {!d.sync_enabled && <View style={[rs.card, { backgroundColor: '#fff7ed', borderColor: '#fed7aa' }]} testID="blocks-sync-paused"><Text style={{ color: '#c2410c', textAlign: 'right', fontWeight: '700' }}>المزامنة موقوفة يدوياً — بيانات التغذية تبقى كما هي حتى تُشغَّل.</Text></View>}
-      {d.stale && <View style={[rs.card, red]} testID="blocks-stale"><Text style={{ color: '#c62828', textAlign: 'right', fontWeight: '700' }}>تنبيه: لم تصل مزامنة منذ أكثر من {d.stale_hours} ساعة — قد يبقى من سدّد محجوباً. راجع نظام الوافدين.</Text></View>}
+      {!d.key_configured && <View style={[rs.card, red]} testID="blocks-no-secret"><Text style={{ color: '#c62828', textAlign: 'right', fontWeight: '700' }}>مفتاح المزامنة مع نظام الوافدين غير مضبوط في إعدادات الخادم — زر المزامنة لن يعمل حتى يُضاف.</Text></View>}
+      {d.stale && <View style={[rs.card, red]} testID="blocks-stale"><Text style={{ color: '#c62828', textAlign: 'right', fontWeight: '700' }}>تنبيه: لم تصل مزامنة منذ أكثر من {d.stale_hours} ساعة — قد يبقى من سدّد محجوباً. اضغط «مزامنة متأخرات التغذية».</Text></View>}
       <View style={[rs.card, { flexDirection: 'row-reverse', alignItems: 'center', gap: 12, flexWrap: 'wrap' }]}>
         <View style={{ flex: 1, minWidth: 260 }}>
-          <Text style={rs.title} testID="blocks-last-sync">{ls ? `آخر مزامنة: ${new Date(ls.at).toLocaleString('ar-EG')} (قبل ${ls.hours_ago} ساعة) — وصل ${ls.received} طالب · طابق ${ls.matched}` : 'لم تصل أي مزامنة من نظام الوافدين بعد'}</Text>
+          <Text style={rs.title} testID="blocks-last-sync">{ls ? `آخر مزامنة: ${new Date(ls.at).toLocaleString('ar-EG')} (قبل ${ls.hours_ago} ساعة) — وصل ${ls.received} طالب · طابق ${ls.matched}` : 'لم تُجرَ أي مزامنة مع نظام الوافدين بعد'}</Text>
           {!!ls?.unmatched_count && <Text style={{ color: '#c2410c', textAlign: 'right', fontSize: 12.5, marginTop: 4 }} testID="blocks-unmatched">أرقام قيد لم تطابق أي طالب ({ls.unmatched_count}): {ls.unmatched.join('، ')}</Text>}
           <Text style={{ textAlign: 'right', marginTop: 6, fontWeight: '800', color: d.enabled ? '#c62828' : '#64748b' }} testID="blocks-count">
             {d.enabled ? `المحجوبون حالياً: ${d.counts.blocked}` : 'الحجب معطّل — لا أحد محجوب'} · مرفوع عنهم: {d.counts.lifted} · من الوافدين: {d.counts.feed} · من الموقع: {d.counts.manual} · حد الحجب: {d.months} {d.months > 2 ? 'أشهر' : d.months === 2 ? 'شهران' : 'شهر'} فأكثر</Text>
         </View>
-        {d.can_settings && <Act label={showSet ? 'إخفاء الإعدادات' : 'الإعدادات والمفتاح'} color="#1a2540" onPress={() => setShowSet(!showSet)} testID="blocks-settings-toggle" />}
+        {d.can_settings && <Act label={busy ? 'جارٍ المزامنة…' : 'مزامنة متأخرات التغذية'} color="#2962ff" disabled={busy} onPress={syncNow} testID="blocks-sync-btn" />}
+        {d.can_settings && <Act label={showSet ? 'إخفاء الإعدادات' : 'الإعدادات'} color="#1a2540" onPress={() => setShowSet(!showSet)} testID="blocks-settings-toggle" />}
       </View>
       {showSet && d.can_settings && <BlocksSettings d={d} onSaved={(m) => { setMsg(m); load(page); }} />}
       {d.can_manage && <View style={rs.card}>
