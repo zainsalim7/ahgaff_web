@@ -185,3 +185,10 @@ def test_key_admin_only_and_hidden(env):
     r = requests.get(f"{API}/results/blocks", headers=env["admin"], timeout=30)
     assert r.json()["key_configured"] is True and r.json()["key_set_at"] and r.json()["can_key"] is True and "TEST_KEY_12345" not in r.text
     assert mdb.result_block_settings.find_one({"_id": "feeding_arrears"})["feed_key"] == "TEST_KEY_12345"
+    U = "https://example.invalid/api/internal/feeding-arrears"
+    assert requests.put(f"{API}/results/blocks/key", headers=env["admin"], json={"url": "http://x"}, timeout=30).status_code == 400
+    assert requests.put(f"{API}/results/blocks/key", headers=env["stu"], json={"url": U}, timeout=30).status_code == 403
+    assert requests.put(f"{API}/results/blocks/key", headers=env["admin"], json={"url": U}, timeout=30).status_code == 200
+    assert lst(env)["feed_url"] == U and mdb.result_block_settings.find_one({"_id": "feeding_arrears"})["feed_key"] == "TEST_KEY_12345"
+    r = requests.post(f"{API}/results/blocks/sync", headers=env["admin"], timeout=60)
+    assert r.status_code == 400 and "تعذر الاتصال" in r.json()["detail"]

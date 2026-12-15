@@ -66,9 +66,13 @@ async def _feed_key(db) -> Optional[str]:
     return (await _doc(db)).get("feed_key") or os.environ.get("WAFIDEEN_FEEDING_KEY")
 
 
+async def _feed_url(db) -> str:
+    return (await _doc(db)).get("feed_url") or os.environ.get("WAFIDEEN_FEEDING_URL") or FEED_URL
+
+
 async def _fetch_feed() -> dict:
     """يجلب متأخرات التغذية من نظام الوافدين — يرفع HTTPException برسالة واضحة عند أي فشل"""
-    url, key = os.environ.get("WAFIDEEN_FEEDING_URL") or FEED_URL, await _feed_key(get_db())
+    url, key = await _feed_url(get_db()), await _feed_key(get_db())
     if not key:
         raise HTTPException(status_code=400, detail="مفتاح المزامنة مع نظام الوافدين غير مُدخل — يدخله مدير النظام من «الإعدادات»")
     try:
@@ -190,7 +194,7 @@ async def list_blocks(q: str = "", state: str = "", source: str = "", status: st
             "last_sync": {**last, "at": _iso(at), "hours_ago": hours} if last else None,
             "stale": bool(cfg["enabled"] and counts["feed"] and (hours is None or hours > STALE_HOURS)), "stale_hours": STALE_HOURS,
             "key_configured": bool(d.get("feed_key") or os.environ.get("WAFIDEEN_FEEDING_KEY")),
-            "key_set_at": _iso(d.get("feed_key_at")), "key_set_by_name": d.get("feed_key_by_name", ""),
+            "feed_url": d.get("feed_url") or os.environ.get("WAFIDEEN_FEEDING_URL") or FEED_URL, "key_set_at": _iso(d.get("feed_key_at")), "key_set_by_name": d.get("feed_key_by_name", ""),
             "can_manage": has_permission(current_user, "manage_results"), "can_settings": full, "can_key": current_user.get("role") == "admin"}
 
 
@@ -266,9 +270,16 @@ async def put_feed_key(data: dict = Body(...), current_user: dict = Depends(get_
     """مدير النظام فقط: إدخال/تغيير مفتاح مزامنة الوافدين — لا يُعاد عرضه أبداً"""
     if current_user.get("role") != "admin":
         raise HTTPException(status_code=403, detail="إدخال مفتاح المزامنة لمدير النظام فقط")
-    key = str(data.get("key") or "").strip()
-    if len(key) < 8 or any(c.isspace() for c in key):
+    key, url = str(data.get("key") or "").strip(), str(data.get("url") or "").strip()
+    if not key and not url:
+        raise HTTPException(status_code=400, detail="أدخل المفتاح أو الرابط")
+    if key and (len(key) < 8 or any(c.isspace() for c in key)):
         raise HTTPException(status_code=400, detail="المفتاح قصير أو فيه مسافات")
-    await get_db().result_block_settings.update_one({"_id": REASON}, {"$set": {"feed_key": key, "feed_key_at": _now(), "feed_key_by_name": current_user.get("full_name", "")}}, upsert=True)
+    if url and (not url.startswith("https://") or any(c.isspace() for c in url)):
+        raise HTTPException(status_code=400, detail="الرابط يجب أن يبدأ بـ https:// وبلا مسافات")
+    vals: dict = {"feed_url": url} if url else {}
+    if key:
+        vals.update({"feed_key": key, "feed_key_at": _now(), "feed_key_by_name": current_user.get("full_name", "")})
+    await get_db().result_block_settings.update_one({"_id": REASON}, {"$set": vals}, upsert=True)
     await log_activity(current_user, "result_blocks_key_set", "result_block_settings", REASON, "", {})
-    return {"message": "تم حفظ مفتاح المزامنة — جرّب زر «مزامنة متأخرات التغذية»"}
+    return {"message": "تم الحفظ — جرّب زر «مزامنة متأخرات التغذية»"}

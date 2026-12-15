@@ -16,6 +16,8 @@ const Switch = ({ on, onPress, yes, no, testID }: { on: boolean; onPress: () => 
 export const BlocksSettings = ({ d, onSaved }: { d: BData; onSaved: (m: { ok: boolean; text: string }) => void }) => {
   const [v, setV] = useState({ enabled: d.enabled, months: String(d.months), message: d.message, manual_message: d.manual_message });
   const [key, setKey] = useState('');
+  const [url, setUrl] = useState(d.feed_url || '');
+  const saveUrl = () => api.put('/results/blocks/key', { url: url.trim() }).then((r) => onSaved({ ok: true, text: r.data.message })).catch(fail);
   const saveKey = () => api.put('/results/blocks/key', { key: key.trim() }).then((r) => { setKey(''); onSaved({ ok: true, text: r.data.message }); }).catch(fail);
   const fail = (e: any) => onSaved({ ok: false, text: e?.response?.data?.detail || 'فشلت العملية' });
   const save = () => api.put('/results/blocks/settings', { ...v, months: Number(v.months) }).then((r) => onSaved({ ok: true, text: r.data.message })).catch(fail);
@@ -39,6 +41,11 @@ export const BlocksSettings = ({ d, onSaved }: { d: BData; onSaved: (m: { ok: bo
           <TextInput style={[inp, { flex: 1, textAlign: 'left' }]} secureTextEntry autoComplete="off" placeholder="ألصق المفتاح الجديد هنا" value={key} onChangeText={setKey} testID="blocks-key-input" />
           <TouchableOpacity style={[rs.btn, { backgroundColor: '#b45309', opacity: key.trim() ? 1 : 0.45 }]} disabled={!key.trim()} onPress={saveKey} testID="blocks-key-save"><Text style={rs.btnTxt}>حفظ المفتاح</Text></TouchableOpacity>
         </View> : <Text style={hint}>إدخال المفتاح لمدير النظام فقط</Text>}
+        <Text style={hint}>رابط نظام الوافدين الذي تُجلب منه متأخرات التغذية</Text>
+        <View style={{ flexDirection: 'row-reverse', gap: 8, alignItems: 'center' }}>
+          <TextInput style={[inp, { flex: 1, textAlign: 'left' }]} editable={d.can_key} autoCapitalize="none" placeholder="https://..." value={url} onChangeText={setUrl} testID="blocks-url-input" />
+          {d.can_key && <TouchableOpacity style={[rs.btn, { backgroundColor: '#b45309', opacity: url.trim() ? 1 : 0.45 }]} disabled={!url.trim()} onPress={saveUrl} testID="blocks-url-save"><Text style={rs.btnTxt}>حفظ الرابط</Text></TouchableOpacity>}
+        </View>
       </View>
     </View>
   );

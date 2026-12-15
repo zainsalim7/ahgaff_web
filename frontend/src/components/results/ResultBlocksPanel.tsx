@@ -7,7 +7,7 @@ import { BlocksSettings } from './ResultBlocksSettings';
 export type BItem = { student_db_id: string; name: string; reg_no: string; department: string; level: any; status: string; in_feed: boolean; arrears_months: number | null;
   manual: boolean; lifted: boolean; state: string; blocked: boolean; by_name: string };
 export type BData = { enabled: boolean; months: number; message: string; manual_message: string; items: BItem[]; total: number; pages: number; statuses: string[];
-  counts: { total: number; blocked: number; lifted: number; feed: number; manual: number }; stale: boolean; stale_hours: number; can_manage: boolean; can_settings: boolean; can_key: boolean; key_configured: boolean; key_set_at: string | null; key_set_by_name: string;
+  counts: { total: number; blocked: number; lifted: number; feed: number; manual: number }; stale: boolean; stale_hours: number; can_manage: boolean; can_settings: boolean; can_key: boolean; key_configured: boolean; feed_url: string; key_set_at: string | null; key_set_by_name: string;
   last_sync: { at: string; hours_ago: number; received: number; matched: number; over_limit: number; unmatched: string[]; unmatched_count: number; by_name?: string } | null };
 
 export const ST_AR: Record<string, string> = { active: 'نشط', graduated: 'خريج', repeat: 'إعادة', inactive: 'غير نشط', suspended: 'موقوف', withdrawn: 'منسحب', dismissed: 'مفصول' };
