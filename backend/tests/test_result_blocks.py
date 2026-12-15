@@ -176,3 +176,12 @@ def test_replace_and_stale(env):
     assert lst(env)["stale"] is True
     sync(env, feed((REG2, 1)))
     assert lst(env)["stale"] is False
+
+
+def test_key_admin_only_and_hidden(env):
+    assert requests.put(f"{API}/results/blocks/key", headers=env["stu"], json={"key": "TEST_KEY_12345"}, timeout=30).status_code == 403
+    assert requests.put(f"{API}/results/blocks/key", headers=env["admin"], json={"key": "a b"}, timeout=30).status_code == 400
+    assert requests.put(f"{API}/results/blocks/key", headers=env["admin"], json={"key": "TEST_KEY_12345"}, timeout=30).status_code == 200
+    r = requests.get(f"{API}/results/blocks", headers=env["admin"], timeout=30)
+    assert r.json()["key_configured"] is True and r.json()["key_set_at"] and r.json()["can_key"] is True and "TEST_KEY_12345" not in r.text
+    assert mdb.result_block_settings.find_one({"_id": "feeding_arrears"})["feed_key"] == "TEST_KEY_12345"

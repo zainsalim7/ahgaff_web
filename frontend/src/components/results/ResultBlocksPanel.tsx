@@ -7,7 +7,7 @@ import { BlocksSettings } from './ResultBlocksSettings';
 export type BItem = { student_db_id: string; name: string; reg_no: string; department: string; level: any; status: string; in_feed: boolean; arrears_months: number | null;
   manual: boolean; lifted: boolean; state: string; blocked: boolean; by_name: string };
 export type BData = { enabled: boolean; months: number; message: string; manual_message: string; items: BItem[]; total: number; pages: number; statuses: string[];
-  counts: { total: number; blocked: number; lifted: number; feed: number; manual: number }; stale: boolean; stale_hours: number; can_manage: boolean; can_settings: boolean; key_configured: boolean;
+  counts: { total: number; blocked: number; lifted: number; feed: number; manual: number }; stale: boolean; stale_hours: number; can_manage: boolean; can_settings: boolean; can_key: boolean; key_configured: boolean; key_set_at: string | null; key_set_by_name: string;
   last_sync: { at: string; hours_ago: number; received: number; matched: number; over_limit: number; unmatched: string[]; unmatched_count: number; by_name?: string } | null };
 
 export const ST_AR: Record<string, string> = { active: 'نشط', graduated: 'خريج', repeat: 'إعادة', inactive: 'غير نشط', suspended: 'موقوف', withdrawn: 'منسحب', dismissed: 'مفصول' };
@@ -73,7 +73,7 @@ export const ResultBlocksPanel = () => {
   const pick = (id: string) => setPicked(picked.includes(id) ? picked.filter((x) => x !== id) : [...picked, id]);
   return (
     <View testID="result-blocks-panel">
-      {!d.key_configured && <View style={[rs.card, red]} testID="blocks-no-secret"><Text style={{ color: '#c62828', textAlign: 'right', fontWeight: '700' }}>مفتاح المزامنة مع نظام الوافدين غير مضبوط في إعدادات الخادم — زر المزامنة لن يعمل حتى يُضاف.</Text></View>}
+      {!d.key_configured && <View style={[rs.card, red]} testID="blocks-no-secret"><Text style={{ color: '#c62828', textAlign: 'right', fontWeight: '700' }}>مفتاح المزامنة مع نظام الوافدين غير مُدخل — زر المزامنة لن يعمل حتى يدخله مدير النظام من «الإعدادات».</Text></View>}
       {d.stale && <View style={[rs.card, red]} testID="blocks-stale"><Text style={{ color: '#c62828', textAlign: 'right', fontWeight: '700' }}>تنبيه: لم تصل مزامنة منذ أكثر من {d.stale_hours} ساعة — قد يبقى من سدّد محجوباً. اضغط «مزامنة متأخرات التغذية».</Text></View>}
       <View style={[rs.card, { flexDirection: 'row-reverse', alignItems: 'center', gap: 12, flexWrap: 'wrap' }]}>
         <View style={{ flex: 1, minWidth: 260 }}>
@@ -83,9 +83,9 @@ export const ResultBlocksPanel = () => {
             {d.enabled ? `المحجوبون حالياً: ${d.counts.blocked}` : 'الحجب معطّل — لا أحد محجوب'} · مرفوع عنهم: {d.counts.lifted} · من الوافدين: {d.counts.feed} · من الموقع: {d.counts.manual} · حد الحجب: {d.months} {d.months > 2 ? 'أشهر' : d.months === 2 ? 'شهران' : 'شهر'} فأكثر</Text>
         </View>
         {d.can_settings && <Act label={busy ? 'جارٍ المزامنة…' : 'مزامنة متأخرات التغذية'} color="#2962ff" disabled={busy} onPress={syncNow} testID="blocks-sync-btn" />}
-        {d.can_settings && <Act label={showSet ? 'إخفاء الإعدادات' : 'الإعدادات'} color="#1a2540" onPress={() => setShowSet(!showSet)} testID="blocks-settings-toggle" />}
+        {(d.can_settings || d.can_key) && <Act label={showSet ? 'إخفاء الإعدادات' : 'الإعدادات'} color="#1a2540" onPress={() => setShowSet(!showSet)} testID="blocks-settings-toggle" />}
       </View>
-      {showSet && d.can_settings && <BlocksSettings d={d} onSaved={(m) => { setMsg(m); load(page); }} />}
+      {showSet && (d.can_settings || d.can_key) && <BlocksSettings d={d} onSaved={(m) => { setMsg(m); load(page); }} />}
       {d.can_manage && <View style={rs.card}>
         <Text style={[rs.title, { marginBottom: 8 }]}>إضافة طالب للحجب من الموقع</Text>
         <View style={{ flexDirection: 'row-reverse', gap: 8, alignItems: 'center' }}>

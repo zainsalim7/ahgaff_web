@@ -15,6 +15,8 @@ const Switch = ({ on, onPress, yes, no, testID }: { on: boolean; onPress: () => 
 
 export const BlocksSettings = ({ d, onSaved }: { d: BData; onSaved: (m: { ok: boolean; text: string }) => void }) => {
   const [v, setV] = useState({ enabled: d.enabled, months: String(d.months), message: d.message, manual_message: d.manual_message });
+  const [key, setKey] = useState('');
+  const saveKey = () => api.put('/results/blocks/key', { key: key.trim() }).then((r) => { setKey(''); onSaved({ ok: true, text: r.data.message }); }).catch(fail);
   const fail = (e: any) => onSaved({ ok: false, text: e?.response?.data?.detail || 'فشلت العملية' });
   const save = () => api.put('/results/blocks/settings', { ...v, months: Number(v.months) }).then((r) => onSaved({ ok: true, text: r.data.message })).catch(fail);
   return (
@@ -29,7 +31,15 @@ export const BlocksSettings = ({ d, onSaved }: { d: BData; onSaved: (m: { ok: bo
       <Text style={hint}>رسالة الطالب المحجوب من الإدارة</Text>
       <TextInput style={inp} value={v.manual_message} onChangeText={(x) => setV({ ...v, manual_message: x })} testID="blocks-manual-message" />
       <TouchableOpacity style={[rs.btn, { backgroundColor: '#2962ff', alignSelf: 'flex-end', marginTop: 10 }]} onPress={save} testID="blocks-save-btn"><Text style={rs.btnTxt}>حفظ الإعدادات</Text></TouchableOpacity>
-      <Text style={hint} testID="blocks-key-info">{d.key_configured ? 'مفتاح المزامنة مضبوط في إعدادات الخادم. يولّده مدير نظام الوافدين، وإن غيّره يجب تحديثه هنا.' : 'مفتاح المزامنة غير مضبوط في إعدادات الخادم.'}</Text>
+      <View style={{ borderTopWidth: 1, borderColor: '#eef1f6', marginTop: 14, paddingTop: 12 }}>
+        <Text style={rs.title}>مفتاح مزامنة الوافدين</Text>
+        <Text style={hint} testID="blocks-key-info">{d.key_set_at ? `مُدخل — ${d.key_set_by_name} · ${new Date(d.key_set_at).toLocaleString('ar-EG')}` : d.key_configured ? 'مُدخل من إعدادات الخادم. إدخال مفتاح هنا يحل محله.' : 'لم يُدخل مفتاح بعد'}
+          {' · '}يولّده مدير نظام الوافدين. لا يُعرض بعد الحفظ.</Text>
+        {d.can_key ? <View style={{ flexDirection: 'row-reverse', gap: 8, alignItems: 'center' }}>
+          <TextInput style={[inp, { flex: 1, textAlign: 'left' }]} secureTextEntry autoComplete="off" placeholder="ألصق المفتاح الجديد هنا" value={key} onChangeText={setKey} testID="blocks-key-input" />
+          <TouchableOpacity style={[rs.btn, { backgroundColor: '#b45309', opacity: key.trim() ? 1 : 0.45 }]} disabled={!key.trim()} onPress={saveKey} testID="blocks-key-save"><Text style={rs.btnTxt}>حفظ المفتاح</Text></TouchableOpacity>
+        </View> : <Text style={hint}>إدخال المفتاح لمدير النظام فقط</Text>}
+      </View>
     </View>
   );
 };

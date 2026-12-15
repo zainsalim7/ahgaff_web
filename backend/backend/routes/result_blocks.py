@@ -60,11 +60,16 @@ async def student_block(db, student: dict) -> Optional[str]:
     return cfg["manual_message"] if st == "manual" else None
 
 
+async def _feed_key(db) -> Optional[str]:
+    """المفتاح المُدخل من الموقع أولاً، وإلا مفتاح البيئة"""
+    return (await _doc(db)).get("feed_key") or os.environ.get("WAFIDEEN_FEEDING_KEY")
+
+
 async def _fetch_feed() -> dict:
     """يجلب متأخرات التغذية من نظام الوافدين — يرفع HTTPException برسالة واضحة عند أي فشل"""
-    url, key = os.environ.get("WAFIDEEN_FEEDING_URL"), os.environ.get("WAFIDEEN_FEEDING_KEY")
+    url, key = os.environ.get("WAFIDEEN_FEEDING_URL"), await _feed_key(get_db())
     if not url or not key:
-        raise HTTPException(status_code=503, detail="مفتاح أو رابط المزامنة مع نظام الوافدين غير مضبوط في إعدادات الخادم")
+        raise HTTPException(status_code=400, detail="مفتاح المزامنة مع نظام الوافدين غير مُدخل — يدخله مدير النظام من «الإعدادات»")
     try:
         async with httpx.AsyncClient(timeout=30) as c:
             r = await c.get(url, headers={"Authorization": f"Bearer {key}"})
@@ -183,8 +188,9 @@ async def list_blocks(q: str = "", state: str = "", source: str = "", status: st
     return {**cfg, "items": rows[(page - 1) * limit: page * limit], "total": len(rows), "page": page, "pages": max(1, -(-len(rows) // limit)), "counts": counts, "statuses": statuses,
             "last_sync": {**last, "at": _iso(at), "hours_ago": hours} if last else None,
             "stale": bool(cfg["enabled"] and counts["feed"] and (hours is None or hours > STALE_HOURS)), "stale_hours": STALE_HOURS,
-            "key_configured": bool(os.environ.get("WAFIDEEN_FEEDING_URL") and os.environ.get("WAFIDEEN_FEEDING_KEY")),
-            "can_manage": has_permission(current_user, "manage_results"), "can_settings": full}
+            "key_configured": bool(d.get("feed_key") or os.environ.get("WAFIDEEN_FEEDING_KEY")),
+            "key_set_at": _iso(d.get("feed_key_at")), "key_set_by_name": d.get("feed_key_by_name", ""),
+            "can_manage": has_permission(current_user, "manage_results"), "can_settings": full, "can_key": current_user.get("role") == "admin"}
 
 
 @router.get("/results/blocks/search")
@@ -252,3 +258,16 @@ async def put_block_settings(data: dict = Body(...), current_user: dict = Depend
     await db.result_block_settings.update_one({"_id": REASON}, {"$set": {**vals, "updated_at": _now(), "updated_by_name": current_user.get("full_name", "")}}, upsert=True)
     await log_activity(current_user, "result_blocks_settings", "result_block_settings", REASON, "", vals)
     return {"message": "تم حفظ الإعدادات" + ("" if vals["enabled"] else " — الحجب معطّل والجميع يرى نتائجه"), **vals}
+
+
+@router.put("/results/blocks/key")
+async def put_feed_key(data: dict = Body(...), current_user: dict = Depends(get_current_user)):
+    """مدير النظام فقط: إدخال/تغيير مفتاح مزامنة الوافدين — لا يُعاد عرضه أبداً"""
+    if current_user.get("role") != "admin":
+        raise HTTPException(status_code=403, detail="إدخال مفتاح المزامنة لمدير النظام فقط")
+    key = str(data.get("key") or "").strip()
+    if len(key) < 8 or any(c.isspace() for c in key):
+        raise HTTPException(status_code=400, detail="المفتاح قصير أو فيه مسافات")
+    await get_db().result_block_settings.update_one({"_id": REASON}, {"$set": {"feed_key": key, "feed_key_at": _now(), "feed_key_by_name": current_user.get("full_name", "")}}, upsert=True)
+    await log_activity(current_user, "result_blocks_key_set", "result_block_settings", REASON, "", {})
+    return {"message": "تم حفظ مفتاح المزامنة — جرّب زر «مزامنة متأخرات التغذية»"}
