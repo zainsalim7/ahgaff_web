@@ -161,6 +161,21 @@ def test_filters_and_search(env):
     assert requests.get(f"{API}/results/blocks/search", headers=env["stu"], params={"q": REG}, timeout=30).status_code == 403
 
 
+def test_notify_selected(env):
+    uid = str(mdb.students.find_one({"student_id": REG})["user_id"])
+    n0 = mdb.notifications.count_documents({"user_id": uid, "title": "تنبيه: حجب النتيجة"})
+    N = lambda ids, h=None: requests.post(f"{API}/results/blocks/notify", headers=h or env["admin"], json={"student_db_ids": ids}, timeout=30)
+    assert N([env["sid"]], env["stu"]).status_code == 403 and N([]).status_code == 400
+    r = N([env["sid"]])
+    assert r.status_code == 200 and r.json()["sent"] == 1, r.text
+    assert mdb.notifications.count_documents({"user_id": uid, "title": "تنبيه: حجب النتيجة"}) == n0 + 1
+    assert item(env)["notified_at"] and item(env)["notified_count"] == 1
+    act(env, "block", [env["sid"]])
+    assert N([env["sid"]]).status_code == 400  # محجوب من الإدارة: لا يُشعر
+    act(env, "auto", [env["sid"]])
+    mdb.notifications.delete_many({"user_id": uid, "title": "تنبيه: حجب النتيجة"})
+
+
 def test_disable(env):
     requests.put(f"{API}/results/blocks/settings", headers=env["admin"], json={**BASE, "enabled": False}, timeout=30)
     assert not me(env)[0].get("paused") and lst(env)["counts"]["blocked"] == 0

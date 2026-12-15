@@ -14,7 +14,7 @@ const Switch = ({ on, onPress, yes, no, testID }: { on: boolean; onPress: () => 
 );
 
 export const BlocksSettings = ({ d, onSaved }: { d: BData; onSaved: (m: { ok: boolean; text: string }) => void }) => {
-  const [v, setV] = useState({ enabled: d.enabled, months: String(d.months), message: d.message, manual_message: d.manual_message });
+  const [v, setV] = useState({ enabled: d.enabled, months: String(d.months), message: d.message, manual_message: d.manual_message, notify_message: d.notify_message });
   const [key, setKey] = useState('');
   const [url, setUrl] = useState(d.feed_url || '');
   const saveUrl = () => api.put('/results/blocks/key', { url: url.trim() }).then((r) => onSaved({ ok: true, text: r.data.message })).catch(fail);
@@ -32,6 +32,8 @@ export const BlocksSettings = ({ d, onSaved }: { d: BData; onSaved: (m: { ok: bo
       <TextInput style={[inp, { minHeight: 48 }]} multiline value={v.message} onChangeText={(x) => setV({ ...v, message: x })} testID="blocks-message" />
       <Text style={hint}>رسالة الطالب المحجوب من الإدارة</Text>
       <TextInput style={inp} value={v.manual_message} onChangeText={(x) => setV({ ...v, manual_message: x })} testID="blocks-manual-message" />
+      <Text style={hint}>نص الإشعار المسبق لمن ستُحجب نتيجته (يُرسل بزر «إشعار المحدد»)</Text>
+      <TextInput style={[inp, { minHeight: 48 }]} multiline value={v.notify_message} onChangeText={(x) => setV({ ...v, notify_message: x })} testID="blocks-notify-message" />
       <TouchableOpacity style={[rs.btn, { backgroundColor: '#2962ff', alignSelf: 'flex-end', marginTop: 10 }]} onPress={save} testID="blocks-save-btn"><Text style={rs.btnTxt}>حفظ الإعدادات</Text></TouchableOpacity>
       <View style={{ borderTopWidth: 1, borderColor: '#eef1f6', marginTop: 14, paddingTop: 12 }}>
         <Text style={rs.title}>مفتاح مزامنة الوافدين</Text>

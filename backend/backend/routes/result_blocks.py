@@ -1,4 +1,5 @@
 """⛔ حجب عرض نتيجة الطالب: متأخرات تغذية الوافدين (تُجلب بزر المزامنة، استبدال كامل) + حجب/رفع يدوي من الإدارة — منع عرض فقط"""
+import asyncio
 import os
 import re
 import uuid
@@ -16,7 +17,10 @@ router = APIRouter()
 REASON = "feeding_arrears"
 DEFAULTS = {"enabled": True, "months": 3,
             "message": "نتيجتك محجوبة لوجود متأخرات تغذية ({n} أشهر فأكثر) — يرجى مراجعة إدارة شؤون الوافدين",
-            "manual_message": "نتيجتك محجوبة — يرجى مراجعة الإدارة"}
+            "manual_message": "نتيجتك محجوبة — يرجى مراجعة الإدارة",
+            "notify_message": "عليك متأخرات تغذية، وستُحجب نتيجتك ما لم تسدد — يرجى مراجعة إدارة شؤون الوافدين"}
+NOTIFY_TITLE = "تنبيه: حجب النتيجة"
+_BG: set = set()
 STALE_HOURS = 36
 FEED_URL = "https://api.wafideen.ahgaff.net/api/internal/feeding-arrears"
 ACTIONS = ("block", "lift", "auto")
@@ -155,7 +159,7 @@ def _row(sid: str, s: dict, b: dict, cfg: dict, deps: dict) -> dict:
             "department": deps.get(str(s.get("department_id") or ""), ""), "level": s.get("level"), "status": s.get("status") or "active",
             "in_feed": bool(b.get("in_feed")), "arrears_months": b.get("arrears_months"), "synced_at": _iso(b.get("synced_at")),
             "manual": bool(b.get("manual")), "lifted": bool(b.get("lifted")), "state": st, "blocked": cfg["enabled"] and st in ("arrears", "manual"),
-            "by_name": b.get("by_name", ""), "note": b.get("note", ""), "acted_at": _iso(b.get("acted_at"))}
+            "notified_at": _iso(b.get("notified_at")), "notified_count": b.get("notified_count", 0), "by_name": b.get("by_name", ""), "note": b.get("note", ""), "acted_at": _iso(b.get("acted_at"))}
 
 
 @router.get("/results/blocks")
@@ -248,6 +252,43 @@ async def block_action(data: dict = Body(...), current_user: dict = Depends(get_
     return {"done": len(ok), "already_from_feed": already, "skipped": len(ids) - len(ok), "message": msg}
 
 
+@router.post("/results/blocks/notify")
+async def notify_selected(data: dict = Body(...), current_user: dict = Depends(get_current_user)):
+    """إشعار يدوي للطلاب المحددين بأن نتيجتهم ستُحجب — يُتجاوز المحجوب من الإدارة يدوياً ومن ليس له حساب"""
+    _manage(current_user)
+    db = get_db()
+    ids = list(dict.fromkeys(str(x) for x in data.get("student_db_ids") or [] if ObjectId.is_valid(str(x))))
+    if not ids:
+        raise HTTPException(status_code=400, detail="اختر طالباً واحداً على الأقل")
+    sc = await _user_scope(db, current_user)
+    cfg = _cfg(await _doc(db))
+    blocks = {b["student_db_id"]: b async for b in db.result_blocks.find({"reason": REASON, "student_db_id": {"$in": ids}})}
+    studs = {str(s["_id"]): s async for s in db.students.find({"_id": {"$in": [ObjectId(x) for x in ids]}}, {"user_id": 1, "department_id": 1})}
+    ok = [x for x in ids if x in studs and (sc is None or str(studs[x].get("department_id") or "") in sc["deps"])]
+    manual = [x for x in ok if _state(blocks.get(x) or {}, cfg) == "manual"]
+    send = [x for x in ok if x not in manual and studs[x].get("user_id")]
+    if not send:
+        raise HTTPException(status_code=400, detail="لا أحد من المحددين يمكن إشعاره (محجوب من الإدارة، أو بلا حساب في التطبيق، أو خارج نطاقك)")
+    uids = [str(studs[x]["user_id"]) for x in send]
+    body, now = cfg["notify_message"], _now()
+    payload = {"type": "results", "route": "/results"}
+    await db.notifications.insert_many([{"user_id": u, "title": NOTIFY_TITLE, "message": body, "type": "results", "data": payload, "is_read": False, "created_at": now.isoformat()} for u in uids])
+    await db.result_blocks.update_many({"reason": REASON, "student_db_id": {"$in": send}}, {"$set": {"notified_at": now, "notified_by_name": current_user.get("full_name", "")}, "$inc": {"notified_count": 1}})
+    tok = await db.fcm_tokens.find({"user_id": {"$in": uids}}, {"token": 1, "user_id": 1}).to_list(None)
+    tokens = list({t["token"] for t in tok if t.get("token")})
+    if tokens:
+        from services.firebase_service import send_notification_to_many
+        t = asyncio.create_task(send_notification_to_many(tokens, NOTIFY_TITLE, body, payload))
+        _BG.add(t)
+        t.add_done_callback(_BG.discard)
+    await log_activity(current_user, "result_blocks_notify", "result_blocks", ",".join(send[:20]), "", {"count": len(send)})
+    with_dev = len({t["user_id"] for t in tok})
+    msg = f"أُرسل الإشعار إلى {len(send)} طالب (يظهر في إشعارات التطبيق) — {with_dev} منهم لديه جهاز مسجّل للتنبيه الفوري"
+    skipped = len(ids) - len(send)
+    return {"sent": len(send), "with_device": with_dev, "skipped_manual": len(manual), "skipped": skipped,
+            "message": msg + (f" · تُجوهل {skipped} (محجوب من الإدارة: {len(manual)}، والباقي بلا حساب أو خارج نطاقك)" if skipped else "")}
+
+
 @router.put("/results/blocks/settings")
 async def put_block_settings(data: dict = Body(...), current_user: dict = Depends(get_current_user)):
     db = get_db()
@@ -260,6 +301,8 @@ async def put_block_settings(data: dict = Body(...), current_user: dict = Depend
     if not (1 <= months <= 24) or not msg or not mmsg:
         raise HTTPException(status_code=400, detail="عدد الأشهر بين 1 و24، ونصّا الرسالتين مطلوبان")
     vals = {"enabled": bool(data.get("enabled")), "months": months, "message": msg, "manual_message": mmsg}
+    if str(data.get("notify_message") or "").strip():
+        vals["notify_message"] = str(data["notify_message"]).strip()
     await db.result_block_settings.update_one({"_id": REASON}, {"$set": {**vals, "updated_at": _now(), "updated_by_name": current_user.get("full_name", "")}}, upsert=True)
     await log_activity(current_user, "result_blocks_settings", "result_block_settings", REASON, "", vals)
     return {"message": "تم حفظ الإعدادات" + ("" if vals["enabled"] else " — الحجب معطّل والجميع يرى نتائجه"), **vals}

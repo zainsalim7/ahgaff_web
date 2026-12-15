@@ -1,12 +1,12 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { View, Text, TextInput, TouchableOpacity, ActivityIndicator } from 'react-native';
+import { View, Text, TextInput, TouchableOpacity, ActivityIndicator, Platform } from 'react-native';
 import api from '../../services/api';
 import { rs } from './resultsUi';
 import { BlocksSettings } from './ResultBlocksSettings';
 
 export type BItem = { student_db_id: string; name: string; reg_no: string; department: string; level: any; status: string; in_feed: boolean; arrears_months: number | null;
-  manual: boolean; lifted: boolean; state: string; blocked: boolean; by_name: string };
-export type BData = { enabled: boolean; months: number; message: string; manual_message: string; items: BItem[]; total: number; pages: number; statuses: string[];
+  manual: boolean; lifted: boolean; state: string; blocked: boolean; by_name: string; notified_at: string | null; notified_count: number };
+export type BData = { enabled: boolean; months: number; message: string; manual_message: string; notify_message: string; items: BItem[]; total: number; pages: number; statuses: string[];
   counts: { total: number; blocked: number; lifted: number; feed: number; manual: number }; stale: boolean; stale_hours: number; can_manage: boolean; can_settings: boolean; can_key: boolean; key_configured: boolean; feed_url: string; key_set_at: string | null; key_set_by_name: string;
   last_sync: { at: string; hours_ago: number; received: number; matched: number; over_limit: number; unmatched: string[]; unmatched_count: number; by_name?: string } | null };
 
@@ -32,6 +32,7 @@ const Row = ({ i, on, picked, onPick, onAct, canManage, prefix }: { i: BItem; on
         <Text style={rs.title}>{i.name || '—'} · {i.reg_no}</Text>
         <Text style={{ color: '#94a3b8', fontSize: 11.5, textAlign: 'right' }}>{i.department}{i.level ? ` · المستوى ${i.level}` : ''} · {ST_AR[i.status] || i.status} · {i.in_feed ? 'من الوافدين' : 'أُضيف من الموقع'}
           {i.manual && i.in_feed ? ' · مطلوب من الإدارة أيضاً' : ''}{(i.manual || i.lifted) && i.by_name ? ` · ${i.by_name}` : ''}</Text>
+        {!!i.notified_at && <Text style={{ color: '#1565c0', fontSize: 11.5, textAlign: 'right' }} testID={`${prefix}-notified-${i.student_db_id}`}>أُشعر {i.notified_count > 1 ? `${i.notified_count} مرات، آخرها ` : ''}{new Date(i.notified_at).toLocaleString('ar-EG')}</Text>}
       </View>
       <Text style={{ fontSize: 12.5, fontWeight: '700', color: '#475569', minWidth: 90, textAlign: 'center' }} testID={`${prefix}-arrears-${i.student_db_id}`}>{arrears(i)}</Text>
       <Text style={{ fontSize: 12.5, fontWeight: '800', color, minWidth: 130, textAlign: 'center' }} testID={`${prefix}-state-${i.student_db_id}`}>{txt}</Text>
@@ -61,6 +62,12 @@ export const ResultBlocksPanel = () => {
     setMsg(null);
     try { const r = await api.post('/results/blocks/action', { action, student_db_ids: ids }); setMsg({ ok: true, text: r.data.message }); await load(page); if (found) search(); }
     catch (e: any) { setMsg({ ok: false, text: e?.response?.data?.detail || 'فشلت العملية' }); }
+  };
+  const notify = async () => {
+    if (Platform.OS === 'web' && !window.confirm(`سيُرسل إشعار إلى ${picked.length} طالب بالنص:\n«${d?.notify_message}»\nمتابعة؟`)) return;
+    setMsg(null);
+    try { const r = await api.post('/results/blocks/notify', { student_db_ids: picked }); setMsg({ ok: true, text: r.data.message }); await load(page); }
+    catch (e: any) { setMsg({ ok: false, text: e?.response?.data?.detail || 'فشل الإرسال' }); }
   };
   const syncNow = async () => {
     setMsg(null); setBusy(true);
@@ -114,6 +121,7 @@ export const ResultBlocksPanel = () => {
         <Text style={{ fontSize: 12.5, color: '#475569' }} testID="blocks-picked-count">المحدد: {picked.length}</Text>
         <Act label="رفع الحجب عن المحدد" color="#16a34a" disabled={!picked.length} onPress={() => act('lift', picked)} testID="blocks-bulk-lift" />
         <Act label="حجب المحدد" color="#b91c1c" disabled={!picked.length} onPress={() => act('block', picked)} testID="blocks-bulk-block" />
+        <Act label="إشعار المحدد" color="#1565c0" disabled={!picked.length} onPress={notify} testID="blocks-bulk-notify" />
         <Act label="إعادة المحدد للتلقائي" color="#64748b" disabled={!picked.length} onPress={() => act('auto', picked)} testID="blocks-bulk-auto" />
       </View>}
       {!d.items.length ? <Text style={{ color: '#94a3b8', textAlign: 'right' }} testID="blocks-none">لا يوجد طلاب مطابقون</Text>
