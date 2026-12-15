@@ -20090,6 +20090,8 @@ app.include_router(letters_router, prefix="/api")
 app.include_router(letterheads_router, prefix="/api")
 app.include_router(grades_router, prefix="/api")
 app.include_router(student_results_router, prefix="/api")
+from routes.result_blocks import router as result_blocks_router
+app.include_router(result_blocks_router, prefix="/api")
 app.include_router(results_center_router, prefix="/api")
 app.include_router(certificates_router, prefix="/api")
 app.include_router(student_cards_router, prefix="/api")

@@ -13,6 +13,8 @@ from fastapi.responses import StreamingResponse
 from .deps import get_current_user, get_db, has_permission, log_activity
 from .prep_leave import _user_scope, _target_in_scope
 
+from .result_blocks import student_block
+
 router = APIRouter()
 
 VALS = ["status", "gpa", "grade"]
@@ -172,6 +174,9 @@ async def get_my_results(current_user: dict = Depends(get_current_user)):
         return {"levels": []}
     if await _student_paused(db, student):
         return {"levels": [], "paused": True, "message": PAUSED_MSG}
+    bm = await student_block(db, student)
+    if bm:
+        return {"levels": [], "paused": True, "message": bm}
     groups: dict = {}
     async for e in db.result_entries.find({"reg_no": reg}):
         groups.setdefault(e["level"], {}).setdefault(e["semester"], []).append(e)
@@ -820,6 +825,9 @@ async def get_my_grades(current_user: dict = Depends(get_current_user)):
         return {"semesters": []}
     if await _student_paused(db, student):
         return {"semesters": [], "paused": True, "message": PAUSED_MSG}
+    bm = await student_block(db, student)
+    if bm:
+        return {"semesters": [], "paused": True, "message": bm}
     sid, reg = str(student["_id"]), _text(student.get("student_id"))
     recs = await db.student_grades.find({"$or": [{"student_db_id": sid}] + ([{"student_db_id": {"$in": ["", None]}, "reg_no": reg}] if reg else [])}).to_list(100)
     draft_imports = {b["grade_import_id"] async for b in db.result_batches.find(

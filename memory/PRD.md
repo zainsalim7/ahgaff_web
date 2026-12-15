@@ -500,3 +500,11 @@
   - تنبيه `unmarked_zero_courses`: مقررات لم يُرصد امتحانها لأي طالب واحتُسبت صفراً (احتمال مقرر مكرر).
   - إعدادات اللائحة: استُبدل «موروث/مخصّص» بـ«كما في الكلية/كما في القسم» و«خاص بهذا النطاق».
   - لم تُفحص الواجهة بلقطة شاشة.
+- 2026-12-15: حجب نتيجة الوافد المتعثر في رسوم التغذية (الجزء الأكاديمي فقط؛ حساب المتعثرين والإرسال في نظام الوافدين خارج هذا المشروع).
+  - `routes/result_blocks.py`: `POST /api/internal/result-blocks/sync` (Bearer `RESULT_BLOCKS_SECRET`، `{reason:"feeding_arrears", student_ids:[أرقام القيد], confirm_empty?}`) قائمة كاملة replace، و`GET /api/internal/result-blocks/config` يعيد `months` و`enabled` لنظام الوافدين.
+  - حماية: القائمة الفارغة تُرفض (400) إلا مع `confirm_empty=true`؛ قائمة لا يطابق منها أي رقم قيد تُرفض؛ غير المطابق يُعاد في `unmatched` ويُعرض في اللوحة.
+  - التخزين بلا حذف: `result_blocks` (active/lifted_at)، `result_block_exempt` (استثناء يدوي منفصل لا تمسه المزامنة)، `result_block_settings`، `result_block_syncs` (سجل).
+  - `/students/me/results` و`/students/me/grades` تعيدان `paused:true` برسالة الحجب؛ إيقاف الكلية/القسم العام له الأولوية. إشعار نشر النتيجة لا يُمنع (قرار المستخدم).
+  - الإدارة: `GET /results/blocks`، `PUT /results/blocks/settings` (تفعيل، أشهر، رسالة مع `{n}`)، `POST /results/blocks/exempt`. الواجهة: زر «حجب متأخرات التغذية» في صفحة النتائج (`ResultBlocksPanel`)، مع تنبيه تأخر المزامنة فوق 36 ساعة.
+  - الاختبار: `tests/test_result_blocks.py` (المزامنة اختُبرت باستدعاء الدالة مباشرة لأن `RESULT_BLOCKS_SECRET` لم يُضبط بعد؛ عبر HTTP اختُبر الرفض فقط).
+  - 2026-12-15: ضُبط `RESULT_BLOCKS_SECRET` واختُبرت المزامنة كاملة عبر HTTP (حجب، رفض الفارغة، رفع الحجب). المتبقي: تنفيذ الجزء الخاص بنظام الوافدين عندهم، والنشر.
