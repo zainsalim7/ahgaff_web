@@ -17,7 +17,7 @@ const red = { backgroundColor: '#ffebee', borderColor: '#ffcdd2' };
 const EMPTY = { q: '', state: '', source: '', status: '', months_min: '' };
 const arrears = (i: BItem) => !i.in_feed ? '—' : !i.arrears_months ? 'لا متأخرات' : i.arrears_months === 1 ? 'شهر' : i.arrears_months === 2 ? 'شهران' : `${i.arrears_months} أشهر`;
 const stateOf = (i: BItem, on: boolean) => i.lifted ? ['مرفوع عنه', '#2e7d32'] : !on ? ['الحجب معطّل', '#64748b'] : i.state === 'manual' ? ['محجوب — من الإدارة', '#b91c1c']
-  : i.state === 'arrears' ? ['محجوب — متأخرات', '#b91c1c'] : ['غير محجوب', '#64748b'];
+  : i.state === 'arrears' ? ['محجوب — متأخرات', '#b91c1c'] : i.state === 'exempt' ? ['خريج — لا يُحجب', '#1565c0'] : ['غير محجوب', '#64748b'];
 
 const Act = ({ label, color, onPress, testID, disabled }: { label: string; color: string; onPress: () => void; testID: string; disabled?: boolean }) => (
   <TouchableOpacity style={[rs.btn, { backgroundColor: color, opacity: disabled ? 0.45 : 1, paddingVertical: 7 }]} onPress={onPress} disabled={disabled} testID={testID}><Text style={rs.btnTxt}>{label}</Text></TouchableOpacity>

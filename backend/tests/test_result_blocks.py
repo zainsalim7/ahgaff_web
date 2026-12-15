@@ -176,6 +176,22 @@ def test_notify_selected(env):
     mdb.notifications.delete_many({"user_id": uid, "title": "تنبيه: حجب النتيجة"})
 
 
+def test_graduate_not_blocked_by_arrears(env):
+    from bson import ObjectId
+    oid = ObjectId(env["sid"])
+    old = mdb.students.find_one({"_id": oid}).get("status")
+    assert me(env)[0].get("paused") is True
+    mdb.students.update_one({"_id": oid}, {"$set": {"status": "graduated"}})
+    try:
+        assert not me(env)[0].get("paused") and item(env)["state"] == "exempt" and item(env)["blocked"] is False
+        act(env, "block", [env["sid"]])
+        assert me(env)[0].get("paused") is True  # حجب الإدارة اليدوي يسري على الخريج
+        act(env, "auto", [env["sid"]])
+    finally:
+        mdb.students.update_one({"_id": oid}, {"$set": {"status": old}} if old else {"$unset": {"status": ""}})
+    assert me(env)[0].get("paused") is True
+
+
 def test_disable(env):
     requests.put(f"{API}/results/blocks/settings", headers=env["admin"], json={**BASE, "enabled": False}, timeout=30)
     assert not me(env)[0].get("paused") and lst(env)["counts"]["blocked"] == 0

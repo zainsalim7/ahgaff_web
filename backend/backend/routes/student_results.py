@@ -168,7 +168,7 @@ async def get_my_results(current_user: dict = Depends(get_current_user)):
     if current_user["role"] != "student":
         raise HTTPException(status_code=403, detail="هذا الـ endpoint للطلاب فقط")
     db = get_db()
-    student = await db.students.find_one({"user_id": current_user["id"]}, {"student_id": 1, "department_id": 1})
+    student = await db.students.find_one({"user_id": current_user["id"]}, {"student_id": 1, "department_id": 1, "status": 1})
     reg = _text((student or {}).get("student_id"))
     if not reg:
         return {"levels": []}
@@ -820,7 +820,7 @@ async def get_my_grades(current_user: dict = Depends(get_current_user)):
     if current_user["role"] != "student":
         raise HTTPException(status_code=403, detail="هذا الـ endpoint للطلاب فقط")
     db = get_db()
-    student = await db.students.find_one({"user_id": current_user["id"]}, {"student_id": 1, "department_id": 1})
+    student = await db.students.find_one({"user_id": current_user["id"]}, {"student_id": 1, "department_id": 1, "status": 1})
     if not student:
         return {"semesters": []}
     if await _student_paused(db, student):

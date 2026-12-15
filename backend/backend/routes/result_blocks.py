@@ -42,14 +42,16 @@ def _cfg(d: dict) -> dict:
     return {**DEFAULTS, **{k: d[k] for k in DEFAULTS if d.get(k) is not None}}
 
 
-def _state(b: dict, cfg: dict) -> str:
-    """lifted: رفعته الإدارة · manual: حجبته الإدارة · arrears: متأخراته بلغت الحد · clear: غير محجوب"""
+def _state(b: dict, cfg: dict, status: Optional[str] = None) -> str:
+    """lifted: رفعته الإدارة · manual: حجبته الإدارة · arrears: متأخراته بلغت الحد · exempt: خريج لا يُحجب بالمتأخرات · clear: غير محجوب"""
     if b.get("lifted"):
         return "lifted"
     if b.get("manual"):
         return "manual"
     m = b.get("arrears_months")
-    return "arrears" if b.get("in_feed") and isinstance(m, (int, float)) and m >= cfg["months"] else "clear"
+    if not (b.get("in_feed") and isinstance(m, (int, float)) and m >= cfg["months"]):
+        return "clear"
+    return "exempt" if status == "graduated" else "arrears"
 
 
 async def student_block(db, student: dict) -> Optional[str]:
@@ -59,7 +61,7 @@ async def student_block(db, student: dict) -> Optional[str]:
     if not b:
         return None
     cfg = _cfg(await _doc(db))
-    st = _state(b, cfg) if cfg["enabled"] else "clear"
+    st = _state(b, cfg, student.get("status")) if cfg["enabled"] else "clear"
     if st == "arrears":
         return cfg["message"].replace("{n}", str(cfg["months"]))
     return cfg["manual_message"] if st == "manual" else None
@@ -154,7 +156,7 @@ async def _full(db, user: dict):
 
 
 def _row(sid: str, s: dict, b: dict, cfg: dict, deps: dict) -> dict:
-    st = _state(b, cfg) if b else "clear"
+    st = _state(b, cfg, s.get("status")) if b else "clear"
     return {"student_db_id": sid, "name": s.get("full_name", ""), "reg_no": str(s.get("student_id") or b.get("reg_no") or ""),
             "department": deps.get(str(s.get("department_id") or ""), ""), "level": s.get("level"), "status": s.get("status") or "active",
             "in_feed": bool(b.get("in_feed")), "arrears_months": b.get("arrears_months"), "synced_at": _iso(b.get("synced_at")),
