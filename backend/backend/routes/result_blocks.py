@@ -18,6 +18,7 @@ DEFAULTS = {"enabled": True, "months": 3,
             "message": "نتيجتك محجوبة لوجود متأخرات تغذية ({n} أشهر فأكثر) — يرجى مراجعة إدارة شؤون الوافدين",
             "manual_message": "نتيجتك محجوبة — يرجى مراجعة الإدارة"}
 STALE_HOURS = 36
+FEED_URL = "https://api.wafideen.ahgaff.net/api/internal/feeding-arrears"
 ACTIONS = ("block", "lift", "auto")
 
 
@@ -67,8 +68,8 @@ async def _feed_key(db) -> Optional[str]:
 
 async def _fetch_feed() -> dict:
     """يجلب متأخرات التغذية من نظام الوافدين — يرفع HTTPException برسالة واضحة عند أي فشل"""
-    url, key = os.environ.get("WAFIDEEN_FEEDING_URL"), await _feed_key(get_db())
-    if not url or not key:
+    url, key = os.environ.get("WAFIDEEN_FEEDING_URL") or FEED_URL, await _feed_key(get_db())
+    if not key:
         raise HTTPException(status_code=400, detail="مفتاح المزامنة مع نظام الوافدين غير مُدخل — يدخله مدير النظام من «الإعدادات»")
     try:
         async with httpx.AsyncClient(timeout=30) as c:
