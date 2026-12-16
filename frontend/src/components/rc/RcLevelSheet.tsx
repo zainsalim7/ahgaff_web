@@ -34,7 +34,9 @@ const PrevImport = ({ params, onClose, onDone }: { params: any; onClose: () => v
   };
   return (
     <ModalShell title="رفع التحصيل التراكمي السابق" icon="cloud-upload-outline" onClose={onClose} testID="rc-prev-modal">
-      <Text style={[rc.td, { color: '#475569', marginBottom: 8 }]}>الأعمدة: رقم القيد | مجموع النقاط المرجحة السابق | مجموع الوحدات السابق. تُستبدل به قيم النظام لهذا الفصل.</Text>
+      <Text style={[rc.td, { color: '#475569', marginBottom: 8 }]}>نزّل القالب (فيه أرقام قيد وأسماء طلاب المستوى)، عبّئ عمودي النقاط والوحدات ثم ارفعه. السطر الذي تتركه فارغاً لا يُغيَّر. يُقبل أيضاً ملف بثلاثة أعمدة: رقم القيد | النقاط | الوحدات.</Text>
+      <View style={{ marginBottom: 8 }}><Btn icon="download-outline" label="تنزيل قالب التعبئة" color="#0f766e" outline testID="rc-prev-template-btn"
+        onPress={async () => { try { downloadBlob((await api.get('/rc/prev-totals/template', { params, responseType: 'blob' })).data, `قالب التراكمي السابق م${params.level}.xlsx`); } catch { setMsg({ ok: false, text: 'فشل تنزيل القالب' }); } }} /></View>
       {Platform.OS === 'web' && (
         <label style={{ display: 'block', margin: '6px 0 10px', padding: 10, border: '1.5px dashed #90caf9', borderRadius: 10, textAlign: 'center', cursor: 'pointer', color: '#1565c0', fontWeight: 700 }} data-testid="rc-prev-file-label">
           {file ? `الملف: ${file.name}` : 'اختر ملف الإكسل'}

@@ -1094,6 +1094,41 @@ async def level_sheet_export(department_id: str, level: int, semester_id: str, f
                              headers={"Content-Disposition": f"attachment; filename=rc_level_{round}_round.xlsx"})
 
 
+@router.get("/rc/prev-totals/template")
+async def prev_totals_template(department_id: str, level: int, semester_id: str, current_user: dict = Depends(get_current_user)):
+    """قالب تعبئة: رقم القيد | اسم الطالب | النقاط السابقة | الوحدات السابقة — بطلاب المستوى وما رُفع لهم سابقاً"""
+    import io
+    import openpyxl
+    from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+    _need(current_user, "rc_approve", "اعتماد الكشوف")
+    db = get_db()
+    d = await _level_sheet(db, current_user, department_id, level, semester_id)
+    old = {x["student_db_id"]: x async for x in db.rc_prev_totals.find({"semester_id": semester_id, "student_db_id": {"$in": [r["student_db_id"] for r in d["rows"]]}})}
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "التراكمي السابق"
+    ws.sheet_view.rightToLeft = True
+    box = Border(*(Side(style="thin", color="94a3b8"),) * 4)
+    ws.append(["رقم القيد", "اسم الطالب", "مجموع النقاط المرجحة السابق", "مجموع الوحدات السابق"])
+    for r in sorted(d["rows"], key=lambda x: x["name"]):
+        o = old.get(r["student_db_id"]) or {}
+        ws.append([r["reg_no"], r["name"], o.get("points"), o.get("units")])
+    for row in ws.iter_rows():
+        for c in row:
+            c.border, c.alignment = box, Alignment(horizontal="right" if c.column == 2 else "center", vertical="center")
+            if c.row == 1:
+                c.font, c.fill = Font(bold=True, color="FFFFFF"), PatternFill("solid", fgColor="0F766E")
+            elif c.column > 2:
+                c.fill = PatternFill("solid", fgColor="FFFBEB")
+    for col, w in zip("ABCD", (16, 38, 28, 24)):
+        ws.column_dimensions[col].width = w
+    ws.freeze_panes = "A2"
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    return StreamingResponse(buf, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", headers={"Content-Disposition": "attachment; filename=rc_prev_totals_template.xlsx"})
+
+
 @router.post("/rc/prev-totals/import")
 async def import_prev_totals(file: UploadFile = File(...), department_id: str = Form(...), level: int = Form(...), semester_id: str = Form(...),
                              commit: str = Form("false"), current_user: dict = Depends(get_current_user)):
@@ -1107,15 +1142,19 @@ async def import_prev_totals(file: UploadFile = File(...), department_id: str = 
         rows = _rows(await file.read(), file.filename)
     except Exception:
         raise HTTPException(status_code=400, detail="تعذّرت قراءة الملف — استخدم Excel (xlsx/xls) أو CSV")
+    # القالب المنزَّل فيه عمود «اسم الطالب» بعد رقم القيد؛ الملف القديم بثلاثة أعمدة يبقى مقبولاً
+    off = 1 if any("اسم" in (_text((list(x) + [None, None])[1]) or "") for x in rows[:5]) else 0
     out = []
     for x in rows:
-        x = list(x) + [None, None, None]
+        x = list(x) + [None, None, None, None]
         reg = _text(x[0])
         if not reg or not any(ch.isdigit() for ch in reg):
             continue
-        it = {"reg_no": reg, "name": (by_reg.get(reg) or {}).get("name", ""), "points": _text(x[1]), "units": _text(x[2])}
+        if off and not _text(x[2]) and not _text(x[3]):
+            continue  # سطر لم يُعبَّأ في القالب
+        it = {"reg_no": reg, "name": (by_reg.get(reg) or {}).get("name", ""), "points": _text(x[1 + off]), "units": _text(x[2 + off])}
         try:
-            pts, un = float(str(x[1]).replace("٫", ".")), float(str(x[2]).replace("٫", "."))
+            pts, un = float(str(x[1 + off]).replace("٫", ".")), float(str(x[2 + off]).replace("٫", "."))
             ok = pts >= 0 and un >= 0
         except (TypeError, ValueError):
             ok = False
