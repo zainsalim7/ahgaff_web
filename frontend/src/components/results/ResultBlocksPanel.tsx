@@ -6,7 +6,7 @@ import { BlocksSettings } from './ResultBlocksSettings';
 
 export type BItem = { student_db_id: string; name: string; reg_no: string; department: string; level: any; status: string; in_feed: boolean; arrears_months: number | null;
   manual: boolean; lifted: boolean; state: string; blocked: boolean; by_name: string; notified_at: string | null; notified_count: number };
-export type BData = { enabled: boolean; months: number; message: string; manual_message: string; notify_message: string; items: BItem[]; total: number; pages: number; statuses: string[];
+export type BData = { enabled: boolean; months: number; message: string; manual_message: string; notify_message: string; items: BItem[]; total: number; pages: number; statuses: string[]; options?: { faculties: { id: string; name: string }[]; departments: { id: string; name: string; faculty_id: string }[]; levels: string[] };
   counts: { total: number; blocked: number; lifted: number; feed: number; manual: number }; stale: boolean; stale_hours: number; can_manage: boolean; can_settings: boolean; can_key: boolean; key_configured: boolean; feed_url: string; key_set_at: string | null; key_set_by_name: string;
   last_sync: { at: string; hours_ago: number; received: number; matched: number; over_limit: number; unmatched: string[]; unmatched_count: number; by_name?: string } | null };
 
@@ -14,7 +14,7 @@ export const ST_AR: Record<string, string> = { active: 'نشط', graduated: 'خ�
 const inp: any = { borderWidth: 1, borderColor: '#d7dce5', borderRadius: 8, paddingHorizontal: 10, paddingVertical: 8, fontSize: 13, textAlign: 'right', backgroundColor: '#fff' };
 const sel: any = { height: 36, border: '1px solid #d7dce5', borderRadius: 8, padding: '0 8px', fontSize: 13, direction: 'rtl', background: '#fff', fontFamily: 'inherit' };
 const red = { backgroundColor: '#ffebee', borderColor: '#ffcdd2' };
-const EMPTY = { q: '', state: '', source: '', status: '', months_min: '' };
+const EMPTY = { q: '', state: '', source: '', status: '', months_min: '', faculty_id: '', department_id: '', level: '' };
 const arrears = (i: BItem) => !i.in_feed ? '—' : !i.arrears_months ? 'لا متأخرات' : i.arrears_months === 1 ? 'شهر' : i.arrears_months === 2 ? 'شهران' : `${i.arrears_months} أشهر`;
 const stateOf = (i: BItem, on: boolean) => i.lifted ? ['مرفوع عنه', '#2e7d32'] : !on ? ['الحجب معطّل', '#64748b'] : i.state === 'manual' ? ['محجوب — من الإدارة', '#b91c1c']
   : i.state === 'arrears' ? ['محجوب — متأخرات', '#b91c1c'] : i.state === 'exempt' ? ['خريج — لا يُحجب', '#1565c0'] : ['غير محجوب', '#64748b'];
@@ -54,9 +54,10 @@ export const ResultBlocksPanel = () => {
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [showSet, setShowSet] = useState(false);
   const [busy, setBusy] = useState(false);
-  const load = useCallback((pg = 1, flt = f) => api.get('/results/blocks', { params: { page: pg, limit: 50, ...Object.fromEntries(Object.entries(flt).filter(([, v]) => v !== '')) } })
-    .then((r) => { setD(r.data); setPage(pg); setPicked([]); }).catch((e) => setMsg({ ok: false, text: e?.response?.data?.detail || 'تعذر الجلب' })), [f]);
-  useEffect(() => { load(1); }, [f.state, f.source, f.status, f.months_min]); // eslint-disable-line react-hooks/exhaustive-deps
+  const qp = (flt = f) => Object.fromEntries(Object.entries(flt).filter(([, v]) => v !== ''));
+  const load = useCallback((pg = 1, flt = f, keep = false) => api.get('/results/blocks', { params: { page: pg, limit: 50, ...qp(flt) } })
+    .then((r) => { setD(r.data); setPage(pg); if (!keep) setPicked([]); }).catch((e) => setMsg({ ok: false, text: e?.response?.data?.detail || 'تعذر الجلب' })), [f]);
+  useEffect(() => { load(1); }, [f.state, f.source, f.status, f.months_min, f.faculty_id, f.department_id, f.level]); // eslint-disable-line react-hooks/exhaustive-deps
   const search = (q = sq) => (q.trim().length < 2 ? setFound(null) : api.get('/results/blocks/search', { params: { q } }).then((r) => setFound(r.data.items)).catch(() => setFound([])));
   const act = async (action: string, ids: string[]) => {
     setMsg(null);
@@ -76,7 +77,8 @@ export const ResultBlocksPanel = () => {
     setBusy(false);
   };
   if (!d) return msg ? <Text style={{ color: '#c62828', textAlign: 'right' }} testID="blocks-msg">{msg.text}</Text> : <ActivityIndicator style={{ margin: 20 }} />;
-  const ls = d.last_sync; const all = d.items.map((i) => i.student_db_id);
+  const ls = d.last_sync;
+  const pickAll = async () => { if (picked.length >= d.total) return setPicked([]); const r = await api.get('/results/blocks', { params: { ids_only: true, ...qp() } }); setPicked(r.data.ids); };
   const pick = (id: string) => setPicked(picked.includes(id) ? picked.filter((x) => x !== id) : [...picked, id]);
   return (
     <View testID="result-blocks-panel">
@@ -105,6 +107,12 @@ export const ResultBlocksPanel = () => {
       {msg && <View style={[rs.card, { backgroundColor: msg.ok ? '#e8f5e9' : '#ffebee' }]} testID="blocks-msg"><Text style={{ color: msg.ok ? '#2e7d32' : '#c62828', textAlign: 'right' }}>{msg.text}</Text></View>}
       <View style={[rs.card, { flexDirection: 'row-reverse', gap: 8, alignItems: 'center', flexWrap: 'wrap' }]}>
         <TextInput style={[inp, { width: 220 }]} placeholder="تصفية بالاسم أو رقم القيد" value={f.q} onChangeText={(q) => setF({ ...f, q })} onSubmitEditing={() => load(1)} testID="blocks-filter-q" />
+        <select style={sel} value={f.faculty_id} onChange={(e) => setF({ ...f, faculty_id: e.target.value, department_id: '' })} data-testid="blocks-filter-faculty">
+          <option value="">كل الكليات</option>{(d.options?.faculties || []).map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select>
+        <select style={sel} value={f.department_id} onChange={(e) => setF({ ...f, department_id: e.target.value })} data-testid="blocks-filter-department">
+          <option value="">كل الأقسام</option>{(d.options?.departments || []).filter((x) => !f.faculty_id || x.faculty_id === f.faculty_id).map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select>
+        <select style={sel} value={f.level} onChange={(e) => setF({ ...f, level: e.target.value })} data-testid="blocks-filter-level">
+          <option value="">كل المستويات</option>{(d.options?.levels || []).map((x) => <option key={x} value={x}>المستوى {x}</option>)}</select>
         <select style={sel} value={f.state} onChange={(e) => setF({ ...f, state: e.target.value })} data-testid="blocks-filter-state">
           <option value="">كل حالات الحجب</option><option value="blocked">محجوب</option><option value="lifted">مرفوع عنه</option><option value="clear">غير محجوب</option></select>
         <select style={sel} value={f.source} onChange={(e) => setF({ ...f, source: e.target.value })} data-testid="blocks-filter-source">
@@ -117,8 +125,9 @@ export const ResultBlocksPanel = () => {
         <Text style={{ fontSize: 12.5, color: '#64748b' }} testID="blocks-total">{d.total} طالب</Text>
       </View>
       {d.can_manage && !!d.items.length && <View style={{ flexDirection: 'row-reverse', gap: 8, alignItems: 'center', marginBottom: 8, flexWrap: 'wrap' }}>
-        <Act label={picked.length === all.length ? 'إلغاء التحديد' : 'تحديد الكل'} color="#475569" onPress={() => setPicked(picked.length === all.length ? [] : all)} testID="blocks-pick-all" />
-        <Text style={{ fontSize: 12.5, color: '#475569' }} testID="blocks-picked-count">المحدد: {picked.length}</Text>
+        <Act label={picked.length >= d.total ? 'إلغاء التحديد' : `تحديد الكل (${d.total})`} color="#475569" onPress={pickAll} testID="blocks-pick-all" />
+        {!!picked.length && <Act label="إلغاء التحديد" color="#94a3b8" onPress={() => setPicked([])} testID="blocks-pick-none" />}
+        <Text style={{ fontSize: 12.5, color: '#475569', fontWeight: '700' }} testID="blocks-picked-count">المحدد: {picked.length} من {d.total}</Text>
         <Act label="رفع الحجب عن المحدد" color="#16a34a" disabled={!picked.length} onPress={() => act('lift', picked)} testID="blocks-bulk-lift" />
         <Act label="حجب المحدد" color="#b91c1c" disabled={!picked.length} onPress={() => act('block', picked)} testID="blocks-bulk-block" />
         <Act label="إشعار المحدد" color="#1565c0" disabled={!picked.length} onPress={notify} testID="blocks-bulk-notify" />
@@ -127,9 +136,9 @@ export const ResultBlocksPanel = () => {
       {!d.items.length ? <Text style={{ color: '#94a3b8', textAlign: 'right' }} testID="blocks-none">لا يوجد طلاب مطابقون</Text>
         : d.items.map((i) => <Row key={i.student_db_id} i={i} on={d.enabled} picked={picked.includes(i.student_db_id)} onPick={() => pick(i.student_db_id)} onAct={act} canManage={d.can_manage} prefix="blocks" />)}
       {d.pages > 1 && <View style={{ flexDirection: 'row-reverse', gap: 8, justifyContent: 'center', alignItems: 'center', marginTop: 8 }}>
-        <Act label="السابق" color="#475569" disabled={page <= 1} onPress={() => load(page - 1)} testID="blocks-prev" />
+        <Act label="السابق" color="#475569" disabled={page <= 1} onPress={() => load(page - 1, f, true)} testID="blocks-prev" />
         <Text style={{ fontSize: 12.5 }}>{page} / {d.pages}</Text>
-        <Act label="التالي" color="#475569" disabled={page >= d.pages} onPress={() => load(page + 1)} testID="blocks-next" />
+        <Act label="التالي" color="#475569" disabled={page >= d.pages} onPress={() => load(page + 1, f, true)} testID="blocks-next" />
       </View>}
     </View>
   );

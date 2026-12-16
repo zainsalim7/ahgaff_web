@@ -223,3 +223,16 @@ def test_key_admin_only_and_hidden(env):
     assert lst(env)["feed_url"] == U and mdb.result_block_settings.find_one({"_id": "feeding_arrears"})["feed_key"] == "TEST_KEY_12345"
     r = requests.post(f"{API}/results/blocks/sync", headers=env["admin"], timeout=60)
     assert r.status_code == 400 and "تعذر الاتصال" in r.json()["detail"]
+
+
+def test_scope_filters_and_pick_all(env):
+    sync(env, feed((REG, 5), (REG2, 1)))
+    it = item(env)
+    o = lst(env)["options"]
+    assert it["department_id"] in [x["id"] for x in o["departments"]] and it["faculty_id"] in [x["id"] for x in o["faculties"]]
+    assert item(env, department_id=it["department_id"]) and item(env, faculty_id=it["faculty_id"]) and not item(env, department_id="x") and not item(env, level="__")
+    if it["level"] not in (None, ""):
+        assert item(env, level=str(it["level"]))
+    r = requests.get(f"{API}/results/blocks", headers=env["admin"], params={"ids_only": "true", "limit": 1}, timeout=30).json()
+    assert r["total"] == len(r["ids"]) >= 2 and env["sid"] in r["ids"]
+    assert requests.get(f"{API}/results/blocks", headers=env["admin"], params={"ids_only": "true", "months_min": 5}, timeout=30).json()["ids"] == [env["sid"]]

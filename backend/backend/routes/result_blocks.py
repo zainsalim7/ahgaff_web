@@ -158,7 +158,8 @@ async def _full(db, user: dict):
 def _row(sid: str, s: dict, b: dict, cfg: dict, deps: dict) -> dict:
     st = _state(b, cfg, s.get("status")) if b else "clear"
     return {"student_db_id": sid, "name": s.get("full_name", ""), "reg_no": str(s.get("student_id") or b.get("reg_no") or ""),
-            "department": deps.get(str(s.get("department_id") or ""), ""), "level": s.get("level"), "status": s.get("status") or "active",
+            "department": (deps.get(str(s.get("department_id") or "")) or {}).get("name", ""), "department_id": str(s.get("department_id") or ""),
+            "faculty_id": (deps.get(str(s.get("department_id") or "")) or {}).get("faculty_id", ""), "level": s.get("level"), "status": s.get("status") or "active",
             "in_feed": bool(b.get("in_feed")), "arrears_months": b.get("arrears_months"), "synced_at": _iso(b.get("synced_at")),
             "manual": bool(b.get("manual")), "lifted": bool(b.get("lifted")), "state": st, "blocked": cfg["enabled"] and st in ("arrears", "manual"),
             "notified_at": _iso(b.get("notified_at")), "notified_count": b.get("notified_count", 0), "by_name": b.get("by_name", ""), "note": b.get("note", ""), "acted_at": _iso(b.get("acted_at"))}
@@ -166,6 +167,7 @@ def _row(sid: str, s: dict, b: dict, cfg: dict, deps: dict) -> dict:
 
 @router.get("/results/blocks")
 async def list_blocks(q: str = "", state: str = "", source: str = "", status: str = "", months_min: Optional[int] = None, page: int = 1, limit: int = 50,
+                      faculty_id: str = "", department_id: str = "", level: str = "", ids_only: bool = False,
                       current_user: dict = Depends(get_current_user)):
     """state: blocked|lifted|clear · source: feed|manual · status: الحالة الأكاديمية للطالب"""
     _view(current_user)
@@ -176,19 +178,27 @@ async def list_blocks(q: str = "", state: str = "", source: str = "", status: st
     blocks = {b["student_db_id"]: b async for b in db.result_blocks.find({"reason": REASON, "$or": [{"in_feed": True}, {"manual": True}, {"lifted": True}]})}
     studs = {str(s["_id"]): s async for s in db.students.find({"_id": {"$in": [ObjectId(x) for x in blocks if ObjectId.is_valid(x)]}},
                                                               {"full_name": 1, "student_id": 1, "department_id": 1, "level": 1, "status": 1})}
-    deps = {str(x["_id"]): x.get("name", "") async for x in db.departments.find({}, {"name": 1})}
+    deps = {str(x["_id"]): {"name": x.get("name", ""), "faculty_id": str(x.get("faculty_id") or "")} async for x in db.departments.find({}, {"name": 1, "faculty_id": 1})}
     rows = [_row(sid, studs.get(sid) or {}, b, cfg, deps) for sid, b in blocks.items()
             if sc is None or str((studs.get(sid) or {}).get("department_id") or "") in sc["deps"]]
     counts = {"total": len(rows), "blocked": sum(r["blocked"] for r in rows), "lifted": sum(r["lifted"] for r in rows),
               "feed": sum(r["in_feed"] for r in rows), "manual": sum(r["manual"] for r in rows)}
     statuses = sorted({r["status"] for r in rows})
+    facs = {str(x["_id"]): x.get("name", "") async for x in db.faculties.find({}, {"name": 1})}
+    opts = {"faculties": sorted(({"id": f, "name": facs.get(f, "")} for f in {r["faculty_id"] for r in rows} if f), key=lambda x: x["name"]),
+            "departments": sorted(({"id": i, "name": n, "faculty_id": f} for i, n, f in {(r["department_id"], r["department"], r["faculty_id"]) for r in rows} if i), key=lambda x: x["name"]),
+            "levels": sorted({str(r["level"]) for r in rows if r["level"] not in (None, "")})}
     qq = q.strip()
     rows = [r for r in rows if (not qq or qq in r["name"] or qq in r["reg_no"])
             and (not state or (r["blocked"] if state == "blocked" else r["lifted"] if state == "lifted" else not r["blocked"] and not r["lifted"]))
             and (not source or (r["in_feed"] if source == "feed" else r["manual"]))
             and (not status or r["status"] == status)
+            and (not faculty_id or r["faculty_id"] == faculty_id) and (not department_id or r["department_id"] == department_id)
+            and (not level or str(r["level"]) == level)
             and (months_min is None or (r["arrears_months"] or 0) >= months_min)]
     rows.sort(key=lambda r: (not r["blocked"], -(r["arrears_months"] or 0), r["name"]))
+    if ids_only:  # «تحديد الكل» عبر كل الصفحات المطابقة للفلاتر
+        return {"ids": [r["student_db_id"] for r in rows], "total": len(rows)}
     limit = max(1, min(limit, 500))
     last = d.get("last_sync")
     at = (last or {}).get("at")
@@ -196,7 +206,7 @@ async def list_blocks(q: str = "", state: str = "", source: str = "", status: st
         at = at.replace(tzinfo=timezone.utc)
     hours = round((_now() - at).total_seconds() / 3600, 1) if isinstance(at, datetime) else None
     full = sc is None and has_permission(current_user, "manage_results")
-    return {**cfg, "items": rows[(page - 1) * limit: page * limit], "total": len(rows), "page": page, "pages": max(1, -(-len(rows) // limit)), "counts": counts, "statuses": statuses,
+    return {**cfg, "items": rows[(page - 1) * limit: page * limit], "total": len(rows), "page": page, "pages": max(1, -(-len(rows) // limit)), "counts": counts, "statuses": statuses, "options": opts,
             "last_sync": {**last, "at": _iso(at), "hours_ago": hours} if last else None,
             "stale": bool(cfg["enabled"] and counts["feed"] and (hours is None or hours > STALE_HOURS)), "stale_hours": STALE_HOURS,
             "key_configured": bool(d.get("feed_key") or os.environ.get("WAFIDEEN_FEEDING_KEY")),
@@ -219,7 +229,7 @@ async def search_students(q: str, current_user: dict = Depends(get_current_user)
     studs = await db.students.find(flt, {"full_name": 1, "student_id": 1, "department_id": 1, "level": 1, "status": 1}).sort("full_name", 1).to_list(25)
     ids = [str(s["_id"]) for s in studs]
     blocks = {b["student_db_id"]: b async for b in db.result_blocks.find({"reason": REASON, "student_db_id": {"$in": ids}})}
-    deps = {str(x["_id"]): x.get("name", "") async for x in db.departments.find({}, {"name": 1})}
+    deps = {str(x["_id"]): {"name": x.get("name", ""), "faculty_id": str(x.get("faculty_id") or "")} async for x in db.departments.find({}, {"name": 1, "faculty_id": 1})}
     cfg = _cfg(await _doc(db))
     return {"items": [_row(str(s["_id"]), s, blocks.get(str(s["_id"])) or {}, cfg, deps) for s in studs]}
 
