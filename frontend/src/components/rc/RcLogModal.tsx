@@ -8,7 +8,7 @@ import { rc, confirmBox, Msg, Btn } from './rcUi';
 const t = (iso: string) => { try { return new Date(iso).toLocaleString('ar-EG', { dateStyle: 'medium', timeStyle: 'short' }); } catch { return iso; } };
 const v = (x: any) => (x === null || x === undefined ? 'فارغ' : x === true ? 'إقفال' : x === false ? 'فتح' : String(x));
 const MARKS = ['coursework', 'first_exam', 'second_exam', 'exceptional_exam'];
-const VIA: Record<string, string> = { excel: 'استيراد Excel', manual: 'رصد يدوي', undo: 'تراجع', reset: 'تفريغ' };
+const VIA: Record<string, string> = { excel: 'استيراد Excel', manual: 'رصد يدوي', undo: 'تراجع', reset: 'تفريغ', auto_zero: 'صفر تلقائي (لم يُرصد الدور الأول)', excel_level: 'استيراد كشف المستوى' };
 
 type Item = { id: string; op_id: string; undone: boolean; field: string; field_name: string; name: string; old: any; new: any; via: string; note: string; by_name: string; at: string };
 

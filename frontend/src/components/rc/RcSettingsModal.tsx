@@ -84,7 +84,7 @@ export const RcSettingsModal = ({ facultyId, facultyName, canEdit, onClose, onSa
           <View style={[rc.tr, { borderBottomWidth: 1, opacity: isOn('blank_as_zero') ? 1 : 0.6 }]}>
             <View style={{ flex: 1 }}>
               <Text style={[rc.td, { fontWeight: '700' }]}>احتساب غير المرصود صفراً في كشف المستوى</Text>
-              <Text style={{ fontSize: 11.5, color: '#64748b', textAlign: 'right' }}>الطالب الذي رُصدت له درجة امتحان في مقرر واحد على الأقل: مقرراته الأخرى غير المرصودة تُحسب صفراً بعلامة «ص» وتصدر حالته. الطالب الذي لم تُرصد له أي درجة يبقى «غير مكتمل». لا يغيّر الدرجات المحفوظة ولا البيان المعتمد.</Text>
+              <Text style={{ fontSize: 11.5, color: '#64748b', textAlign: 'right' }}>الطالب الذي رُصدت له درجة امتحان في مقرر واحد على الأقل: مقرراته الأخرى غير المرصودة تُحسب صفراً بعلامة «ص» وتصدر حالته. الطالب الذي لم تُرصد له أي درجة يبقى «غير مكتمل». وفي كشف الرصد تُفتح له خانة الدور الثاني، وعند رصدها يُسجَّل دوره الأول صفراً. لا يغيّر البيان المعتمد.</Text>
             </View>
             {scoped && canEdit && <Toggle on={keys.includes('blank_as_zero')} onPress={() => flip('blank_as_zero')} testID="rc-set-custom-blank_as_zero" off={offL} />}
             <TouchableOpacity disabled={!(canEdit && isOn('blank_as_zero'))} onPress={() => setV({ ...v, blank_as_zero: !v.blank_as_zero })} testID="rc-set-blank_as_zero"

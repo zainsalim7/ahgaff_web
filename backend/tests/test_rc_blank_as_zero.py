@@ -83,3 +83,28 @@ def test_off_again(env):
     toggle(env, False)
     d, rows = sheet(env)
     assert d["blank_as_zero"] is False and rows["F"]["sem"]["label"] == "غير مكتمل"
+
+
+def test_entry_sheet_opens_second_and_saves_zero(env):
+    p = {"department_id": env["dep"], "level": 1, "semester_id": env["sem"]}
+    cid, sid = env["cids"][2], env["studs"]["F"]
+
+    def cell():
+        g = requests.get(f"{API}/rc/entry-sheet", headers=env["h"], params=p, timeout=60).json()
+        return next(c for r in g["rows"] if r["student_db_id"] == sid for c in r["cells"].values() if c["course_id"] == cid)
+    put = lambda v: requests.put(f"{API}/rc/courses/{cid}/marks", headers=env["h"], json={"field": "second_exam", "marks": [{"student_db_id": sid, "value": v}]}, timeout=60).json()
+    c = cell()
+    assert c["first_exam"] is None and c["blocks"]["second_exam"] and c["z2"] is False
+    assert put(60)["saved"] == 0  # الخيار مطفأ: مرفوض كما كان
+    toggle(env, True)
+    try:
+        c = cell()
+        assert c["z2"] is True and c["blocks"]["second_exam"] is None
+        r = put(60)
+        assert r["saved"] == 1, r
+        c = cell()
+        assert c["first_exam"] == 0 and c["second_exam"] == 60
+        assert SD.db.rc_log.count_documents({"course_id": cid, "student_db_id": sid, "via": "auto_zero", "op_id": r["op_id"]}) == 1
+    finally:
+        SD.db.rc_marks.update_one({"course_id": cid, "student_db_id": sid}, {"$set": {"first_exam": None, "second_exam": None}})
+        toggle(env, False)

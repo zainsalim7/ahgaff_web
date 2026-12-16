@@ -382,6 +382,22 @@ def _allowed(field: str, row: dict, locked: bool) -> Optional[str]:
     return None if row["in_exc"] else "لا يوجد قرار مجلس بدخول الطالب الدور الاستثنائي (أو لم يرسب في الثاني)"
 
 
+async def zero_first_ids(db, course: dict, cfg: dict) -> set:
+    """عند تفعيل «غير المرصود صفراً»: طلاب رُصد لهم دور أول في أي مقرر من مقررات المستوى"""
+    if not cfg.get("blank_as_zero"):
+        return set()
+    cids = [str(c["_id"]) async for c in db.courses.find({"department_id": course.get("department_id"), "level": course.get("level"), "semester_id": course.get("semester_id")}, {"_id": 1})]
+    return set(await db.rc_marks.distinct("student_db_id", {"course_id": {"$in": cids}, "first_exam": {"$ne": None}}))
+
+
+def zero_second_ok(row: dict, cfg: dict, sheet: dict) -> bool:
+    """مؤهل للدور الأول ولم تُرصد درجته فيه: لو احتُسبت صفراً هل يدخل الدور الثاني؟"""
+    if row.get("first_exam") is not None or not row.get("eligible") or stage_block("first_exam", sheet):
+        return False
+    m = {**{k: row.get(k) for k in E.FIELDS}, "grace": row.get("grace"), "first_exam": 0}
+    return bool(E.compute(m, cfg, {**(row.get("att") or {}), "eligibility_override": row.get("att_override")}, row.get("decisions") or {})["in_second"])
+
+
 async def _save(db, user: dict, course: dict, field: str, items: list, via: str, op_id: Optional[str] = None) -> dict:
     if field not in E.FIELDS:
         raise HTTPException(status_code=400, detail="حقل غير معروف")
@@ -392,6 +408,7 @@ async def _save(db, user: dict, course: dict, field: str, items: list, via: str,
     mx = E.field_max(field, cfg)
     saved, errors, now = 0, [], _now()
     op_id = op_id or str(ObjectId())
+    zset = await zero_first_ids(db, course, cfg) if field == "second_exam" else set()
     for it in items:
         row = by_id.get(it.get("student_db_id") or "")
         if not row:
@@ -404,7 +421,8 @@ async def _save(db, user: dict, course: dict, field: str, items: list, via: str,
             continue
         if val == old:
             continue
-        block = stage_block(field, data["sheet"]) or _allowed(field, row, locked)
+        auto0 = val is not None and row["student_db_id"] in zset and zero_second_ok(row, cfg, data["sheet"])
+        block = stage_block(field, data["sheet"]) or _allowed(field, {**row, "in_second": True} if auto0 else row, locked)
         if not block and old is not None and not has_permission(user, "rc_edit_marks"):
             block = "تعديل درجة مرصودة يحتاج صلاحية «تعديل الدرجات»"
         if not block and field == "coursework" and any(row.get(k) is not None for k in ("first_exam", "second_exam", "exceptional_exam")):
@@ -416,8 +434,11 @@ async def _save(db, user: dict, course: dict, field: str, items: list, via: str,
         if block:
             errors.append({"student_db_id": row["student_db_id"], "name": row["name"], "error": block})
             continue
+        if auto0:  # الدور الأول غير المرصود يُسجَّل صفراً مع رصد الدور الثاني (يُتراجع عنهما معاً)
+            await db.rc_log.insert_one({"course_id": str(course["_id"]), "student_db_id": row["student_db_id"], "reg_no": row["reg_no"], "name": row["name"], "field": "first_exam",
+                                        "old": None, "new": 0, "via": "auto_zero", "op_id": op_id, "by_name": user.get("full_name", ""), "by": user.get("id"), "at": now})
         await db.rc_marks.update_one({"course_id": str(course["_id"]), "student_db_id": row["student_db_id"]},
-                                     {"$set": {field: val, "updated_at": now, "updated_by_name": user.get("full_name", "")},
+                                     {"$set": {**({"first_exam": 0} if auto0 else {}), field: val, "updated_at": now, "updated_by_name": user.get("full_name", "")},
                                       "$setOnInsert": {"created_at": now}}, upsert=True)
         await db.rc_log.insert_one({"course_id": str(course["_id"]), "student_db_id": row["student_db_id"], "reg_no": row["reg_no"], "name": row["name"],
                                     "field": field, "old": old, "new": val, "via": via, "op_id": op_id, "by_name": user.get("full_name", ""), "by": user.get("id"), "at": now})

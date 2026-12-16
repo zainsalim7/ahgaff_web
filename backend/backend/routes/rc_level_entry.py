@@ -8,7 +8,7 @@ from fastapi import APIRouter, Body, Depends, File, Form, HTTPException, UploadF
 from fastapi.responses import StreamingResponse
 
 from .deps import get_current_user, get_db, has_permission, log_activity
-from .results_center import FIELD_PERM, _allowed, _collect, _need, _save, _view, stage_block
+from .results_center import FIELD_PERM, _allowed, _collect, _need, _save, _view, stage_block, zero_second_ok
 from services import rc_engine as E
 
 router = APIRouter()
@@ -25,8 +25,16 @@ def _v(x):
     return E.fmt(x) if isinstance(x, (int, float)) else (x or None)
 
 
-def _cell(row: dict, sheet: dict) -> dict:
+def _cell(row: dict, sheet: dict, marked: frozenset = frozenset()) -> dict:
     locked = sheet["sheet"]["coursework_locked"]
+    z2 = bool(sheet["settings"].get("blank_as_zero")) and row["student_db_id"] in marked and zero_second_ok(row, sheet["settings"], sheet["sheet"])
+    c = _cell0(row, sheet, locked)
+    if z2 and not stage_block("second_exam", sheet["sheet"]):
+        c["blocks"]["second_exam"] = None
+    return {**c, "z2": z2}
+
+
+def _cell0(row: dict, sheet: dict, locked: bool) -> dict:
     return {"course_id": sheet["course"]["id"], **{f: row.get(f) for f in ORDER}, "final": row.get("final"), "result": row.get("result"),
             "letter": row.get("letter"), "stage_label": row.get("stage_label"), "eligibility": row.get("eligibility"),
             "att": (row.get("att") or {}).get("outcome_ar"), "blocks": {f: stage_block(f, sheet["sheet"]) or _allowed(f, row, locked) for f in ORDER},
@@ -49,13 +57,14 @@ async def _grid(db, user: dict, department_id: str, level: int, semester_id: str
         g.setdefault("stages", {"first": True, "second": True, "exc": True})
         g["stages"] = {k: g["stages"][k] and s["sheet"]["stages"][k] for k in g["stages"]}
     students: dict = {}
+    marked = frozenset(r["student_db_id"] for s in sheets for r in s["rows"] if r.get("first_exam") is not None)
     for s in sheets:
         k = _norm(s["course"]["name"])
         for r in s["rows"]:
             guest = r.get("st_department_id") != department_id or str(r.get("st_level") or "") != str(level)
             st = students.setdefault(r["student_db_id"], {"student_db_id": r["student_db_id"], "name": r["name"], "reg_no": r["reg_no"], "section": r["section"] or "",
                                                           "guest": guest, "home_dep_id": r.get("st_department_id") or "", "home_level": r.get("st_level"), "cells": {}})
-            st["cells"][k] = _cell(r, s)
+            st["cells"][k] = _cell(r, s, marked)
             if r["section"] and r["section"] not in groups[k]["sections"]:
                 groups[k]["sections"].append(r["section"])
     rows = sorted(students.values(), key=lambda x: x["name"])
@@ -93,11 +102,13 @@ async def entry_sheet(department_id: str, level: int, semester_id: str, section:
 @router.get("/rc/entry-sheet/course/{course_id}")
 async def entry_course_cells(course_id: str, current_user: dict = Depends(get_current_user)):
     """خانات مقرر واحد بعد الحفظ — لتحديث الكشف دون إعادة تحميله كاملاً"""
-    from .results_center import _build, _course_scoped
+    from .results_center import _build, _course_scoped, zero_first_ids
     _view(current_user)
     db = get_db()
-    s = await _build(db, await _course_scoped(db, current_user, course_id))
-    return {"key": _norm(s["course"]["name"]), "cells": {r["student_db_id"]: _cell({**r, "stage_label": r.get("stage_label")}, s) for r in s["rows"]}}
+    course = await _course_scoped(db, current_user, course_id)
+    s = await _build(db, course)
+    marked = frozenset(await zero_first_ids(db, course, s["settings"]))
+    return {"key": _norm(s["course"]["name"]), "cells": {r["student_db_id"]: _cell({**r, "stage_label": r.get("stage_label")}, s, marked) for r in s["rows"]}}
 
 
 async def _round_export(db, d: dict, rnd: str, fmt: str, department_id: str, level: int, semester_id: str):
@@ -309,6 +320,8 @@ async def entry_import(file: UploadFile = File(...), department_id: str = Form(.
                 m_before = {k: (parsed[k] if k in parsed and ORDER.index(k) < ORDER.index(f) else cell[k]) for k in ORDER}
                 r2 = E.compute(m_before, groups[key]["_cfg"], sim["att"], sim["dec"])
                 block = (cell["blocks"][f] if cell["hard"][f] else None) or _allowed(f, {**r2, **m_before}, sim["locked"])
+                if block and f == "second_exam" and cell.get("z2") and m_before["first_exam"] is None:
+                    block = None  # الدور الأول غير المرصود يُسجَّل صفراً عند الحفظ
                 if not block and f == "coursework" and any(cell[k] is not None for k in ORDER[1:]):
                     n = E.compute({**{k: cell[k] for k in ORDER}, "coursework": val}, groups[key]["_cfg"], sim["att"], sim["dec"])
                     if (bool(n["eligible"]), bool(n["in_second"]), bool(n["in_exc"])) != (cell["in"]["first"], cell["in"]["second"], cell["in"]["exc"]):
