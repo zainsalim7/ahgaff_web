@@ -71,7 +71,7 @@ const ImportModal = ({ params, onClose, onDone }: { params: any; onClose: () => 
   const s = prev?.stats;
   return (
     <ModalShell title="استيراد كشف الرصد من Excel" icon="cloud-upload-outline" onClose={onClose} testID="rc-es-import-modal">
-      <Text style={[rc.td, { color: '#475569', marginBottom: 8 }]}>نفس شكل ملف «تصدير Excel»: صف أسماء المقررات ثم صف (سعي · دور أول · دور ثان · دور تصفية · مجموع)، وعمود رقم القيد. تُقرأ ورقة «السعي والأدوار» إن وُجدت. الخانات الفارغة وعمود المجموع لا تُقرأ، والدرجة المرصودة سابقاً لا تُستبدل (عدّلها يدوياً).</Text>
+      <Text style={[rc.td, { color: '#475569', marginBottom: 8 }]}>نفس شكل ملف «تصدير Excel»: صف أسماء المقررات ثم صف (سعي · دور أول · دور ثان · دور تصفية · مجموع)، وعمود رقم القيد. تُقرأ ورقة «السعي والأدوار» إن وُجدت. الخانات الفارغة وعمود المجموع لا تُقرأ ولا تمسح شيئاً. الدرجة المختلفة عن المرصود سابقاً تُكتب فوقه بعد أن تراجع قائمة الاختلافات وتؤكد.</Text>
       {Platform.OS === 'web' && (
         <label style={{ display: 'block', margin: '6px 0 10px', padding: 10, border: '1.5px dashed #90caf9', borderRadius: 10, textAlign: 'center', cursor: 'pointer', color: '#1565c0', fontWeight: 700 }} data-testid="rc-es-file-label">
           {file ? `الملف: ${file.name}` : 'اختر ملف الإكسل'}
@@ -82,11 +82,21 @@ const ImportModal = ({ params, onClose, onDone }: { params: any; onClose: () => 
       {!prev ? <Btn icon="eye-outline" label={busy ? 'جارٍ القراءة…' : 'معاينة'} color="#1565c0" onPress={() => send(false)} disabled={!file || busy} testID="rc-es-preview-btn" /> : (
         <View>
           <Text style={[rc.td, { fontWeight: '800', marginBottom: 6 }]} testID="rc-es-import-counts">
-            مقررات مطابقة: {prev.matched_courses} · يُحفظ: {s.ok} · بلا تغيير: {s.unchanged} · مرصودة سابقاً: {s.exists} · مرفوض: {s.rejected}{s.skipped ? ` · تم تجاوز ${s.skipped} خانة (طلاب غير مسجلين في المقرر)` : ''}
+            مقررات مطابقة: {prev.matched_courses} · خانات جديدة: {s.ok} · تُكتب فوق درجة سابقة: {s.changed} · بلا تغيير: {s.unchanged} · مرفوض: {s.rejected}{s.skipped ? ` · تم تجاوز ${s.skipped} خانة (طلاب غير مسجلين في المقرر)` : ''}
           </Text>
           {!!prev.unknown_courses.length && <Text style={[rc.td, { color: '#c2410c' }]} testID="rc-es-unknown-courses">مقررات في الملف غير موجودة في هذا المستوى: {prev.unknown_courses.join('، ')}</Text>}
           {!!prev.unknown_regs_count && <Text style={[rc.td, { color: '#c2410c' }]} testID="rc-es-unknown-regs">{prev.unknown_regs_count} رقم قيد غير موجود: {prev.unknown_regs.slice(0, 15).join('، ')}</Text>}
-          <Btn icon="checkmark-done" label={busy ? 'جارٍ الحفظ…' : `حفظ ${s.ok} درجة`} color="#2e7d32" onPress={() => send(true)} disabled={!s.ok || busy} testID="rc-es-commit-btn" />
+          <Btn icon="checkmark-done" label={busy ? 'جارٍ الحفظ…' : s.changed ? `تأكيد: حفظ ${s.ok + s.changed} درجة (منها ${s.changed} فوق درجة سابقة)` : `حفظ ${s.ok} درجة`} color={s.changed ? '#b45309' : '#2e7d32'} disabled={!(s.ok + s.changed) || busy} testID="rc-es-commit-btn"
+            onPress={() => { if (!s.changed || Platform.OS !== 'web' || window.confirm(`سيُكتب فوق ${s.changed} درجة مرصودة سابقاً. متابعة؟`)) send(true); }} />
+          {!!prev.diffs?.length && <Text style={[rc.td, { fontWeight: '800', marginTop: 10 }]}>الاختلافات التي ستُحفظ ({prev.diffs.length}):</Text>}
+          {(prev.diffs || []).map((p: any, i: number) => (
+            <View key={`d${i}`} style={rc.tr} testID={`rc-es-diff-${i}`}>
+              <Text style={[rc.td, { flex: 1 }]}>{p.reg_no}</Text><Text style={[rc.td, { flex: 2 }]} numberOfLines={1}>{p.name}</Text>
+              <Text style={[rc.td, { flex: 2 }]} numberOfLines={1}>{p.course} · {p.field}</Text>
+              <View style={{ flex: 2 }}><Badge text={p.old === null ? `فارغة ← ${p.new}` : `${p.old} ← ${p.new}`} color={p.old === null ? '#2e7d32' : '#b45309'} /></View>
+            </View>
+          ))}
+          {!!prev.problems.length && <Text style={[rc.td, { fontWeight: '800', marginTop: 10, color: '#c62828' }]}>مرفوضة ولن تُحفظ ({prev.problems.length}):</Text>}
           {prev.problems.map((p: any, i: number) => (
             <View key={i} style={rc.tr}>
               <Text style={[rc.td, { flex: 1 }]}>{p.reg_no}</Text><Text style={[rc.td, { flex: 2 }]} numberOfLines={1}>{p.name}</Text>
@@ -94,6 +104,46 @@ const ImportModal = ({ params, onClose, onDone }: { params: any; onClose: () => 
               <View style={{ flex: 2 }}><Badge text={p.reason} color="#c62828" /></View>
             </View>
           ))}
+        </View>
+      )}
+    </ModalShell>
+  );
+};
+
+const WipeModal = ({ params, onClose, onDone }: { params: any; onClose: () => void; onDone: () => void }) => {
+  const [info, setInfo] = useState<any>(null);
+  const [word, setWord] = useState('');
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const load = useCallback(() => api.get('/rc/entry-sheet/wipe', { params }).then((r) => setInfo(r.data)).catch((e) => setMsg({ ok: false, text: e?.response?.data?.detail || 'تعذر الجلب' })), [params]);
+  useEffect(() => { load(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const run = async (fn: () => Promise<any>) => {
+    setBusy(true); setMsg(null);
+    try { const r = await fn(); setMsg({ ok: true, text: r.data.message }); setWord(''); await load(); onDone(); }
+    catch (e: any) { setMsg({ ok: false, text: e?.response?.data?.detail || 'فشلت العملية' }); } finally { setBusy(false); }
+  };
+  return (
+    <ModalShell title="مسح كل درجات المستوى" icon="trash-outline" onClose={onClose} testID="rc-es-wipe-modal">
+      {!info ? <ActivityIndicator style={{ margin: 16 }} /> : (
+        <View>
+          <View style={{ backgroundColor: '#ffebee', borderWidth: 1, borderColor: '#ffcdd2', borderRadius: 10, padding: 12, marginBottom: 10 }}>
+            <Text style={{ color: '#c62828', fontWeight: '800', textAlign: 'right' }} testID="rc-es-wipe-warning">تحذير: سيُمسح السعي وكل درجات الأدوار لجميع مقررات هذا المستوى ({info.courses} مقرر · {info.students} طالب · {info.filled} درجة مرصودة).</Text>
+            <Text style={{ color: '#7f1d1d', textAlign: 'right', fontSize: 12.5, marginTop: 4 }}>الكشوف المعتمدة أو المقفلة لا تُمسح. كل درجة ممسوحة تُسجَّل، ويمكن التراجع عن المسح كاملاً من هذه النافذة.</Text>
+          </View>
+          <Msg m={msg} testID="rc-es-wipe-msg" />
+          {!info.can ? <Text style={[rc.td, { color: '#c62828' }]}>المسح يحتاج صلاحيات: تعديل الدرجات + رصد السعي + رصد الأدوار.</Text> : (
+            <View>
+              <Text style={[rc.td, { marginBottom: 6 }]}>للتأكيد اكتب كلمة «{info.word}»:</Text>
+              <input value={word} onChange={(e) => setWord(e.target.value)} data-testid="rc-es-wipe-word" style={{ ...T.inp, width: 160, height: 36, marginBottom: 10, direction: 'rtl' }} />
+              <Btn icon="trash-outline" label={busy ? 'جارٍ المسح…' : `مسح ${info.filled} درجة`} color="#b91c1c" disabled={busy || word.trim() !== info.word || !info.filled} testID="rc-es-wipe-confirm-btn"
+                onPress={() => run(() => api.post('/rc/entry-sheet/wipe', { ...params, confirm: word.trim() }))} />
+            </View>
+          )}
+          {info.last && <View style={{ borderTopWidth: 1, borderColor: '#eef1f6', marginTop: 14, paddingTop: 10 }}>
+            <Text style={rc.td} testID="rc-es-wipe-last">آخر مسح: {info.last.cleared} درجة · {info.last.by_name} · {new Date(info.last.at).toLocaleString('ar-EG')}{info.last.undone ? ' · تم التراجع عنه' : ''}</Text>
+            {!info.last.undone && info.can && <View style={{ marginTop: 8 }}><Btn icon="arrow-undo-outline" label={busy ? '…' : 'تراجع عن المسح وإعادة الدرجات'} color="#1565c0" disabled={busy} testID="rc-es-wipe-undo-btn"
+              onPress={() => run(() => api.post(`/rc/entry-sheet/wipe/${info.last.id}/undo`))} /></View>}
+          </View>}
         </View>
       )}
     </ModalShell>
@@ -114,6 +164,7 @@ export const RcEntrySheet = ({ departmentId, departmentName, level, semesterId, 
   const [course, setCourse] = useState('');
   const [q, setQ] = useState('');
   const [imp, setImp] = useState(false);
+  const [wipe, setWipe] = useState(false);
   const [showGuests, setShowGuests] = useState(false);
   const [guestsOpen, setGuestsOpen] = useState(true);
   const params = { department_id: departmentId, level, semester_id: semesterId };
@@ -165,6 +216,7 @@ export const RcEntrySheet = ({ departmentId, departmentName, level, semesterId, 
         <View style={{ flex: 1 }} />
         {(perms.cw || perms.exams) && <Btn icon="cloud-upload-outline" label="استيراد من Excel" color="#0f766e" onPress={() => setImp(true)} testID="rc-es-import-open-btn" />}
         <Btn icon="download-outline" label="تصدير Excel" color="#475569" outline onPress={exportX} testID="rc-es-export-btn" />
+        {(perms.cw || perms.exams) && <Btn icon="trash-outline" label="مسح الكل" color="#b91c1c" outline onPress={() => setWipe(true)} testID="rc-es-wipe-open-btn" />}
         {canPrior && <Btn icon="time-outline" label="النتائج السابقة" color="#0f766e" outline onPress={() => setPimp(true)} testID="rc-prior-open-btn" />}
       </View>
       <RcApprovalBar tab="entry" departmentId={departmentId} level={level} semesterId={semesterId} tick={tick} onChanged={() => { load(); onWorkflow(); }} onExport={exportRound} onAbsence={onAbsence} />
@@ -243,6 +295,7 @@ export const RcEntrySheet = ({ departmentId, departmentName, level, semesterId, 
       )}
       {pimp && <RcPriorImport params={params} onClose={() => setPimp(false)} onDone={priorDone} />}
       {!!pe && <RcPriorEdit params={params} ctx={pe} onClose={() => setPe(null)} onDone={priorDone} />}
+      {wipe && <WipeModal params={params} onClose={() => setWipe(false)} onDone={() => { load(); setTick((x) => x + 1); }} />}
       {imp && <ImportModal params={params} onClose={() => setImp(false)} onDone={() => { load(); setTick((x) => x + 1); }} />}
     </View>
   );

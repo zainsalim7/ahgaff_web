@@ -4,7 +4,7 @@ import re
 from typing import Optional
 
 from bson import ObjectId
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Body, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import StreamingResponse
 
 from .deps import get_current_user, get_db, has_permission, log_activity
@@ -239,7 +239,7 @@ def _parse(rows: list) -> tuple:
 @router.post("/rc/entry-sheet/import")
 async def entry_import(file: UploadFile = File(...), department_id: str = Form(...), level: int = Form(...), semester_id: str = Form(...),
                        commit: str = Form("false"), current_user: dict = Depends(get_current_user)):
-    """Excel بنفس شكل التصدير: صف أسماء المقررات + صف (سعي/دور أول/دور ثان/دور تصفية/مجموع) — الخانات الفارغة لا تمسح شيئاً"""
+    """Excel بنفس شكل التصدير: صف أسماء المقررات + صف (سعي/دور أول/دور ثان/دور تصفية/مجموع) — الخانات الفارغة لا تمسح شيئاً، والمختلفة عن المرصود تُكتب فوقه بعد المعاينة"""
     from .student_results import _text
     db = get_db()
     _view(current_user)
@@ -256,8 +256,9 @@ async def entry_import(file: UploadFile = File(...), department_id: str = Form(.
     unknown_courses = sorted({name for _, name, _ in cols if _norm(name) not in groups})
     cols = [(j, _norm(name), f) for j, name, f in cols if _norm(name) in groups]
     perms = {f: has_permission(current_user, FIELD_PERM[f]) for f in ORDER}
-    stats = {"ok": 0, "unchanged": 0, "exists": 0, "rejected": 0, "skipped": 0}
-    problems, plan, unknown_regs = [], {}, []
+    can_edit = has_permission(current_user, "rc_edit_marks")
+    stats = {"ok": 0, "changed": 0, "unchanged": 0, "rejected": 0, "skipped": 0}
+    problems, plan, unknown_regs, diffs = [], {}, [], []
     for raw in rows[s + 1:]:
         raw = list(raw)
         reg = _text(raw[reg_col]) if reg_col < len(raw) else ""
@@ -290,11 +291,10 @@ async def entry_import(file: UploadFile = File(...), department_id: str = Form(.
                     continue
                 if val == cell[f]:
                     stats["unchanged"] += 1
-                elif cell[f] is not None:
-                    stats["exists"] += 1
-                elif not perms[f]:
+                elif not perms[f] or (cell[f] is not None and not can_edit):
                     stats["rejected"] += 1
-                    problems.append({"reg_no": reg, "name": st["name"], "course": groups[key]["name"], "field": E.FIELDS[f], "reason": "لا تملك صلاحية رصد هذا الحقل"})
+                    problems.append({"reg_no": reg, "name": st["name"], "course": groups[key]["name"], "field": E.FIELDS[f],
+                                     "reason": "لا تملك صلاحية رصد هذا الحقل" if not perms[f] else "تعديل درجة مرصودة يحتاج صلاحية «تعديل الدرجات»"})
                 else:
                     parsed[f] = val
             # الأهلية بعد احتساب سعي الملف (يُحفظ السعي أولاً ثم الأدوار، ويتحقق الحفظ مرة أخرى)
@@ -305,27 +305,111 @@ async def entry_import(file: UploadFile = File(...), department_id: str = Form(.
                 val = parsed[f]
                 m_before = {k: (parsed[k] if k in parsed and ORDER.index(k) < ORDER.index(f) else cell[k]) for k in ORDER}
                 r2 = E.compute(m_before, groups[key]["_cfg"], sim["att"], sim["dec"])
-                block = _allowed(f, {**r2, **m_before}, sim["locked"])
+                block = (cell["blocks"][f] if cell["hard"][f] else None) or _allowed(f, {**r2, **m_before}, sim["locked"])
+                if not block and f == "coursework" and any(cell[k] is not None for k in ORDER[1:]):
+                    n = E.compute({**{k: cell[k] for k in ORDER}, "coursework": val}, groups[key]["_cfg"], sim["att"], sim["dec"])
+                    if (bool(n["eligible"]), bool(n["in_second"]), bool(n["in_exc"])) != (cell["in"]["first"], cell["in"]["second"], cell["in"]["exc"]):
+                        block = "تعديل السعي يغيّر أهلية الطالب وقد رُصدت له درجة دور — احذف درجة الدور أولاً"
                 if block:
                     stats["rejected"] += 1
                     problems.append({"reg_no": reg, "name": st["name"], "course": groups[key]["name"], "field": E.FIELDS[f], "reason": block})
                 else:
-                    stats["ok"] += 1
+                    stats["ok" if cell[f] is None else "changed"] += 1
+                    diffs.append({"reg_no": reg, "name": st["name"], "course": groups[key]["name"], "field": SUB_AR[f], "old": cell[f], "new": val})
                     plan.setdefault((cell["course_id"], f), []).append({"student_db_id": st["student_db_id"], "value": val})
-    summary = {"stats": stats, "problems": problems[:300], "unknown_courses": unknown_courses, "unknown_regs": unknown_regs[:100],
+    diffs.sort(key=lambda x: x["old"] is None)
+    summary = {"stats": stats, "problems": problems[:300], "diffs": diffs[:600], "unknown_courses": unknown_courses, "unknown_regs": unknown_regs[:100],
                "matched_courses": len({k for _, k, _ in cols}), "unknown_regs_count": len(unknown_regs)}
     if commit.lower() != "true":
         return {"preview": True, **summary}
     from .results_center import _course_scoped
-    saved, errors = 0, []
+    saved, errors, op = 0, [], str(ObjectId())
     for f in ORDER:
         for (cid, ff), items in plan.items():
             if ff != f:
                 continue
-            res = await _save(db, current_user, await _course_scoped(db, current_user, cid), f, items, "excel_level")
+            res = await _save(db, current_user, await _course_scoped(db, current_user, cid), f, items, "excel_level", op)
             saved += res["saved"]
             errors += res["errors"]
     await log_activity(current_user, "rc_entry_sheet_import", "rc_marks", department_id, f"م{level}", {"saved": saved, "errors": len(errors)})
     msg = f"تم حفظ {saved} درجة" + (f" · لم تُحفظ {len(errors)}" if errors else "")
     return {**summary, "saved": saved, "errors": errors[:200], "message": msg}
 
+
+# ==================== 🧹 مسح كل درجات المستوى دفعة واحدة (مع تراجع) ====================
+WIPE_WORD = "مسح"
+
+
+def _wipe_guard(user: dict):
+    for p, label in (("rc_edit_marks", "تعديل الدرجات"), (FIELD_PERM["coursework"], "رصد السعي"), (FIELD_PERM["first_exam"], "رصد درجات الأدوار")):
+        _need(user, p, label)
+
+
+@router.get("/rc/entry-sheet/wipe")
+async def wipe_info(department_id: str, level: int, semester_id: str, current_user: dict = Depends(get_current_user)):
+    db = get_db()
+    _view(current_user)
+    d = await _grid(db, current_user, department_id, level, semester_id)
+    filled = sum(1 for r in d["rows"] for c in r["cells"].values() for f in ORDER if c[f] is not None)
+    last = await db.rc_level_wipes.find_one({"key": f"{department_id}|{level}|{semester_id}"}, sort=[("at", -1)])
+    return {"filled": filled, "courses": len(d["courses"]), "students": len(d["rows"]), "word": WIPE_WORD,
+            "can": all(has_permission(current_user, p) for p in ("rc_edit_marks", FIELD_PERM["coursework"], FIELD_PERM["first_exam"])),
+            "last": {"id": str(last["_id"]), "cleared": last["cleared"], "by_name": last.get("by_name", ""), "at": last["at"].isoformat() if hasattr(last["at"], "isoformat") else last["at"],
+                     "undone": bool(last.get("undone"))} if last else None}
+
+
+@router.post("/rc/entry-sheet/wipe")
+async def wipe_level(data: dict = Body(...), current_user: dict = Depends(get_current_user)):
+    """يفرّغ السعي وكل الأدوار لكل مقررات المستوى — كل درجة تُسجَّل في السجل ويمكن التراجع عن العملية كاملة"""
+    from datetime import datetime, timezone
+    from .results_center import REVERSE, _course_scoped
+    db = get_db()
+    _wipe_guard(current_user)
+    if str(data.get("confirm") or "").strip() != WIPE_WORD:
+        raise HTTPException(status_code=400, detail=f"اكتب كلمة «{WIPE_WORD}» للتأكيد")
+    dep, level, sem = str(data.get("department_id") or ""), int(data.get("level") or 0), str(data.get("semester_id") or "")
+    d = await _grid(db, current_user, dep, level, sem)
+    cids = [cid for g in d["courses"] for cid in g["course_ids"]]
+    op, total, errors = str(ObjectId()), 0, []
+    for cid in cids:
+        course = await _course_scoped(db, current_user, cid)
+        for fld in REVERSE:
+            sids = [m["student_db_id"] async for m in db.rc_marks.find({"course_id": cid, fld: {"$ne": None}}, {"student_db_id": 1})]
+            if not sids:
+                continue
+            res = await _save(db, current_user, course, fld, [{"student_db_id": x, "value": None} for x in sids], "reset", op)
+            total += res["saved"]
+            errors += [{**e, "course": course.get("name", ""), "field": SUB_AR[fld]} for e in res["errors"]]
+    wid = None
+    if total:
+        wid = str((await db.rc_level_wipes.insert_one({"key": f"{dep}|{level}|{sem}", "op_id": op, "course_ids": cids, "cleared": total, "by": current_user.get("id"),
+                                                       "by_name": current_user.get("full_name", ""), "at": datetime.now(timezone.utc)})).inserted_id)
+    await log_activity(current_user, "rc_level_wipe", "rc_marks", dep, f"م{level}", {"cleared": total, "errors": len(errors)})
+    msg = f"تم مسح {total} درجة" + (f" · لم تُمسح {len(errors)} (كشوف معتمدة أو مقفلة)" if errors else "") + (" — يمكن التراجع من نفس النافذة" if total else "")
+    return {"cleared": total, "errors": errors[:200], "wipe_id": wid, "message": msg}
+
+
+@router.post("/rc/entry-sheet/wipe/{wipe_id}/undo")
+async def wipe_undo(wipe_id: str, current_user: dict = Depends(get_current_user)):
+    """يعيد الدرجات التي مُسحت — تُتخطّى الخانة التي رُصدت فيها درجة جديدة بعد المسح"""
+    from .results_center import undo_bulk
+    db = get_db()
+    _wipe_guard(current_user)
+    w = await db.rc_level_wipes.find_one({"_id": ObjectId(wipe_id)}) if ObjectId.is_valid(wipe_id) else None
+    if not w:
+        raise HTTPException(status_code=404, detail="عملية المسح غير موجودة")
+    if w.get("undone"):
+        raise HTTPException(status_code=400, detail="تم التراجع عن هذا المسح مسبقاً")
+    done, skipped = 0, []
+    for cid in w["course_ids"]:
+        try:
+            r = await undo_bulk(cid, {"op_id": w["op_id"]}, current_user)
+        except HTTPException as e:
+            if e.status_code == 400:
+                continue
+            raise
+        done += r["undone"]
+        skipped += r["skipped"]
+    await db.rc_level_wipes.update_one({"_id": w["_id"]}, {"$set": {"undone": True, "undone_by_name": current_user.get("full_name", ""), "restored": done}})
+    await log_activity(current_user, "rc_level_wipe_undo", "rc_marks", w["key"], "", {"restored": done, "skipped": len(skipped)})
+    return {"restored": done, "skipped": skipped[:200], "message": f"تمت إعادة {done} درجة" + (f" · تُخطّيت {len(skipped)} (رُصدت فيها درجة بعد المسح أو كشفها معتمد)" if skipped else "")}
