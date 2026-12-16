@@ -17,10 +17,12 @@ const T: Record<string, any> = {
   table: { borderCollapse: 'separate', borderSpacing: 0, direction: 'rtl', fontFamily: 'inherit', minWidth: '100%' },
   g: { fontSize: 12, fontWeight: 800, color: '#1a2540', padding: '6px 4px', borderLeft: '1px solid #e3e7ee', borderBottom: '1px solid #e3e7ee', whiteSpace: 'nowrap', textAlign: 'center' },
   h: { fontSize: 11, fontWeight: 800, color: '#475569', padding: '6px 4px', background: '#f8fafc', borderLeft: '1px solid #eef1f6', borderBottom: '1px solid #e3e7ee', minWidth: 64, textAlign: 'center' },
-  c: { fontSize: 12.5, color: '#1a2540', padding: '7px 4px', borderLeft: '1px solid #f0f2f7', borderBottom: '1px solid #f0f2f7', textAlign: 'center' },
+  c: { fontSize: 12.5, color: '#1a2540', padding: '7px 4px', borderLeft: '1px solid #e9edf3', borderBottom: '1px solid #cfd6e0', textAlign: 'center' },
   stick0: { position: 'sticky', top: 0, zIndex: 3 },
   stick1: { position: 'sticky', top: 30, zIndex: 3 },
 };
+const SEP = '2px solid #7c8aa0';  // فاصل بين مقرر وآخر
+const ZEBRA = '#f1f5fa';
 const n = (v: any) => (v === null || v === undefined ? '-' : String(v));
 const PrevImport = ({ params, onClose, onDone }: { params: any; onClose: () => void; onDone: () => void }) => {
   const [file, setFile] = useState<File | null>(null);
@@ -127,27 +129,28 @@ export const RcLevelSheet = ({ departmentId, departmentName, level, semesterId, 
       {!d ? <ActivityIndicator style={{ marginTop: 20 }} /> : !d.rows.length ? <Text style={{ textAlign: 'center', color: '#94a3b8', marginVertical: 30 }} testID="rc-level-empty">{EMPTY[round]}</Text> : (
         <View style={[rc.card, { overflow: 'hidden' }]}>
           <ScrollBox testID="rc-level-table">
+            <style>{`tr.rcz:hover > td { background: #fff6d6 !important; }`}</style>
             <table style={T.table}>
               <thead>
                 <tr>
-                  <th style={{ ...T.g, ...T.stick0, background: '#fff' }} colSpan={3} rowSpan={1}></th>
-                  {d.courses.map((c, i) => <th key={c.id} colSpan={3} style={{ ...T.g, ...T.stick0, background: FILLS[i % FILLS.length] }}>{c.name} · {c.credits || '-'} و</th>)}
-                  {['التحصيل الفصلي الحالي', 'التحصيل التراكمي السابق', 'التحصيل التراكمي الحالي'].map((x) => <th key={x} colSpan={3} style={{ ...T.g, ...T.stick0, background: '#fff7e0' }}>{x}</th>)}
+                  <th style={{ ...T.g, ...T.stick0, background: '#fff', borderLeft: SEP }} colSpan={3} rowSpan={1}></th>
+                  {d.courses.map((c, i) => <th key={c.id} colSpan={3} style={{ ...T.g, ...T.stick0, background: FILLS[i % FILLS.length], borderLeft: SEP }}>{c.name} · {c.credits || '-'} و</th>)}
+                  {['التحصيل الفصلي الحالي', 'التحصيل التراكمي السابق', 'التحصيل التراكمي الحالي'].map((x) => <th key={x} colSpan={3} style={{ ...T.g, ...T.stick0, background: '#fff7e0', borderLeft: SEP }}>{x}</th>)}
                 </tr>
                 <tr>
                   <th style={{ ...T.h, ...T.stick1, width: 36 }}>الرقم</th>
                   <th style={{ ...T.h, ...T.stick1, minWidth: 200, right: 0 }}>الاسم</th>
-                  <th style={{ ...T.h, ...T.stick1, minWidth: 80 }}>رقم القيد</th>
-                  {d.courses.map((c, i) => { const bg = { background: FILLS[i % FILLS.length] }; return <React.Fragment key={c.id}><th style={{ ...T.h, ...T.stick1, ...bg }}>المعدل بالنقاط</th><th style={{ ...T.h, ...T.stick1, ...bg }}>التقدير</th><th style={{ ...T.h, ...T.stick1, ...bg }}>النقاط المرجحة</th></React.Fragment>; })}
-                  {['المعدل الفصلي', 'المعدل السابق', 'المعدل التراكمي'].map((x) => <React.Fragment key={x}><th style={{ ...T.h, ...T.stick1 }}>مجموع النقاط المرجحة</th><th style={{ ...T.h, ...T.stick1 }}>مجموع الوحدات</th><th style={{ ...T.h, ...T.stick1 }}>{x}</th></React.Fragment>)}
+                  <th style={{ ...T.h, ...T.stick1, minWidth: 80, borderLeft: SEP }}>رقم القيد</th>
+                  {d.courses.map((c, i) => { const bg = { background: FILLS[i % FILLS.length] }; return <React.Fragment key={c.id}><th style={{ ...T.h, ...T.stick1, ...bg }}>المعدل بالنقاط</th><th style={{ ...T.h, ...T.stick1, ...bg }}>التقدير</th><th style={{ ...T.h, ...T.stick1, ...bg, borderLeft: SEP }}>النقاط المرجحة</th></React.Fragment>; })}
+                  {['المعدل الفصلي', 'المعدل السابق', 'المعدل التراكمي'].map((x) => <React.Fragment key={x}><th style={{ ...T.h, ...T.stick1 }}>مجموع النقاط المرجحة</th><th style={{ ...T.h, ...T.stick1 }}>مجموع الوحدات</th><th style={{ ...T.h, ...T.stick1, borderLeft: SEP }}>{x}</th></React.Fragment>)}
                 </tr>
               </thead>
               <tbody>
                 {shown.map((r, i) => (
-                  <tr key={r.student_db_id} style={{ background: i % 2 ? '#fbfcfe' : '#fff' }} data-testid={`rc-level-row-${r.student_db_id}`}>
+                  <tr key={r.student_db_id} className="rcz" style={{ background: i % 2 ? ZEBRA : '#fff' }} data-testid={`rc-level-row-${r.student_db_id}`}>
                     <td style={{ ...T.c, color: '#94a3b8' }}>{i + 1}</td>
-                    <td style={{ ...T.c, textAlign: 'right', fontWeight: 700, whiteSpace: 'nowrap', position: 'sticky', right: 0, background: i % 2 ? '#fbfcfe' : '#fff', zIndex: 1 }}>{r.name}</td>
-                    <td style={{ ...T.c, color: '#475569', whiteSpace: 'nowrap' }} data-testid={`rc-level-reg-${r.student_db_id}`}>{r.reg_no}</td>
+                    <td style={{ ...T.c, textAlign: 'right', fontWeight: 700, whiteSpace: 'nowrap', position: 'sticky', right: 0, background: i % 2 ? ZEBRA : '#fff', zIndex: 1 }}>{r.name}</td>
+                    <td style={{ ...T.c, color: '#475569', whiteSpace: 'nowrap', borderLeft: SEP }} data-testid={`rc-level-reg-${r.student_db_id}`}>{r.reg_no}</td>
                     {r.cells.map((c, j) => (
                       <React.Fragment key={j}>
                         <td style={{ ...T.c, color: '#c2410c', fontWeight: 800 }}>{!c || c.state === 'pending' ? '' : n(c.points)}</td>
@@ -155,13 +158,13 @@ export const RcLevelSheet = ({ departmentId, departmentName, level, semesterId, 
                           title={c?.prior ? `نتيجة سابقة: ${c.prior_total}${c.prior_note ? ` · ${c.prior_note}` : ''}` : c?.zero ? 'لم تُرصد — احتُسبت صفراً' : c?.grace ? 'بدرجات رأفة' : !c ? 'غير مسجّل في المقرر هذا الفصل' : undefined}
                           data-testid={`rc-level-cell-${r.student_db_id}-${j}`}>
                           {c?.letter || ''}{c?.grace ? <sup style={{ color: '#3730a3', fontSize: 9 }}> ر</sup> : null}{c?.prior ? <sup style={{ color: '#047857', fontSize: 9 }}> س</sup> : null}{c?.zero ? <sup style={{ color: '#64748b', fontSize: 9 }}> ص</sup> : null}</td>
-                        <td style={T.c}>{!c || c.state === 'pending' ? '' : n(c.weighted)}</td>
+                        <td style={{ ...T.c, borderLeft: SEP }}>{!c || c.state === 'pending' ? '' : n(c.weighted)}</td>
                       </React.Fragment>
                     ))}
                     {[r.sem, r.prev, r.cum].map((t, k) => (
                       <React.Fragment key={k}>
                         <td style={T.c}>{n(t.points)}</td><td style={T.c}>{n(t.units)}</td>
-                        <td style={{ ...T.c, fontWeight: 800, color: t.label ? '#c62828' : '#1565c0' }}>{t.label || n(t.gpa)}</td>
+                        <td style={{ ...T.c, fontWeight: 800, color: t.label ? '#c62828' : '#1565c0', borderLeft: SEP }}>{t.label || n(t.gpa)}</td>
                       </React.Fragment>
                     ))}
                   </tr>

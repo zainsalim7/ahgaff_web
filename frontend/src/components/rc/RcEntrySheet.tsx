@@ -18,9 +18,9 @@ type Data = { courses: Course[]; rows: Row[]; sections: string[] };
 
 const T: Record<string, any> = {
   table: { borderCollapse: 'separate', borderSpacing: 0, direction: 'rtl', fontFamily: 'inherit', minWidth: '100%' },
-  g: { fontSize: 12, fontWeight: 800, color: '#1a2540', padding: '6px 4px', background: '#eef4ff', borderLeft: '2px solid #c7d2fe', borderBottom: '1px solid #e3e7ee', whiteSpace: 'nowrap', textAlign: 'center', position: 'sticky', top: 0, zIndex: 3 },
+  g: { fontSize: 12, fontWeight: 800, color: '#1a2540', padding: '6px 4px', background: '#eef4ff', borderLeft: '2px solid #7c8aa0', borderBottom: '1px solid #e3e7ee', whiteSpace: 'nowrap', textAlign: 'center', position: 'sticky', top: 0, zIndex: 3 },
   h: { fontSize: 11, fontWeight: 800, color: '#475569', padding: '5px 2px', background: '#f8fafc', borderLeft: '1px solid #eef1f6', borderBottom: '1px solid #e3e7ee', textAlign: 'center', position: 'sticky', top: 29, zIndex: 3 },
-  c: { fontSize: 12.5, color: '#1a2540', padding: '2px', borderLeft: '1px solid #f0f2f7', borderBottom: '1px solid #f0f2f7', textAlign: 'center' },
+  c: { fontSize: 12.5, color: '#1a2540', padding: '2px', borderLeft: '1px solid #e9edf3', borderBottom: '1px solid #cfd6e0', textAlign: 'center' },
   inp: { width: 46, padding: '5px 2px', textAlign: 'center', fontSize: 12.5, fontWeight: 700, borderRadius: 6, border: '1px solid #dbe2ea', outline: 'none', fontFamily: 'inherit' },
 };
 const show = (v: any) => (v === null || v === undefined ? '' : String(v));
@@ -241,6 +241,7 @@ export const RcEntrySheet = ({ departmentId, departmentName, level, semesterId, 
         <View style={[rc.card, { overflow: 'hidden' }]}>
           <ScrollBox testID="rc-es-table">
             <table style={T.table}>
+              <style>{`tr.rcz:hover > td { background: #fff6d6 !important; }`}</style>
               <thead>
                 <tr>
                   <th style={{ ...T.g, background: '#fff', right: 0, zIndex: 4 }} colSpan={3}></th>
@@ -249,21 +250,21 @@ export const RcEntrySheet = ({ departmentId, departmentName, level, semesterId, 
                 <tr>
                   <th style={{ ...T.h, width: 30 }}>#</th>
                   <th style={{ ...T.h, minWidth: 70 }}>رقم القيد</th>
-                  <th style={{ ...T.h, minWidth: 190, right: 0, zIndex: 4 }}>الاسم</th>
-                  {courses.map((c) => <React.Fragment key={c.key}>{FIELDS.map((f) => <th key={f} style={T.h}>{SUB[f]}<div style={{ fontWeight: 600, color: '#94a3b8' }}>/{c.max[f]}</div></th>)}<th style={{ ...T.h, borderLeft: '2px solid #c7d2fe' }}>مجموع</th></React.Fragment>)}
+                  <th style={{ ...T.h, minWidth: 190, right: 0, zIndex: 4, borderLeft: '2px solid #7c8aa0' }}>الاسم</th>
+                  {courses.map((c) => <React.Fragment key={c.key}>{FIELDS.map((f) => <th key={f} style={T.h}>{SUB[f]}<div style={{ fontWeight: 600, color: '#94a3b8' }}>/{c.max[f]}</div></th>)}<th style={{ ...T.h, borderLeft: '2px solid #7c8aa0' }}>مجموع</th></React.Fragment>)}
                 </tr>
               </thead>
               <tbody>
                 {rows.map((r, i) => {
-                  const bg = r.guest ? (i % 2 ? '#fffaf0' : '#fffcf5') : i % 2 ? '#fbfcfe' : '#fff';
+                  const bg = r.guest ? (i % 2 ? '#fffaf0' : '#fffcf5') : i % 2 ? '#f1f5fa' : '#fff';
                   const sep = !course && r.guest && i === home.length;
                   return (
                     <React.Fragment key={r.student_db_id}>
                     {sep && guestHeader}
-                    <tr style={{ background: bg }} data-testid={`rc-es-row-${r.student_db_id}`}>
+                    <tr className="rcz" style={{ background: bg }} data-testid={`rc-es-row-${r.student_db_id}`}>
                       <td style={{ ...T.c, color: '#94a3b8' }}>{i + 1}</td>
                       <td style={T.c}>{r.reg_no}</td>
-                      <td style={{ ...T.c, textAlign: 'right', fontWeight: 700, whiteSpace: 'nowrap', position: 'sticky', right: 0, background: bg, zIndex: 1, padding: '4px 6px' }}>
+                      <td style={{ ...T.c, textAlign: 'right', fontWeight: 700, whiteSpace: 'nowrap', position: 'sticky', right: 0, background: bg, zIndex: 1, padding: '4px 6px', borderLeft: '2px solid #7c8aa0' }}>
                         {r.name}{r.section ? <span style={{ color: '#94a3b8', fontWeight: 600 }}> · {r.section}</span> : null}{r.guest ? <span style={{ color: '#c2410c', fontSize: 10.5, fontWeight: 700 }} data-testid={`rc-es-home-${r.student_db_id}`}> ({r.home})</span> : null}
                       </td>
                       {courses.map((c, ci) => {
@@ -272,14 +273,14 @@ export const RcEntrySheet = ({ departmentId, departmentName, level, semesterId, 
                           const pr = !r.guest ? priorOf(r.student_db_id, c) : null; const can = canPrior && !r.guest && !(c as any).excluded;
                           return <td key={c.key} colSpan={5} title={pr ? `نتيجة سابقة · ${pr.note || ''}` : 'غير مسجّل في هذا المقرر'} data-testid={`rc-es-prior-${r.student_db_id}-${c.key}`}
                             onClick={can ? () => setPe({ student_db_id: r.student_db_id, name: r.name, course_id: pr?.course_id || c.course_ids[0], course: c.name, cur: pr }) : undefined}
-                            style={{ ...T.c, background: pr ? '#ecfdf5' : '#f1f5f9', borderLeft: '2px solid #e0e7ff', cursor: can ? 'pointer' : undefined }}>
+                            style={{ ...T.c, background: pr ? '#ecfdf5' : '#f1f5f9', borderLeft: '2px solid #7c8aa0', cursor: can ? 'pointer' : undefined }}>
                             {pr ? <span style={{ color: '#047857', fontWeight: 800 }}>س · سعي {pr.coursework} + امتحان {pr.exam} = {pr.total}</span>
                               : can ? <span style={{ color: '#0f766e', fontSize: 11, fontWeight: 700, opacity: 0.75 }}>+ سابق</span> : null}</td>;
                         }
                         return (
                           <React.Fragment key={c.key}>
                             {FIELDS.map((f, fi) => <td key={f} style={T.c}><MarkInput cell={cell} sid={r.student_db_id} f={f} can={canF(f)} id={`e-${i}-${ci * 4 + fi}`} onSave={save} /></td>)}
-                            <td style={{ ...T.c, fontWeight: 800, color: resultColor(cell.result), borderLeft: '2px solid #e0e7ff' }} title={`${cell.result} · الأهلية: ${cell.eligibility} · الغياب: ${cell.att || '—'}`} data-testid={`rc-es-final-${r.student_db_id}-${c.key}`}>{show(cell.final) || '—'}</td>
+                            <td style={{ ...T.c, fontWeight: 800, color: resultColor(cell.result), borderLeft: '2px solid #7c8aa0' }} title={`${cell.result} · الأهلية: ${cell.eligibility} · الغياب: ${cell.att || '—'}`} data-testid={`rc-es-final-${r.student_db_id}-${c.key}`}>{show(cell.final) || '—'}</td>
                           </React.Fragment>
                         );
                       })}
