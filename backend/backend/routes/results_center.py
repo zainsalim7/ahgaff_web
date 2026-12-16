@@ -1069,10 +1069,30 @@ async def _level_sheet(db, user: dict, department_id: str, level: int, semester_
     return {"courses": courses, "rows": rows, "blank_as_zero": bz, "pending_courses": pend, "zero_cells": zeros, "unmarked_zero_courses": allz, "r1_counts": r1c, "r1_rule": {"repeat_pct": cfg1["r1_repeat_pct"], "dismiss_pct": cfg1["r1_dismiss_pct"]}, "excluded": sorted(others.values(), key=lambda x: x["name"]), "excluded_courses": sorted(excl_names), "missing_credits": [c["name"] for c in courses if not c["credits"]]}
 
 
+def merge_sections(d: dict) -> dict:
+    """للعرض والتصدير: شُعب المقرر الواحد (نفس الاسم والساعات) تُدمج في عمود واحد — الطالب في شعبة واحدة فخانته واحدة.
+    لا تُدمج المجموعة إن وُجد طالب له خانتان فعليتان فيها (تسجيل مزدوج) حتى لا تختفي درجة."""
+    from .rc_level_entry import _norm
+    groups: dict = {}
+    for i, c in enumerate(d["courses"]):
+        groups.setdefault((_norm(c["name"]), str(c.get("credits"))), []).append(i)
+    cols = []
+    for ix in groups.values():
+        clash = len(ix) > 1 and any(sum(1 for i in ix if r["cells"][i]) > 1 for r in d["rows"])
+        cols += [[i] for i in ix] if clash else [ix]
+    cols.sort(key=lambda ix: ix[0])
+    if len(cols) == len(d["courses"]):
+        return d
+    courses = [{**d["courses"][ix[0]], "ids": [d["courses"][i]["id"] for i in ix], "sections": len(ix)} for ix in cols]
+    rows = [{**r, "cells": [next((r["cells"][i] for i in ix if r["cells"][i]), None) for ix in cols]} for r in d["rows"]]
+    return {**d, "courses": courses, "rows": rows, "sheet_count": len(d["courses"]),
+            **{k: list(dict.fromkeys(d.get(k) or [])) for k in ("pending_courses", "unmarked_zero_courses", "missing_credits") if isinstance(d.get(k), list)}}
+
+
 @router.get("/rc/level-sheet")
 async def level_sheet(department_id: str, level: int, semester_id: str, round: str = "first", current_user: dict = Depends(get_current_user)):
     _view(current_user)
-    return await _level_sheet(get_db(), current_user, department_id, level, semester_id, round)
+    return merge_sections(await _level_sheet(get_db(), current_user, department_id, level, semester_id, round))
 
 
 @router.get("/rc/level-sheet/export")
@@ -1081,7 +1101,7 @@ async def level_sheet_export(department_id: str, level: int, semester_id: str, f
     from services import level_sheet_export as X
     _view(current_user)
     db = get_db()
-    d = await _level_sheet(db, current_user, department_id, level, semester_id, round)
+    d = merge_sections(await _level_sheet(db, current_user, department_id, level, semester_id, round))
     dep = await db.departments.find_one({"_id": ObjectId(department_id)}, {"name": 1, "faculty_id": 1}) if ObjectId.is_valid(department_id) else None
     fac = await db.faculties.find_one({"_id": ObjectId(dep["faculty_id"])}, {"name": 1}) if dep and ObjectId.is_valid(str(dep.get("faculty_id") or "")) else None
     sem = await db.semesters.find_one({"_id": ObjectId(semester_id)}, {"name": 1, "academic_year": 1}) if ObjectId.is_valid(semester_id) else None

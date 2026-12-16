@@ -58,10 +58,10 @@ def put(env, k, cid, cw=30, ex=40):
 
 def test_01_sheet_has_two_sections(env):
     d, rows = sheet(env)
-    ids = [c["id"] for c in d["courses"]]
-    assert env["c4"] in ids and env["c4b"] in ids
-    j = ids.index(env["c4b"])
-    assert rows["D"]["cells"][j] is not None and rows["D"]["cells"][ids.index(env["c4"])] is None
+    # الشعبتان تُعرضان في عمود واحد للمقرر
+    j = next(i for i, c in enumerate(d["courses"]) if env["c4"] in c.get("ids", [c["id"]]))
+    assert set(d["courses"][j]["ids"]) == {env["c4"], env["c4b"]} and d["courses"][j]["sections"] == 2
+    assert rows["D"]["cells"][j] is not None and not rows["D"]["cells"][j].get("prior")
 
 
 def test_02_prior_on_other_section_rejected(env):
@@ -90,8 +90,8 @@ def test_04_auto_preview_ok(env):
 def test_05_level_sheet_ignores_injected_prior(env):
     db.rc_prior_results.insert_one({**env["P"], "student_db_id": env["studs"]["D"], "course_id": env["c4"], "coursework": 30, "exam": 40, "note": "TEST_inj"})
     d, rows = sheet(env)
-    j = [c["id"] for c in d["courses"]].index(env["c4"])
-    assert rows["D"]["cells"][j] is None
+    j = next(i for i, c in enumerate(d["courses"]) if env["c4"] in c.get("ids", [c["id"]]))
+    assert not rows["D"]["cells"][j].get("prior")
     assert rows["D"]["sem"]["units"] == 10, rows["D"]["sem"]
     db.rc_prior_results.delete_one({**env["P"], "student_db_id": env["studs"]["D"], "course_id": env["c4"]})
 
