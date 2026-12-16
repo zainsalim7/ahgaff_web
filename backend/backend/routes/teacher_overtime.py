@@ -279,6 +279,8 @@ async def compute_workload(db, teachers: List[dict], start: datetime, end: datet
     fac_names = {str(f["_id"]): f.get("name", "") for f in await db.faculties.find({}, {"name": 1}).to_list(300)}
     dep_docs = {str(d["_id"]): d for d in await db.departments.find({}, {"name": 1, "faculty_id": 1}).to_list(1000)}
 
+    # محاضرة مسندة لمدرس آخر (نشط أو ضمن هذا التقرير) لا تُحسب لمدرس المقرر؛ المسندة لسجل قديم/محذوف تُحسب له
+    _other_teachers = {str(t["_id"]) async for t in db.teachers.find({"is_active": {"$ne": False}}, {"_id": 1})} | {str(t["_id"]) for t in teachers}
     result = []
     for teacher in teachers:
         tid = str(teacher["_id"])
@@ -316,7 +318,7 @@ async def compute_workload(db, teachers: List[dict], start: datetime, end: datet
             cid = str(course["_id"])
             temp_excluded = bool(extra_course_ids and cid in extra_course_ids)
             excluded_from_load = bool(course.get("excluded_from_load")) or temp_excluded
-            attr = [{"teacher_id": tid}] if course.get("_hist_only") else [{"teacher_id": tid}, {"teacher_id": None}]
+            attr = [{"teacher_id": tid}] if course.get("_hist_only") else [{"teacher_id": {"$nin": list(_other_teachers - {tid})}}]
             lectures = await db.lectures.find({
                 "course_id": cid,
                 "$and": [{"$or": [{"date": {"$gte": start_str, "$lte": end_str}}, {"date": {"$gte": start, "$lte": end}}]}, {"$or": attr}],
@@ -365,13 +367,12 @@ async def compute_workload(db, teachers: List[dict], start: datetime, end: datet
             else:
                 course_weeks = total_weeks  # الافتراضية = الأسبوعية × عدد أسابيع الفترة دون أي قيد
                 notes.append("لا محاضرات مجدولة في الفترة")
-            # الإجازات الرسمية لا تُخصم من الافتراضية ولا النصاب؛ ساعاتها تُحتسب للمدرس كمنفَّذة (لا يظهر نقص)
-            holiday_hours, holiday_names = 0.0, []
+            # الإجازات الرسمية لا تُخصم من الافتراضية ولا النصاب، ولا تُحتسب ساعاتها منفَّذة (المنفَّذ = ما حُضِّر فعلاً فقط)
+            holiday_hours, holiday_info, holiday_names = 0.0, 0.0, []
             if first and holidays:
                 day_hours = await _course_day_hours(db, cid, lectures, weekly)
-                holiday_hours, holiday_names = _holiday_deduction(holidays, day_hours, first, end, executed_dates)
+                holiday_info, holiday_names = _holiday_deduction(holidays, day_hours, first, end, executed_dates)
             taught_hours = actual_hours
-            actual_hours = round(actual_hours + holiday_hours, 2)
             # 🏛️ إلغاء بسبب الكلية: يُخصم من الافتراضية (لا يُعد نقصاً) دون إضافته لساعات المدرّس المنفَّذة — لا يُحتسب إضافياً ولا يُضاعَف مع الإجازات الرسمية
             # الافتراضية = عدد أسابيع الفترة × ساعات المقرر الأسبوعية — بلا أي استثناء أو خصم
             expected = round(weekly * course_weeks, 2)
@@ -379,8 +380,8 @@ async def compute_workload(db, teachers: List[dict], start: datetime, end: datet
                 notes.append(f"إجازة تحضير/حضور معتمد {prep_hours:g} س (لا تُحتسب تنفيذاً)")
             if excused_hours:
                 notes.append(f"غياب بعذر {excused_hours:g} س")
-            if holiday_hours:
-                notes.append(f"إجازة رسمية {holiday_hours:g} س محتسبة ({'، '.join(holiday_names)})")
+            if holiday_info:
+                notes.append(f"إجازة رسمية {holiday_info:g} س غير محتسبة ({'، '.join(holiday_names)})")
             if college_cancel_hours:
                 notes.append(f"إلغاء بسبب الكلية {college_cancel_hours:g} س")
             shortfall = round(max(0.0, expected - actual_hours), 2)

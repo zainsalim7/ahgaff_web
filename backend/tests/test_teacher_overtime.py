@@ -126,11 +126,11 @@ class TestReport:
         s = bs["summary"]
         assert s.get("weekly_hours") == 9
         assert s.get("required_hours") == 45  # 9 × 5
-        assert abs(s.get("total_actual_hours", 0) - 105) < 1  # يشمل 9 س إجازة رسمية محتسبة
-        assert abs(s.get("bonus_hours", 0) - 17.5) < 1
-        assert abs(s.get("overtime_hours", 0) - 77.5) < 1
+        assert abs(s.get("total_actual_hours", 0) - 96) < 1  # الإجازة الرسمية (9 س) لم تعد تُحتسب منفَّذة
+        assert abs(s.get("bonus_hours", 0) - 16) < 1
+        assert abs(s.get("overtime_hours", 0) - 67) < 1
         assert s.get("hourly_rate") == 6000
-        assert abs(s.get("overtime_amount", 0) - 465000) < 5
+        assert abs(s.get("overtime_amount", 0) - 402000) < 5
 
     def test_summary_totals(self, admin_headers, faculty_id):
         r = self._get(admin_headers, faculty_id)

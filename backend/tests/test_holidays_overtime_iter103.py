@@ -151,7 +151,7 @@ def test_workload_with_holidays(admin_h):
     bal_rows = [r for r in rows_a if (r.get("course_name") == "بلاغة-2")]
     assert bal_rows, f"No بلاغة-2 rows for ahmed. rows: {rows_a}"
     for row in bal_rows:
-        assert abs(float(row.get("holiday_hours", 0)) - 1.5) < 0.01, row
+        assert abs(float(row.get("holiday_hours", 0)) - 0) < 0.01, row  # الإجازة الرسمية لم تعد تُحتسب منفَّذة
         assert abs(float(row.get("expected_hours", 0)) - 16.5) < 0.01, row
         assert "إجازة رسمية" in (row.get("note") or ""), row
         exp = float(row.get("expected_hours", 0))
