@@ -225,12 +225,15 @@ def _parse(rows: list) -> tuple:
         reg_col = next((j for j, v in enumerate(top) if "القيد" in str(v or "")), None)
     if reg_col is None:
         raise HTTPException(status_code=400, detail="لم أجد عمود «رقم القيد»")
+    # ترويسة الأدوار قد تكون مقسومة على صفين: «دور» ثم «أول/ثان/تصفية» في الصف التالي
+    nxt = rows[s + 1] if s + 1 < len(rows) else []
+    split = any(str(v or "").strip() == "دور" for v in sub) and any(_sub_field(v) for v in nxt)
     cols, cur = [], ""
     for j, v in enumerate(sub):
         t = str(top[j] if j < len(top) and top[j] is not None else "").strip()
         if t and not any(w in t for w in ("القيد", "الاسم", "الرقم", "الشعبة")):
             cur = t
-        f = _sub_field(v)
+        f = _sub_field(f"{v or ''} {nxt[j] if j < len(nxt) and nxt[j] is not None else ''}" if split else v)
         if f and cur:
             cols.append((j, cur, f))
     return s, reg_col, cols
