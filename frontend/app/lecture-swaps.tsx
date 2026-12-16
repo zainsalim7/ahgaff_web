@@ -5,7 +5,7 @@ import { CorrPage, card, btn, inp, lbl, Badge, Modal, Empty } from '../src/compo
 
 const notify = (t: string, m: string) => (Platform.OS === 'web' ? window.alert(`${t}\n${m}`) : Alert.alert(t, m));
 const STATUS: Record<string, [string, string]> = {
-  approved: ['مطبّق', '#16a34a'], executed: ['نُفّذ', '#0f766e'], cancelled: ['ملغى', '#64748b'],
+  approved: ['مطبّق', '#16a34a'], executed: ['نُفّذ', '#0f766e'], not_executed: ['لم يُنفَّذ', '#b91c1c'], partial: ['نُفّذ جزئياً', '#b45309'], cancelled: ['ملغى', '#64748b'],
 };
 const lecTxt = (l: any) => l ? `${l.course_name || ''}${l.group_name ? ` (${l.group_name})` : ''} — ${l.date} ${l.start_time || ''}` : '';
 const norm = (s: string) => (s || '').replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/\s+/g, ' ').trim().toLowerCase();
@@ -96,7 +96,7 @@ export default function LectureSwapsScreen() {
     <CorrPage title="🔁 تبادل / إنابة المحاضرات" subtitle="عملية إدارية: تختار محاضرة أستاذ وتسندها لزميل متاح (مقابل محاضرة له في الأسبوع نفسه، أو إنابة بلا مقابل). تُطبَّق فوراً ويُشعَر الأستاذان والطلاب." loading={loading} testID="lecture-swaps-page" hideNav
       actions={<button onClick={() => { setShowNew(true); setErr(''); }} style={btn('#00838f')} data-testid="swap-new-btn">＋ تبادل / إنابة جديدة</button>}>
       <div style={{ display: 'flex', gap: 6, marginBottom: 10, flexWrap: 'wrap', direction: 'rtl', alignItems: 'center' }}>
-        {[['', 'الكل'], ['approved', 'المطبّقة (قادمة)'], ['executed', 'المنفّذة'], ['cancelled', 'الملغاة']].map(([v, l]) => (
+        {[['', 'الكل'], ['approved', 'المطبّقة (قادمة)'], ['executed', 'المنفّذة'], ['not_executed,partial', 'غير المنفّذة'], ['cancelled', 'الملغاة']].map(([v, l]) => (
           <button key={v} onClick={() => setFilter(v)} style={btn(filter === v ? '#1a2540' : '#94a3b8')} data-testid={`swap-filter-${v || 'all'}`}>{l}</button>
         ))}
         <input value={qList} onChange={(e: any) => setQList(e.target.value)} placeholder="🔍 بحث باسم الأستاذ الأصلي أو البديل أو المقرر…" style={{ ...inp, flex: 1, minWidth: 220 }} data-testid="swap-list-search" />
@@ -154,7 +154,7 @@ export default function LectureSwapsScreen() {
           )}
           {cands && (
             <>
-              <label style={{ ...lbl, marginTop: 10 }}>الأستاذ البديل (الأسبوع {cands.week[0]} → {cands.week[1]}) — المشغولون معطّلون مع السبب</label>
+              <label style={{ ...lbl, marginTop: 10 }}>الأستاذ البديل (محاضراته بين {cands.week[0]} و{cands.week[1]}) — المشغولون معطّلون مع السبب</label>
               <TeacherPicker items={itemsB} value={cp} onChange={(id) => { setCp(id); setLectureB(''); }} placeholder="🔍 اكتب اسم الأستاذ البديل للبحث ثم اختر…" testID="swap-counterpart" />
               {type === 'swap' && selTeacher && (
                 <>

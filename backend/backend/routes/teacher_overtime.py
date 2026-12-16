@@ -341,6 +341,8 @@ async def compute_workload(db, teachers: List[dict], start: datetime, end: datet
                 lectures = [l for l in lectures if str(l.get("date"))[:10] not in _pfree]
                 college_cancelled = [l for l in college_cancelled if str(l.get("date"))[:10] not in _pfree]
                 college_cancel_hours = round(sum(_lec_hours(l) for l in college_cancelled), 2)
+            # 🔁 إنابة/تبادل: محاضرة فردية من مقرر زميل — تُحسب ساعاتها فقط، بلا ساعات افتراضية للمقرر ولا نقص
+            is_cover = bool(course.get("_hist_only")) and bool(lectures) and all(l.get("swap_id") for l in lectures)
             lec_ids = [str(l["_id"]) for l in lectures]
             executed_ids = set(await db.attendance.distinct("lecture_id", {"lecture_id": {"$in": lec_ids}})) if lec_ids else set()
             # محاضرات تقع في إجازة رسمية ولم تُنفَّذ تُستبعد من المجدولة (لا تُعد نقصاً)
@@ -376,6 +378,10 @@ async def compute_workload(db, teachers: List[dict], start: datetime, end: datet
             # 🏛️ إلغاء بسبب الكلية: يُخصم من الافتراضية (لا يُعد نقصاً) دون إضافته لساعات المدرّس المنفَّذة — لا يُحتسب إضافياً ولا يُضاعَف مع الإجازات الرسمية
             # الافتراضية = عدد أسابيع الفترة × ساعات المقرر الأسبوعية — بلا أي استثناء أو خصم
             expected = round(weekly * course_weeks, 2)
+            if is_cover:
+                expected, first, start_week, weekly = 0.0, None, 1, 0.0
+                _for = "، ".join(sorted({l.get("original_teacher_name") or "" for l in lectures} - {""}))
+                notes = [f"إنابة/تبادل عن {_for}".strip() + f" — {len(lectures)} محاضرة فردية، تُحسب ساعاتها المنفَّذة فقط"]
             if prep_hours:
                 notes.append(f"إجازة تحضير/حضور معتمد {prep_hours:g} س (لا تُحتسب تنفيذاً)")
             if excused_hours:
@@ -403,7 +409,7 @@ async def compute_workload(db, teachers: List[dict], start: datetime, end: datet
                 "start_week": start_week, "late_start": start_week > 1,
                 "scheduled_lectures": len(lectures), "executed_lectures": len(executed), "excused_lectures": len(excused),
                 "scheduled_hours": scheduled_hours, "actual_hours": actual_hours, "taught_hours": taught_hours, "excused_hours": excused_hours,
-                "expected_hours": expected, "holiday_hours": holiday_hours, "college_cancel_hours": college_cancel_hours, "shortfall_hours": shortfall, "completion_rate": rate, "is_low": expected > 0 and rate < LOW_RATE_THRESHOLD,
+                "expected_hours": expected, "holiday_hours": holiday_hours, "college_cancel_hours": college_cancel_hours, "cover": is_cover, "shortfall_hours": shortfall, "completion_rate": rate, "is_low": expected > 0 and rate < LOW_RATE_THRESHOLD,
                 "excluded_from_load": excluded_from_load,
                 "temp_excluded": temp_excluded,
                 "note": "، ".join(notes),

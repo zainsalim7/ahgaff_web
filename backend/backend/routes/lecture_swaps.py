@@ -12,6 +12,8 @@ from models.permissions import UserRole, Permission
 
 router = APIRouter(prefix="/lecture-swaps", tags=["تبادل المحاضرات"])
 DEFAULTS = {"enabled": True, "allow_cover": True, "notify_students": True}
+DONE = ("executed", "partial", "not_executed")  # حالات ما بعد الموعد بحسب التحضير الفعلي
+SWAP_SPAN_DAYS = 21  # أقصى فرق بين محاضرتَي التبادل
 
 
 def _now():
@@ -200,7 +202,8 @@ async def candidates(lecture_id: str, type: str = "swap", current_user: dict = D
     if fac:
         tq["faculty_id"] = fac
     teachers = await db.teachers.find(tq, {"full_name": 1, "department_id": 1}).to_list(1000)
-    ws, we = _week_range(lec["date"])
+    _d0 = datetime.strptime(lec["date"], "%Y-%m-%d")
+    ws, we = (_d0 - timedelta(days=SWAP_SPAN_DAYS)).strftime("%Y-%m-%d"), (_d0 + timedelta(days=SWAP_SPAN_DAYS)).strftime("%Y-%m-%d")
     a_tid = await _effective_teacher(db, lec)
     out = []
     for t in teachers:
@@ -305,9 +308,8 @@ async def create_swap(data: SwapIn, current_user: dict = Depends(get_current_use
             raise HTTPException(status_code=400, detail="محاضرة الأستاذ البديل سبق تبادلها")
         if await db.lecture_swaps.find_one({"status": "approved", "$or": [{"lecture_a.id": data.lecture_b_id}, {"lecture_b.id": data.lecture_b_id}]}):
             raise HTTPException(status_code=400, detail="يوجد تبادل قائم على محاضرة الأستاذ البديل بالفعل")
-        ws, we = _week_range(lec_a["date"])
-        if not (ws <= lec_b["date"] <= we):
-            raise HTTPException(status_code=400, detail="التبادل يكون داخل الأسبوع نفسه فقط")
+        if abs((datetime.strptime(lec_b["date"], "%Y-%m-%d") - datetime.strptime(lec_a["date"], "%Y-%m-%d")).days) > SWAP_SPAN_DAYS:
+            raise HTTPException(status_code=400, detail=f"التبادل يكون بين محاضرتين لا يفصل بينهما أكثر من {SWAP_SPAN_DAYS} يوماً")
         if _lec_dt(lec_b) <= _now():
             raise HTTPException(status_code=400, detail="انقضى موعد محاضرة الأستاذ البديل")
         a_busy = await _busy(db, a_tid, lec_b["date"], lec_b.get("start_time"), lec_b.get("end_time"), [data.lecture_b_id])
@@ -359,13 +361,23 @@ async def list_swaps(status: Optional[str] = None, current_user: dict = Depends(
         q["$or"] = [{"faculty_id": current_user["faculty_id"]}, {"faculty_id_b": current_user["faculty_id"]}]
     if status:
         q["status"] = {"$in": status.split(",")}
+    if status and set(status.split(",")) & set(DONE):
+        q["status"] = {"$in": list(set(status.split(",")) | {"approved", *DONE})}  # تُعاد تسوية الحالة بالتحضير ثم تُصفّى
     rows = await db.lecture_swaps.find(q).sort("created_at", -1).limit(300).to_list(300)
     now = _now()
+    lids = [l["id"] for s in rows for l in (s["lecture_a"], s.get("lecture_b")) if l]
+    attended = set(await db.attendance.distinct("lecture_id", {"lecture_id": {"$in": lids}})) if lids else set()
     out = []
     for s in rows:
-        if s["status"] == "approved" and _lec_dt(s["lecture_a"]) <= now and (not s.get("lecture_b") or _lec_dt(s["lecture_b"]) <= now):
-            await db.lecture_swaps.update_one({"_id": s["_id"]}, {"$set": {"status": "executed", "updated_at": now.isoformat()}})
-            s["status"] = "executed"
+        # بعد حلول الموعد: «منفَّذ» فقط إذا حُضِّرت المحاضرة فعلاً (لا بمجرد مرور الوقت)
+        if s["status"] in ("approved", *DONE) and _lec_dt(s["lecture_a"]) <= now and (not s.get("lecture_b") or _lec_dt(s["lecture_b"]) <= now):
+            done = [l["id"] in attended for l in (s["lecture_a"], s.get("lecture_b")) if l]
+            new = "executed" if all(done) else "partial" if any(done) else "not_executed"
+            if new != s["status"]:
+                await db.lecture_swaps.update_one({"_id": s["_id"]}, {"$set": {"status": new, "updated_at": now.isoformat()}})
+                s["status"] = new
+        if status and s["status"] not in status.split(","):
+            continue
         v = _swap_view(s)
         v["can_cancel"] = s["status"] == "approved" and _lec_dt(s["lecture_a"]) > now and (not s.get("lecture_b") or _lec_dt(s["lecture_b"]) > now)
         out.append(v)
@@ -399,7 +411,7 @@ async def report(month: Optional[str] = None, current_user: dict = Depends(get_c
     """ملخص شهري: عدد التبادلات/الإنابات لكل أستاذ"""
     _require_operator(current_user)
     db = get_db()
-    q: dict = {"status": {"$in": ["approved", "executed"]}}
+    q: dict = {"status": {"$in": ["approved", *DONE]}}
     if month:
         q["month"] = month
     if current_user["role"] == UserRole.DEPARTMENT_HEAD and current_user.get("department_id"):
