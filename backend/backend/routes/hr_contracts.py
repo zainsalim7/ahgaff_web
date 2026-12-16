@@ -96,9 +96,52 @@ def _clean_text(t: dict) -> dict:
     return t
 
 
-async def _settings(db) -> dict:
-    s = await db.hr_contract_settings.find_one({"_id": "main"}) or {}
+async def _settings(db, owner: str = "main") -> dict:
+    """owner: «main» (الإعدادات العامة) أو معرّف وحدة تنظيمية لها إعدادات عقود خاصة"""
+    s = await db.hr_contract_settings.find_one({"_id": owner or "main"}) or {}
     return {**DEFAULT_SETTINGS, **{k: v for k, v in s.items() if k != "_id"}}
+
+
+async def owner_of_unit(db, unit_id) -> str:
+    """أقرب وحدة (هي أو أحد آبائها) لها إعدادات عقود خاصة، وإلا «main»"""
+    own = {str(x["_id"]) async for x in db.hr_contract_settings.find({"_id": {"$ne": "main"}}, {"_id": 1})}
+    uid, seen = str(unit_id or ""), set()
+    while own and uid and uid not in seen and ObjectId.is_valid(uid):
+        if uid in own:
+            return uid
+        seen.add(uid)
+        uid = str((await db.org_units.find_one({"_id": ObjectId(uid)}, {"parent_id": 1}) or {}).get("parent_id") or "")
+    return "main"
+
+
+async def owner_of_emp(db, employee_id) -> str:
+    e = await db.employees.find_one({"_id": ObjectId(employee_id)}, {"org_unit_id": 1}) if ObjectId.is_valid(str(employee_id)) else None
+    return await owner_of_unit(db, (e or {}).get("org_unit_id"))
+
+
+async def _settings_c(db, c: dict) -> dict:
+    """إعدادات الجهة التي يتبعها موظف العقد"""
+    return await _settings(db, await owner_of_emp(db, c.get("employee_id")))
+
+
+async def _owners(db, u: dict) -> tuple:
+    """(الجهات التي يحق للمستخدم ضبط إعدادات عقودها، الافتراضية له) — النطاق الكامل: العامة + كل الوحدات · المقيَّد: وحدات نطاقه فقط"""
+    from .hr_common import hr_scope_units
+    sc = await hr_scope_units(db, u)
+    units = await db.org_units.find({"is_active": {"$ne": False}}, {"name": 1, "parent_id": 1}).sort("name", 1).to_list(5000)
+    if sc is None:
+        return [{"id": "main", "name": "الإعدادات العامة (كل الجامعة)"}] + [{"id": str(x["_id"]), "name": x.get("name", "")} for x in units], "main"
+    mine = [x for x in units if str(x["_id"]) in sc]
+    mine.sort(key=lambda x: str(x.get("parent_id") or "") in sc)  # رأس النطاق أولاً
+    return [{"id": str(x["_id"]), "name": x.get("name", "")} for x in mine], (str(mine[0]["_id"]) if mine else "")
+
+
+async def _owner_arg(db, u: dict, unit_id: str) -> str:
+    owners, default = await _owners(db, u)
+    owner = unit_id or default
+    if not owner or owner not in {o["id"] for o in owners}:
+        raise HTTPException(status_code=403, detail="هذه الجهة خارج نطاق صلاحيتك" if owner else "لا توجد وحدة تنظيمية ضمن نطاقك لضبط إعدادات عقودها")
+    return owner
 
 
 async def _seq(db, key: str) -> int:
@@ -214,19 +257,29 @@ def _pdf(pdf: bytes, name: str) -> Response:
 
 # ══════════ الإعدادات والنماذج ══════════
 @router.get("/settings")
-async def get_settings(u: dict = Depends(get_current_user)):
+async def get_settings(unit_id: str = "", u: dict = Depends(get_current_user)):
     _guard(u)
     from services.hr_contract_pdf import HC_VARS
     db = get_db()
+    owners, default = await _owners(db, u)
+    owner = await _owner_arg(db, u, unit_id) if (unit_id or default) else ""
+    own = bool(owner) and (owner == "main" or bool(await db.hr_contract_settings.find_one({"_id": owner}, {"_id": 1})))
+    st = await _settings(db, owner if own else await owner_of_unit(db, owner))
+    if not own:  # تستخدم إعدادات جهة أعلى: لا يُعرض توقيع وختم ومسؤول الجهة الأخرى
+        st = {**st, "signatory_signature_id": "", "college_stamp_id": "", "first_party_name": "", "first_party_title": ""}
     lhs = [{"id": str(x["_id"]), "name": x.get("name", "")} for x in await db.letterheads.find({"is_active": {"$ne": False}}, {"name": 1}).to_list(200)]
-    return {"settings": await _settings(db), "vars": HC_VARS, "letterheads": lhs, "kinds": {k: v[0] for k, v in KINDS.items() if k not in AUTO_KINDS}, "statuses": STATUS, "pay_types": PAY_TYPES}
+    return {"settings": st, "owner": owner, "own": own, "owners": owners, "vars": HC_VARS, "letterheads": lhs,
+            "kinds": {k: v[0] for k, v in KINDS.items() if k not in AUTO_KINDS}, "statuses": STATUS, "pay_types": PAY_TYPES}
 
 
 @router.put("/settings")
-async def put_settings(body: SettingsIn, u: dict = Depends(get_current_user)):
+async def put_settings(body: SettingsIn, unit_id: str = "", u: dict = Depends(get_current_user)):
     _guard(u)
-    await get_db().hr_contract_settings.update_one({"_id": "main"}, {"$set": body.dict()}, upsert=True)
-    return await _settings(get_db())
+    db = get_db()
+    owner = await _owner_arg(db, u, unit_id)
+    await db.hr_contract_settings.update_one({"_id": owner}, {"$set": body.dict()}, upsert=True)
+    await log_activity(u, "hr_contract_settings", "hr_contract_settings", owner, "", {})
+    return await _settings(db, owner)
 
 
 @router.get("/templates")
@@ -287,7 +340,7 @@ async def preview_template(tid: str, u: dict = Depends(get_current_user)):
     t = await db.hr_contract_templates.find_one({"_id": _oid(tid, "النموذج")})
     if not t:
         raise HTTPException(status_code=404, detail="النموذج غير موجود")
-    st = await _settings(db)
+    st = await _settings(db, (await _owners(db, u))[1] or "main")
     sample = {"ref_no": "HC-معاينة", "employee_name": "اسم الموظف", "contract_date": datetime.now(YEMEN_TZ).date().isoformat(), "text": t,
               "fields": {"job_title": "المسمى الوظيفي", "unit_name": "الوحدة", "salary": 0, "pay_method": st["default_pay_method"]}}
     return _pdf(contract_pdf(sample, st, await _letterhead(db, st)), "معاينة-نموذج.pdf")
@@ -311,7 +364,7 @@ async def prefill(employee_id: str, u: dict = Depends(get_current_user)):
     await assert_in_scope(db, u, employee_id=employee_id)
     e = await _emp(db, employee_id)
     info = await _emp_info(db, e)
-    st = await _settings(db)
+    st = await _settings(db, await owner_of_emp(db, employee_id))
     return {"employee": info, "fields": {"job_title": e.get("job_title", ""), "unit_name": info["unit_name"], "manager_name": info["manager_name"],
                                         "start_date": e.get("hire_date") or "", "duration_type": "fixed" if e.get("contract_end_date") else "open",
                                         "end_date": e.get("contract_end_date") or "", "pay_method": st["default_pay_method"],
@@ -431,7 +484,7 @@ async def get_contract(cid: str, u: dict = Depends(get_current_user)):
     from services.vp_pdf import _fill
     out = _out(c)
     out["can_manage"] = has_permission(u, P_CONTRACTS)
-    ctx = contract_ctx(c, await _settings(db))
+    ctx = contract_ctx(c, await _settings_c(db, c))
     t = c.get("text") or {}
     out["text_view"] = {"title": _fill(t.get("title"), ctx), "intro": _fill(t.get("intro"), ctx),
                         "clauses": [{"title": _fill(x.get("title"), ctx), "body": _fill(x.get("body"), ctx)} for x in t.get("clauses") or []]}
@@ -477,7 +530,7 @@ async def send_contract(cid: str, u: dict = Depends(get_current_user)):
         raise HTTPException(status_code=400, detail="لا يوجد حساب دخول لهذا الموظف — أنشئ له حساباً من سجل الموظفين ليتمكن من الموافقة")
     from .hr_contracts_sign import fp_snapshot
     await _move(db, c, u, ("draft", "returned"), "sent", "إرسال للموظف للموافقة",
-                extra={"employee_note": "", "employee_signature": None, "first_party_signature": await fp_snapshot(db)})
+                extra={"employee_note": "", "employee_signature": None, "first_party_signature": await fp_snapshot(db, await owner_of_emp(db, c["employee_id"]))})
     await _notify_emp(db, c, "📝 عقد عمل بانتظار موافقتك", f"وصلك عقد العمل {c['ref_no']} — راجع بنوده ووافق عليه أو أعده بملاحظة")
     return {"ok": True}
 
@@ -568,7 +621,7 @@ async def add_ledger(cid: str, body: LedgerIn, u: dict = Depends(get_current_use
     if body.kind in CASH:
         x["status"] = "pending"
     await db.hr_contracts.update_one({"_id": c["_id"]}, {"$push": {"ledger": x}})
-    st = await _settings(db)
+    st = await _settings_c(db, c)
     label = KINDS[body.kind][0]
     msg = f"{label}: {x['amount']:,.0f} {st['currency']}" + (f" — {x['note']}" if x["note"] else "")
     await _notify_emp(db, c, "💰 صرف مبلغ لك — أكّد الاستلام" if body.kind in CASH else f"كشف حسابك: {label}", msg)
@@ -631,7 +684,7 @@ async def contract_pdf(cid: str, u: dict = Depends(get_current_user)):
     db = get_db()
     from .hr_contracts_sign import contract_hash, fp_for_pdf, sig_for_pdf
     c = await _can_read(db, u, cid)
-    st = await _settings(db)
+    st = await _settings_c(db, c)
     h = contract_hash(c)
     c["_fp"] = await fp_for_pdf(db, c.get("first_party_signature"), c.get("fields") or {})
     c["_sig"] = await sig_for_pdf(db, c.get("employee_signature"), h)
@@ -645,7 +698,7 @@ async def statement(cid: str, u: dict = Depends(get_current_user)):
     db = get_db()
     from .hr_contracts_sign import cur_fp
     c = await _can_read(db, u, cid)
-    st = await _settings(db)
+    st = await _settings_c(db, c)
     return _pdf(statement_pdf({**_out(c), "_fp": await cur_fp(db, st)}, st, await _letterhead(db, st)), _dl_name("كشف حساب", c["ref_no"], c.get("employee_name")))
 
 
@@ -657,5 +710,5 @@ async def receipt(cid: str, lid: str, u: dict = Depends(get_current_user)):
     x = next((x for x in c.get("ledger") or [] if x["id"] == lid and x.get("status") == "received"), None)
     if not x:
         raise HTTPException(status_code=404, detail="لا يوجد سند لهذه الحركة")
-    st = await _settings(db)
+    st = await _settings_c(db, c)
     return _pdf(receipt_pdf(c, x, st, await _letterhead(db, st)), _dl_name("سند استلام", x["receipt_no"], c.get("employee_name")))

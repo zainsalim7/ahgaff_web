@@ -12,7 +12,7 @@ from pydantic import BaseModel
 from .video_production import _dl_name
 from .deps import get_current_user, get_db, log_activity
 from .hr_contracts import (ContractIn, NoteIn, _admin_get, _apply, _can_read, _guard, _hist, _letterhead, _mine_get, _notify_admins,
-                           _notify_emp, _now, _pdf, _settings)
+                           _notify_emp, _now, _pdf, _settings, _settings_c, _owner_arg, owner_of_emp, owner_of_unit)
 
 router = APIRouter(prefix="/hr/contracts", tags=["شؤون الموظفين - توقيع العقود"])
 FP_ASSETS = {"signature": ("signatory_signature_id", "توقيع المسؤول"), "stamp": ("college_stamp_id", "ختم شؤون الموظفين")}
@@ -36,7 +36,7 @@ class AmendIn(ContractIn):
 
 # ══════════ توقيع وختم الطرف الأول ══════════
 @router.post("/settings/first-party/{kind}")
-async def upload_fp_asset(kind: str, body: AssetIn, u: dict = Depends(get_current_user)):
+async def upload_fp_asset(kind: str, body: AssetIn, unit_id: str = "", u: dict = Depends(get_current_user)):
     import io
     from PIL import Image
     _guard(u)
@@ -44,8 +44,13 @@ async def upload_fp_asset(kind: str, body: AssetIn, u: dict = Depends(get_curren
         raise HTTPException(status_code=404, detail="نوع غير معروف")
     db = get_db()
     key, label = FP_ASSETS[kind]
+    owner = await _owner_arg(db, u, unit_id)
+    if owner != "main" and not await db.hr_contract_settings.find_one({"_id": owner}, {"_id": 1}):
+        # أول إعداد خاص بالجهة: تبدأ بنصوص الإعدادات المطبّقة عليها حالياً، بلا مسؤول/توقيع/ختم الجهة الأعلى
+        base = await _settings(db, await owner_of_unit(db, owner))
+        await db.hr_contract_settings.insert_one({"_id": owner, **{k: base.get(k, "") for k in ("first_party_org", "currency", "letterhead_id", "default_pay_method")}})
     if not body.image:
-        await db.hr_contract_settings.update_one({"_id": "main"}, {"$set": {key: ""}}, upsert=True)
+        await db.hr_contract_settings.update_one({"_id": owner}, {"$set": {key: ""}}, upsert=True)
         return {"ok": True, "id": ""}
     if not body.image.startswith("data:image/png;base64,"):
         raise HTTPException(status_code=400, detail=f"{label}: الصيغة PNG فقط")
@@ -58,7 +63,7 @@ async def upload_fp_asset(kind: str, body: AssetIn, u: dict = Depends(get_curren
         raise HTTPException(status_code=400, detail=f"{label}: الحد 500KB")
     aid = uuid.uuid4().hex
     await db.hr_assets.insert_one({"_id": aid, "kind": kind, "image": base64.b64encode(raw).decode(), "by_id": u.get("id"), "at": _now()})
-    await db.hr_contract_settings.update_one({"_id": "main"}, {"$set": {key: aid}}, upsert=True)
+    await db.hr_contract_settings.update_one({"_id": owner}, {"$set": {key: aid}}, upsert=True)
     return {"ok": True, "id": aid}
 
 
@@ -71,9 +76,9 @@ async def get_asset(aid: str, u: dict = Depends(get_current_user)):
     return Response(base64.b64decode(doc["image"]), media_type="image/png")
 
 
-async def fp_snapshot(db) -> dict:
-    """لقطة الطرف الأول لحظة الإرسال — ثابتة حتى لو تغيّر المسؤول لاحقاً"""
-    st = await _settings(db)
+async def fp_snapshot(db, owner: str = "main") -> dict:
+    """لقطة الطرف الأول (جهة الموظف) لحظة الإرسال — ثابتة حتى لو تغيّر المسؤول لاحقاً"""
+    st = await _settings(db, owner)
     if not st.get("signatory_signature_id") or not st.get("college_stamp_id"):
         raise HTTPException(status_code=400, detail="ارفع توقيع المسؤول وختم شؤون الموظفين أولاً (عقود الموظفين ← الإعدادات)")
     return {"name": st.get("first_party_name") or "", "title": st.get("first_party_title") or "", "signature_image_id": st["signatory_signature_id"],
@@ -186,7 +191,7 @@ async def create_amendment(cid: str, body: AmendIn, u: dict = Depends(get_curren
     prev = c.get("amendment") or {}
     no = prev.get("no") or len(c.get("amendments") or []) + 1
     a = {"no": no, "status": "sent", "note": body.note.strip(), "fields": d["fields"], "text": d.get("text"), "milestones": d["milestones"],
-         "contract_date": d["contract_date"], "changes": changes, "first_party_signature": await fp_snapshot(db), "employee_signature": None,
+         "contract_date": d["contract_date"], "changes": changes, "first_party_signature": await fp_snapshot(db, await owner_of_emp(db, c["employee_id"])), "employee_signature": None,
          "employee_note": "", "created_at": prev.get("created_at") or _now(), "sent_at": _now(), "by": u.get("full_name") or u.get("username", "")}
     await db.hr_contracts.update_one({"_id": c["_id"]}, {"$set": {"amendment": a}, "$push": {"history": _hist(u, f"ملحق تعديل رقم {no} — أُرسل للموظف للتوقيع", a["note"])}})
     await _notify_emp(db, c, "📝 ملحق تعديل على عقدك", f"ملحق تعديل رقم {no} على العقد {c['ref_no']} — راجعه ووقّع عليه أو أعده بملاحظة")
@@ -266,7 +271,7 @@ async def amendment_pdf(cid: str, no: int = 0, u: dict = Depends(get_current_use
     a = next((x for x in c.get("amendments") or [] if x.get("no") == no), None) if no else c.get("amendment")
     if not a:
         raise HTTPException(status_code=404, detail="الملحق غير موجود")
-    st = await _settings(db)
+    st = await _settings_c(db, c)
     h = amend_hash(c, a)
     a = {**a, "_fp": await fp_for_pdf(db, a.get("first_party_signature"), a.get("fields") or {}), "_sig": await sig_for_pdf(db, a.get("employee_signature"), h), "_hash": h[:16]}
     return _pdf(build(c, a, st, await _letterhead(db, st)), _dl_name(f"ملحق تعديل {a['no']}", c["ref_no"], c.get("employee_name")))
