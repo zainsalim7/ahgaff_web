@@ -260,13 +260,14 @@ async def _descendants(db, roots: set) -> set:
     return out
 
 
-async def hr_scope_units(db, current_user: dict) -> Optional[set]:
-    """مجموعة معرّفات الوحدات المسموح بها، أو None إن كان النطاق كل الجامعة"""
+async def hr_scope_units(db, current_user: dict, unset: str = "MY_UNIT") -> Optional[set]:
+    """مجموعة معرّفات الوحدات المسموح بها، أو None إن كان النطاق كل الجامعة · unset: ما يُفترض لمن لم يُضبط له نطاق
+    (شؤون الموظفين: وحدته فقط · العزل خارج شؤون الموظفين كالخطابات والسندات: بلا قيد كما كان)"""
     if current_user.get("role") == "admin":
         return None
     uid = user_id_of(current_user)
     u = await db.users.find_one({"_id": ObjectId(uid)}, {"hr_scope": 1, "hr_scope_unit_ids": 1}) if ObjectId.is_valid(uid) else None
-    scope = (u or {}).get("hr_scope") or "ALL"
+    scope = (u or {}).get("hr_scope") or unset
     if scope == "ALL":
         return None
     roots: set = set()
@@ -352,7 +353,7 @@ async def hr_scope_isolation_department_ids(db, current_user: dict) -> Optional[
 async def hr_scope_faculty_ids(db, current_user: dict) -> Optional[list]:
     """🏛️ الكليات الأكاديمية المقابلة لنطاق hr_scope الحالي (عبر وحدات نوع «كلية» المرتبطة بها) — None إن لم يكن
     المستخدم مقيَّداً (ALL/الأدمن)، أداة العزل العامة التي تُستخدم خارج شؤون الموظفين أيضاً (الخطابات، السندات المالية، التقارير)."""
-    s = await hr_scope_units(db, current_user)
+    s = await hr_scope_units(db, current_user, unset="ALL")
     if s is None:
         return None
     if not s:

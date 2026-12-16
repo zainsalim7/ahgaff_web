@@ -100,7 +100,7 @@ async def get_user_scope(user_id: str, current_user: dict = Depends(get_current_
     if not u:
         raise HTTPException(status_code=404, detail="المستخدم غير موجود")
     fake = {"id": user_id, "sub": user_id, "role": u.get("role")}
-    return {"hr_scope": u.get("hr_scope") or "ALL", "hr_scope_unit_ids": u.get("hr_scope_unit_ids") or [], "effective": await scope_summary(db, fake)}
+    return {"hr_scope": u.get("hr_scope") or "MY_UNIT", "hr_scope_unit_ids": u.get("hr_scope_unit_ids") or [], "effective": await scope_summary(db, fake)}
 
 
 @router.put("/users/{user_id}/scope")
