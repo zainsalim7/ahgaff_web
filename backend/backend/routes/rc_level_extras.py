@@ -94,15 +94,67 @@ async def list_prior(department_id: str, level: int, semester_id: str, current_u
     db = get_db()
     await _guard(db, current_user, department_id, level, semester_id, edit=False)
     out = []
-    async for p in db.rc_prior_results.find({"department_id": department_id, "level": level, "semester_id": semester_id}):
+    async for p in db.rc_prior_results.find({"department_id": department_id, "level": level, "semester_id": semester_id, "empty": {"$ne": True}}):
         out.append({"id": str(p["_id"]), "course_id": p["course_id"], "student_db_id": p["student_db_id"], "coursework": p.get("coursework"), "exam": p.get("exam"),
+                    **prior_marks(p), "ok": p.get("ok") is not False, "result": p.get("result") or "ناجح",
                     "total": prior_total(p), "note": p.get("note", ""), "by_name": p.get("by_name", "")})
     return {"items": out}
 
 
+PF = ("coursework", "first_exam", "second_exam", "exceptional_exam")
+
+
+def prior_marks(p: dict) -> dict:
+    """درجات النتيجة السابقة بنفس خانات الكشف — السجلات القديمة (سعي + امتحان) يظهر امتحانها في الدور الأول"""
+    m = {f: p.get(f) for f in PF}
+    if p.get("exam") is not None and all(m[f] is None for f in PF[1:]):
+        m["first_exam"] = p["exam"]
+    return m
+
+
+async def save_prior_cells(db, u, dep: str, level: int, sem: str, sid: str, course_ids: list, changes: dict, cfg: dict):
+    """يحفظ خانات نتيجة سابقة (None = تفريغ) ويحسب المجموع بنفس قواعد الكشف — تُحتسب في النتيجة عند النجاح فقط"""
+    q = {"department_id": dep, "level": level, "semester_id": sem, "student_db_id": sid}
+    cur = await db.rc_prior_results.find_one({**q, "course_id": {"$in": course_ids}}) or {}
+    m = {**prior_marks(cur), **changes}
+    empty = all(v is None for v in m.values())
+    if empty and not cur:
+        return None
+    r = E.compute(m, cfg, {}, {"exceptional": {"capped": True}})
+    ok = not empty and r.get("result") == "ناجح"
+    doc = {**m, "empty": empty, "total": None if empty else r.get("final"), "ok": ok, "result": r.get("result") or "", "exam": round(r["final"] - (m["coursework"] or 0), 2) if ok else None,
+           "by_name": u.get("full_name") or u.get("username", ""), "updated_at": datetime.now(timezone.utc)}
+    await db.rc_prior_results.update_one({**q, "course_id": cur.get("course_id") or course_ids[0]}, {"$set": doc, "$setOnInsert": {"note": ""}}, upsert=True)
+    return None if empty else doc
+
+
+@router.put("/rc/prior-results/cell")
+async def put_prior_cell(data: dict = Body(...), current_user: dict = Depends(get_current_user)):
+    """رصد خانة واحدة (سعي/دور) لطالب غير مسجّل في المقرر هذا الفصل — من كشف السعي والأدوار مباشرة"""
+    from .rc_level_entry import _grid
+    db = get_db()
+    dep, level, sem = _base(data)
+    await _guard(db, current_user, dep, level, sem)
+    sid, key, f = data.get("student_db_id") or "", data.get("course_key") or "", data.get("field") or ""
+    d = await _grid(db, current_user, dep, level, sem)
+    st = next((r for r in d["rows"] if r["student_db_id"] == sid), None)
+    g = next((c for c in d["courses"] if c["key"] == key), None)
+    if f not in PF or not st or st["guest"] or not g or g["excluded"]:
+        raise HTTPException(status_code=400, detail="الطالب أو المقرر ليس ضمن كشف هذا المستوى")
+    if st["cells"].get(key):
+        raise HTTPException(status_code=400, detail="الطالب مسجّل في هذا المقرر هذا الفصل")
+    val, err = E.parse_mark(data.get("value"), g["max"][f], f != "coursework")
+    if err:
+        raise HTTPException(status_code=400, detail=err)
+    doc = await save_prior_cells(db, current_user, dep, level, sem, sid, g["course_ids"], {f: val}, g["_cfg"])
+    await log_activity(current_user, "rc_prior_result", "rc_prior_results", sid, f"م{level}", {"course": g["name"], "field": f, "value": val})
+    return {"message": "تم الحفظ", "total": (doc or {}).get("total"), "ok": (doc or {}).get("ok")}
+
+
 async def _upsert(db, u, dep, level, sem, sid, cid, vals, note):
     await db.rc_prior_results.update_one({"department_id": dep, "level": level, "semester_id": sem, "course_id": cid, "student_db_id": sid},
-                                         {"$set": {"coursework": vals[0], "exam": vals[1], "note": (note or "").strip()[:120],
+                                         {"$set": {"coursework": vals[0], "exam": vals[1], "first_exam": vals[1], "second_exam": None, "exceptional_exam": None,
+                                                   "total": round(vals[0] + vals[1], 2), "ok": True, "empty": False, "result": "ناجح", "note": (note or "").strip()[:120],
                                                    "by_name": u.get("full_name") or u.get("username", ""), "updated_at": datetime.now(timezone.utc)}}, upsert=True)
 
 
@@ -251,7 +303,7 @@ async def auto_prior(data: dict = Body(...), current_user: dict = Depends(get_cu
             prev = found.get((sid, cid))
             if not prev or res["final"] > prev["total"]:
                 found[(sid, cid)] = {"cw": cw, "exam": round(res["final"] - cw, 2), "total": res["final"], "from": sems.get(str(oc.get("semester_id") or ""), "") or oc.get("name", "")}
-    have = {(p["student_db_id"], p["course_id"]) async for p in db.rc_prior_results.find({"department_id": dep, "level": level, "semester_id": sem}, {"student_db_id": 1, "course_id": 1})}
+    have = {(p["student_db_id"], p["course_id"]) async for p in db.rc_prior_results.find({"department_id": dep, "level": level, "semester_id": sem, "empty": {"$ne": True}}, {"student_db_id": 1, "course_id": 1})}
     cname = {c["id"]: c["name"] for c in d["courses"]}
     out = []
     for (sid, cid), f in found.items():
@@ -279,7 +331,7 @@ async def auto_prior(data: dict = Body(...), current_user: dict = Depends(get_cu
 async def prior_export(department_id: str, level: int, semester_id: str, fmt: str = "xlsx", current_user: dict = Depends(get_current_user)):
     db = get_db()
     await _guard(db, current_user, department_id, level, semester_id, edit=False)
-    items = [p async for p in db.rc_prior_results.find({"department_id": department_id, "level": level, "semester_id": semester_id})]
+    items = [p async for p in db.rc_prior_results.find({"department_id": department_id, "level": level, "semester_id": semester_id, "empty": {"$ne": True}})]
     st = {str(x["_id"]): x async for x in db.students.find({"_id": {"$in": [ObjectId(p["student_db_id"]) for p in items if ObjectId.is_valid(p["student_db_id"])]}}, {"full_name": 1, "student_id": 1})}
     cs = {str(x["_id"]): x.get("name", "") async for x in db.courses.find({"_id": {"$in": [ObjectId(p["course_id"]) for p in items if ObjectId.is_valid(p["course_id"])]}}, {"name": 1})}
     items.sort(key=lambda p: ((st.get(p["student_db_id"]) or {}).get("full_name", ""), cs.get(p["course_id"], "")))

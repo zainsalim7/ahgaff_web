@@ -822,7 +822,7 @@ async def publish(data: dict = Body(...), current_user: dict = Depends(get_curre
     async for pr in db.rc_prior_results.find({"department_id": dep_id, "level": level, "semester_id": sem_id}):
         s = next((x for x in sheets if x["course"]["id"] == pr["course_id"]), None)
         p = per.get(pr["student_db_id"])
-        if not s or not p or any(r["student_db_id"] == pr["student_db_id"] for r in s["rows"]):
+        if pr.get("ok") is False or not s or not p or any(r["student_db_id"] == pr["student_db_id"] for r in s["rows"]):
             continue
         t = prior_total(pr)
         lt = E.letter(t, s["settings"]) or "ناجح"
@@ -953,6 +953,8 @@ def _zeroed(r: dict, cfg: dict, has: dict, u: float, rnd: str):
 
 
 def prior_total(pr: dict) -> float:
+    if pr.get("total") is not None:
+        return round(float(pr["total"]), 2)
     return round(float(pr.get("coursework") or 0) + float(pr.get("exam") or 0), 2)
 
 
@@ -1030,7 +1032,7 @@ async def _level_sheet(db, user: dict, department_id: str, level: int, semester_
     nm = [_norm(s["course"]["name"]) for s in sheets]
     async for pr in db.rc_prior_results.find({"department_id": department_id, "level": level, "semester_id": semester_id}):
         i, p = idx.get(pr["course_id"]), per.get(pr["student_db_id"])
-        if i is None or not p or any(p["cells"][j] is not None for j in range(len(sheets)) if nm[j] == nm[i]):
+        if pr.get("ok") is False or i is None or not p or any(p["cells"][j] is not None for j in range(len(sheets)) if nm[j] == nm[i]):
             continue  # مقرر مستثنى/محذوف أو الطالب صار مسجّلاً فيه — تُتجاهل النتيجة السابقة
         c = _prior_cell(prior_total(pr), _units(sheets[i]["credits"]), pr.get("note", ""))
         p["cells"][i] = c

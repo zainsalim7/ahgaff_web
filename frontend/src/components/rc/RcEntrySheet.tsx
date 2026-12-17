@@ -1,10 +1,10 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { View, Text, TouchableOpacity, ActivityIndicator, Platform } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import api from '../../services/api';
 import { ModalShell, downloadBlob } from '../results/resultsUi';
 import { Btn, Msg, Badge, rc, resultColor } from './rcUi';
-import { RcPriorEdit, RcPriorImport } from './RcLevelExtras';
+import { RcPriorImport } from './RcLevelExtras';
 import { ScrollBox } from '../ScrollBox';
 import { RcApprovalBar } from './RcWorkflow';
 
@@ -23,9 +23,10 @@ const T: Record<string, any> = {
   c: { fontSize: 12.5, color: '#1a2540', padding: '2px', borderLeft: '1px solid #e9edf3', borderBottom: '1px solid #cfd6e0', textAlign: 'center' },
   inp: { width: 46, padding: '5px 2px', textAlign: 'center', fontSize: 12.5, fontWeight: 700, borderRadius: 6, border: '1px solid #dbe2ea', outline: 'none', fontFamily: 'inherit' },
 };
+const PRIOR_BG = '#ccfbf1';
 const show = (v: any) => (v === null || v === undefined ? '' : String(v));
 
-const MarkInput = ({ cell, sid, f, can, id, onSave }: { cell: Cell; sid: string; f: F; can: boolean; id: string; onSave: (cid: string, sid: string, f: F, v: string) => Promise<string | null> }) => {
+const MarkInput = ({ cell, sid, f, can, id, onSave, tint = '#fff' }: { cell: Cell; sid: string; f: F; can: boolean; id: string; tint?: string; onSave: (cid: string, sid: string, f: F, v: string) => Promise<string | null> }) => {
   const [v, setV] = useState(show(cell[f]));
   const [state, setState] = useState<'' | 'saving' | 'ok' | 'err'>('');
   const [err, setErr] = useState('');
@@ -52,7 +53,7 @@ const MarkInput = ({ cell, sid, f, can, id, onSave }: { cell: Cell; sid: string;
         for (let k = +r + step; k >= 0; k += step) { const el = document.getElementById(`e-${k}-${c}`) as HTMLInputElement | null; if (!el) break; if (!el.disabled) { nx = el; break; } }
         if (nx) { nx.focus(); nx.select(); } else (e.target as HTMLInputElement).blur();
       }}
-      style={{ ...T.inp, borderColor: border, background: off ? '#f1f5f9' : state === 'ok' ? '#f0fdf4' : '#fff', color: off ? '#94a3b8' : '#1a2540', cursor: off ? 'not-allowed' : 'text' }} />
+      style={{ ...T.inp, borderColor: border, background: off ? '#f1f5f9' : state === 'ok' ? '#f0fdf4' : tint, color: off ? '#94a3b8' : '#1a2540', cursor: off ? 'not-allowed' : 'text' }} />
   );
 };
 
@@ -71,7 +72,7 @@ const ImportModal = ({ params, onClose, onDone }: { params: any; onClose: () => 
   const s = prev?.stats;
   return (
     <ModalShell title="استيراد كشف الرصد من Excel" icon="cloud-upload-outline" onClose={onClose} testID="rc-es-import-modal">
-      <Text style={[rc.td, { color: '#475569', marginBottom: 8 }]}>نفس شكل ملف «تصدير Excel»: صف أسماء المقررات ثم صف (سعي · دور أول · دور ثان · دور تصفية · مجموع)، وعمود رقم القيد. تُقرأ ورقة «السعي والأدوار» إن وُجدت. الخانات الفارغة وعمود المجموع لا تُقرأ ولا تمسح شيئاً. الدرجة المختلفة عن المرصود سابقاً تُكتب فوقه بعد أن تراجع قائمة الاختلافات وتؤكد.</Text>
+      <Text style={[rc.td, { color: '#475569', marginBottom: 8 }]}>نفس شكل ملف «تصدير Excel»: صف أسماء المقررات ثم صف (سعي · دور أول · دور ثان · دور تصفية · مجموع)، وعمود رقم القيد. تُقرأ ورقة «السعي والأدوار» إن وُجدت. الخانات الفارغة وعمود المجموع لا تُقرأ ولا تمسح شيئاً. درجات الطالب غير المسجّل في المقرر هذا الفصل تُحفظ كدرجات سابقة (تظهر بالأخضر). الدرجة المختلفة عن المرصود سابقاً تُكتب فوقه بعد أن تراجع قائمة الاختلافات وتؤكد.</Text>
       {Platform.OS === 'web' && (
         <label style={{ display: 'block', margin: '6px 0 10px', padding: 10, border: '1.5px dashed #90caf9', borderRadius: 10, textAlign: 'center', cursor: 'pointer', color: '#1565c0', fontWeight: 700 }} data-testid="rc-es-file-label">
           {file ? `الملف: ${file.name}` : 'اختر ملف الإكسل'}
@@ -82,7 +83,7 @@ const ImportModal = ({ params, onClose, onDone }: { params: any; onClose: () => 
       {!prev ? <Btn icon="eye-outline" label={busy ? 'جارٍ القراءة…' : 'معاينة'} color="#1565c0" onPress={() => send(false)} disabled={!file || busy} testID="rc-es-preview-btn" /> : (
         <View>
           <Text style={[rc.td, { fontWeight: '800', marginBottom: 6 }]} testID="rc-es-import-counts">
-            مقررات مطابقة: {prev.matched_courses} · خانات جديدة: {s.ok} · تُكتب فوق درجة سابقة: {s.changed} · بلا تغيير: {s.unchanged} · مرفوض: {s.rejected}{s.skipped ? ` · تم تجاوز ${s.skipped} خانة (طلاب غير مسجلين في المقرر)` : ''}
+            مقررات مطابقة: {prev.matched_courses} · خانات جديدة: {s.ok} · تُكتب فوق درجة سابقة: {s.changed} · بلا تغيير: {s.unchanged} · مرفوض: {s.rejected}{s.skipped ? ` · تم تجاوز ${s.skipped} خانة (غير مسجلين في المقرر ولا يمكن رصد سابق لهم)` : ''}
           </Text>
           {!!prev.unknown_courses.length && <Text style={[rc.td, { color: '#c2410c' }]} testID="rc-es-unknown-courses">مقررات في الملف غير موجودة في هذا المستوى: {prev.unknown_courses.join('، ')}</Text>}
           {!!prev.unknown_regs_count && <Text style={[rc.td, { color: '#c2410c' }]} testID="rc-es-unknown-regs">{prev.unknown_regs_count} رقم قيد غير موجود: {prev.unknown_regs.slice(0, 15).join('، ')}</Text>}
@@ -173,11 +174,17 @@ export const RcEntrySheet = ({ departmentId, departmentName, level, semesterId, 
     try { setD((await api.get('/rc/entry-sheet', { params })).data); } catch (e: any) { setErr(e?.response?.data?.detail || 'تعذر جلب الكشف'); }
   }, [departmentId, level, semesterId]);
   useEffect(() => { load(); }, [load]);
-  const [priors, setPriors] = useState<any[]>([]); const [pe, setPe] = useState<any>(null); const [pimp, setPimp] = useState(false);
-  const loadPriors = useCallback(() => { api.get('/rc/prior-results', { params }).then((x) => setPriors(x.data.items)).catch(() => {}); }, [departmentId, level, semesterId]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [priors, setPriors] = useState<any[]>([]); const [pimp, setPimp] = useState(false);
+  const loadPriors = useCallback(() => api.get('/rc/prior-results', { params }).then((x) => setPriors(x.data.items)).catch(() => {}), [departmentId, level, semesterId]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { loadPriors(); }, [loadPriors]);
   const priorDone = () => { loadPriors(); setTick((x) => x + 1); };
   const priorOf = (sid: string, c: any) => priors.find((p) => p.student_db_id === sid && (c.course_ids || []).includes(p.course_id));
+  const blank = useRef<Record<string, Cell>>({});
+  const priorCell = (pr: any, key: string): Cell => pr ? (pr._cell ||= { ...pr, course_id: key, blocks: {}, final: pr.total }) : (blank.current[key] ||= { course_id: key, coursework: null, first_exam: null, second_exam: null, exceptional_exam: null, blocks: {} } as any);
+  const savePrior = async (key: string, sid: string, f: F, v: string): Promise<string | null> => {
+    try { await api.put('/rc/prior-results/cell', { ...params, student_db_id: sid, course_key: key, field: f, value: v }); await loadPriors(); setTick((x) => x + 1); return null; }
+    catch (e: any) { return e?.response?.data?.detail || 'تعذر الحفظ'; }
+  };
   const refreshCourse = async (cid: string) => {
     const r = (await api.get(`/rc/entry-sheet/course/${cid}`)).data;
     setD((p) => p && ({ ...p, rows: p.rows.map((row) => (r.cells[row.student_db_id] ? { ...row, cells: { ...row.cells, [r.key]: r.cells[row.student_db_id] } } : row)) }));
@@ -233,7 +240,7 @@ export const RcEntrySheet = ({ departmentId, departmentName, level, semesterId, 
             <input type="checkbox" checked={showGuests} onChange={(e) => setShowGuests(e.target.checked)} data-testid="rc-es-guests-toggle" />إظهار الطلاب من أقسام/مستويات أخرى</label>}
           <Text style={{ color: '#64748b', fontSize: 12.5 }} testID="rc-es-count">{home.length + guests.length} طالب: {home.length} من القسم{guests.length ? ` + ${guests.length} من أقسام/مستويات أخرى${withGuests ? '' : ' (مخفيون)'}` : ''} · {courses.length} مقرر</Text>
           <View style={{ flex: 1 }} />
-          <Text style={{ color: '#64748b', fontSize: 11.5, textAlign: 'right' }}>تُحفظ الخانة عند الخروج منها (Enter/↓ للطالب التالي) · الرمادي = غير متاح (مرّر الفأرة لمعرفة السبب) · «غ» = غائب عن الامتحان</Text>
+          <Text style={{ color: '#64748b', fontSize: 11.5, textAlign: 'right' }}>تُحفظ الخانة عند الخروج منها (Enter/↓ للطالب التالي) · الرمادي = غير متاح (مرّر الفأرة لمعرفة السبب) · «غ» = غائب عن الامتحان · الأخضر = درجات سابقة لطالب غير مسجّل في المقرر هذا الفصل</Text>
         </View>
       )}
       {!!err && <Text style={{ color: '#c62828', textAlign: 'right', marginBottom: 8 }} testID="rc-es-error">{err}</Text>}
@@ -271,11 +278,15 @@ export const RcEntrySheet = ({ departmentId, departmentName, level, semesterId, 
                         const cell = r.cells[c.key];
                         if (!cell) {
                           const pr = !r.guest ? priorOf(r.student_db_id, c) : null; const can = canPrior && !r.guest && !(c as any).excluded;
-                          return <td key={c.key} colSpan={5} title={pr ? `نتيجة سابقة · ${pr.note || ''}` : 'غير مسجّل في هذا المقرر'} data-testid={`rc-es-prior-${r.student_db_id}-${c.key}`}
-                            onClick={can ? () => setPe({ student_db_id: r.student_db_id, name: r.name, course_id: pr?.course_id || c.course_ids[0], course: c.name, cur: pr }) : undefined}
-                            style={{ ...T.c, background: pr ? '#ecfdf5' : '#f1f5f9', borderLeft: '2px solid #7c8aa0', cursor: can ? 'pointer' : undefined }}>
-                            {pr ? <span style={{ color: '#047857', fontWeight: 800 }}>س · سعي {pr.coursework} + امتحان {pr.exam} = {pr.total}</span>
-                              : can ? <span style={{ color: '#0f766e', fontSize: 11, fontWeight: 700, opacity: 0.75 }}>+ سابق</span> : null}</td>;
+                          if (!pr && !can) return <td key={c.key} colSpan={5} title="غير مسجّل في هذا المقرر" style={{ ...T.c, background: '#f1f5f9', borderLeft: '2px solid #7c8aa0' }} />;
+                          const pc = priorCell(pr, c.key);
+                          return (
+                            <React.Fragment key={c.key}>
+                              {FIELDS.map((f, fi) => <td key={f} style={{ ...T.c, background: PRIOR_BG }} title="درجة سابقة — الطالب غير مسجّل في المقرر هذا الفصل"><MarkInput cell={pc} sid={r.student_db_id} f={f} can={can} tint="#f0fdfa" id={`e-${i}-${ci * 4 + fi}`} onSave={savePrior} /></td>)}
+                              <td style={{ ...T.c, fontWeight: 800, background: PRIOR_BG, color: !pr ? '#94a3b8' : pr.ok ? '#047857' : '#c62828', borderLeft: '2px solid #7c8aa0' }} data-testid={`rc-es-prior-${r.student_db_id}-${c.key}`}
+                                title={!pr ? 'درجات سابقة: لم تُرصد' : pr.ok ? `نتيجة سابقة · ناجح${pr.note ? ` · ${pr.note}` : ''}` : `نتيجة سابقة · ${pr.result} — لا تُحتسب في النتيجة حتى تكتمل بنجاح`}>{pr ? (pr.ok ? show(pr.total) : pr.total != null ? show(pr.total) : '…') : '—'}</td>
+                            </React.Fragment>
+                          );
                         }
                         return (
                           <React.Fragment key={c.key}>
@@ -295,7 +306,6 @@ export const RcEntrySheet = ({ departmentId, departmentName, level, semesterId, 
         </View>
       )}
       {pimp && <RcPriorImport params={params} onClose={() => setPimp(false)} onDone={priorDone} />}
-      {!!pe && <RcPriorEdit params={params} ctx={pe} onClose={() => setPe(null)} onDone={priorDone} />}
       {wipe && <WipeModal params={params} onClose={() => setWipe(false)} onDone={() => { load(); setTick((x) => x + 1); }} />}
       {imp && <ImportModal params={params} onClose={() => setImp(false)} onDone={() => { load(); setTick((x) => x + 1); }} />}
     </View>

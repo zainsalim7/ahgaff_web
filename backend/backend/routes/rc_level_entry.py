@@ -80,6 +80,13 @@ async def _grid(db, user: dict, department_id: str, level: int, semester_id: str
     return {"courses": list(groups.values()), "rows": rows, "sections": sorted({r["section"] for r in rows if r["section"]})}
 
 
+async def _priors(db, department_id: str, level: int, semester_id: str, courses: list) -> dict:
+    """{(الطالب, مفتاح المقرر): النتيجة السابقة}"""
+    key = {cid: c["key"] for c in courses for cid in c["course_ids"]}
+    return {(p["student_db_id"], key[p["course_id"]]): p
+            async for p in db.rc_prior_results.find({"department_id": department_id, "level": level, "semester_id": semester_id}) if p["course_id"] in key}
+
+
 def _filter(d: dict, section: str, course_key: str, guests: bool = True) -> dict:
     """مقرر واحد: كل المسجلين فيه · كل المقررات: طلاب القسم والمستوى، والضيوف عند الطلب (في آخر الكشف)"""
     if course_key:
@@ -142,6 +149,7 @@ async def entry_export(department_id: str, level: int, semester_id: str, section
     _view(current_user)
     db = get_db()
     d = _filter(await _grid(db, current_user, department_id, level, semester_id), section, course_key, guests)
+    priors = await _priors(db, department_id, level, semester_id, d["courses"])
     if round:
         if round not in ROUNDS:
             raise HTTPException(status_code=400, detail="دور غير معروف")
@@ -164,16 +172,26 @@ async def entry_export(department_id: str, level: int, semester_id: str, section
     for r in ws.iter_rows(min_row=1, max_row=2):
         for x in r:
             x.font, x.alignment, x.fill = bold, center, fill
+    prior_xy: set = set()
     for n, row in enumerate(d["rows"], 1):
         line = [n, row["reg_no"], row["name"] + (f" ({row['home']})" if row["guest"] else ""), row["section"]]
         for c in d["courses"]:
             cell = row["cells"].get(c["key"])
             num = lambda x: float(x) if isinstance(x, (int, float)) and not float(x).is_integer() else (int(x) if isinstance(x, (int, float)) else (x or None))
+            pr = None if cell or row["guest"] else priors.get((row["student_db_id"], c["key"]))
+            if pr:
+                from .rc_level_extras import prior_marks
+                from .results_center import prior_total
+                pm = prior_marks(pr)
+                prior_xy.add((n + 2, 5 + d["courses"].index(c) * 5))
+                line += [num(pm[f]) for f in ORDER] + [num(prior_total(pr)) if pr.get("ok") is not False else None]
+                continue
             line += [num(cell[f]) for f in ORDER] + [num(cell["final"])] if cell else ["—"] * 5
         ws.append(line)
     palette = ("DDEBF7", "E2EFDA", "FCE4D6", "EDE2F6", "FFF2CC", "D9F2F2", "F8DDE6", "E7E6E6")
     thin, thick, gray = Side(style="thin", color="B4B4B4"), Side(style="medium", color="404040"), PatternFill("solid", fgColor="BFBFBF")
     last = ws.max_row
+    green = PatternFill("solid", fgColor="A7F3D0")
     for k in range(len(d["courses"])):
         c0, light, head = 5 + k * 5, PatternFill("solid", fgColor=palette[k % len(palette)]), None
         for rr in range(1, last + 1):
@@ -182,7 +200,7 @@ async def entry_export(department_id: str, level: int, semester_id: str, section
                 x.border = Border(left=thick if cc == c0 + 4 else thin, right=thick if cc == c0 else thin,
                                   top=thick if rr == 1 else thin, bottom=thick if rr in (2, last) else thin)
                 x.alignment = center
-                x.fill = gray if rr > 2 and x.value == "—" else light
+                x.fill = gray if rr > 2 and x.value == "—" else green if (rr, c0) in prior_xy else light
     for rr in range(1, last + 1):
         for cc in range(1, 5):
             ws.cell(rr, cc).border = Border(left=thin, right=thin, top=thin, bottom=thick if rr in (2, last) else thin)
@@ -273,6 +291,13 @@ async def entry_import(file: UploadFile = File(...), department_id: str = Form(.
     can_edit = has_permission(current_user, "rc_edit_marks")
     stats = {"ok": 0, "changed": 0, "unchanged": 0, "rejected": 0, "skipped": 0}
     problems, plan, unknown_regs, diffs = [], {}, [], []
+    from .rc_level_extras import _guard, prior_marks, save_prior_cells
+    try:  # النتائج السابقة (غير المسجّلين في المقرر): تحتاج صلاحية الاعتماد وكشفاً غير مقفل
+        await _guard(db, current_user, department_id, level, semester_id)
+        can_prior = True
+    except HTTPException:
+        can_prior = False
+    priors, prior_plan = await _priors(db, department_id, level, semester_id, d["courses"]), []
     for raw in rows[s + 1:]:
         raw = list(raw)
         reg = _text(raw[reg_col]) if reg_col < len(raw) else ""
@@ -290,8 +315,27 @@ async def entry_import(file: UploadFile = File(...), department_id: str = Form(.
             vals.setdefault(key, {})[f] = v
         for key, fv in vals.items():
             cell = st["cells"].get(key)
-            if not cell:
-                stats["skipped"] += 1  # غير مسجّل في المقرر: تُتجاوز خانته بهدوء
+            if not cell:  # غير مسجّل في المقرر هذا الفصل: تُحفظ درجاته كنتيجة سابقة
+                g = groups[key]
+                if st["guest"] or g["excluded"] or not can_prior:
+                    stats["skipped"] += 1
+                    continue
+                cur, ch = prior_marks(priors.get((st["student_db_id"], key)) or {}), {}
+                for f in ORDER:
+                    if f not in fv:
+                        continue
+                    val, err = E.parse_mark(fv[f], g["max"][f], f != "coursework")
+                    if err:
+                        problems.append({"reg_no": reg, "name": st["name"], "course": g["name"], "field": E.FIELDS[f], "reason": err})
+                        stats["rejected"] += 1
+                    elif val is not None and val == cur[f]:
+                        stats["unchanged"] += 1
+                    elif val is not None:
+                        ch[f] = val
+                        stats["ok" if cur[f] is None else "changed"] += 1
+                        diffs.append({"reg_no": reg, "name": st["name"], "course": g["name"], "field": f"{SUB_AR[f]} (سابق)", "old": cur[f], "new": val})
+                if ch:
+                    prior_plan.append((st["student_db_id"], key, ch))
                 continue
             parsed = {}
             for f in ORDER:
@@ -347,6 +391,9 @@ async def entry_import(file: UploadFile = File(...), department_id: str = Form(.
             res = await _save(db, current_user, await _course_scoped(db, current_user, cid), f, items, "excel_level", op)
             saved += res["saved"]
             errors += res["errors"]
+    for sid, key, ch in prior_plan:
+        await save_prior_cells(db, current_user, department_id, level, semester_id, sid, groups[key]["course_ids"], ch, groups[key]["_cfg"])
+        saved += len(ch)
     await log_activity(current_user, "rc_entry_sheet_import", "rc_marks", department_id, f"م{level}", {"saved": saved, "errors": len(errors)})
     msg = f"تم حفظ {saved} درجة" + (f" · لم تُحفظ {len(errors)}" if errors else "")
     return {**summary, "saved": saved, "errors": errors[:200], "message": msg}
