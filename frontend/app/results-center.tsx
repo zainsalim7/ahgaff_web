@@ -21,6 +21,7 @@ import { RcStudentLookup } from '../src/components/rc/RcStudentLookup';
 
 type Dep = Opt & { faculty_id?: string };
 type Course = { id: string; name: string; code: string; level: number; section: string; department_id: string; department_name: string; students: number; coursework_entered: number; locked: boolean };
+const SEM_KEY = 'rc_semester_id';
 type Sem = { id: string; name: string; term?: number; status?: string; academic_year?: string };
 
 const CourseCard = ({ c, onOpen }: { c: Course; onOpen: () => void }) => {
@@ -53,7 +54,7 @@ export default function ResultsCenterPage() {
   const qp = useLocalSearchParams<{ faculty_id?: string; department_id?: string; level?: string; semester_id?: string; view?: string; course?: string }>();
   const go = useResultsGo();
   const [f, setFState] = useState({ faculty_id: qp.faculty_id || '', department_id: qp.department_id || '', level: qp.level || '', semester_id: qp.semester_id || '' });
-  const setF = (v: typeof f) => { setFState(v); router.setParams(Object.fromEntries(Object.entries(v).map(([k, x]) => [k, x || undefined])) as any); };
+  const setF = (v: typeof f) => { setFState(v); if (v.semester_id) { try { localStorage.setItem(SEM_KEY, v.semester_id); } catch {} } router.setParams(Object.fromEntries(Object.entries(v).map(([k, x]) => [k, x || undefined])) as any); };
   const [courses, setCourses] = useState<Course[]>([]);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState('');
@@ -84,8 +85,9 @@ export default function ResultsCenterPage() {
     api.get('/semesters').then((r) => {
       const list: Sem[] = (r.data || []).map((s: any) => ({ id: s.id, name: `${s.name}${s.status === 'active' ? ' (الحالي)' : ''}`, term: s.term, status: s.status }));
       setSems(list);
-      const act = list.find((s) => s.status === 'active');
-      if (act && !qp.semester_id) setFState((x) => ({ ...x, semester_id: act.id }));
+      let saved = ''; try { saved = localStorage.getItem(SEM_KEY) || ''; } catch {}
+      const pick = list.find((s) => s.id === saved) || list.find((s) => s.status === 'active') || list[0];
+      if (pick && !list.some((s) => s.id === qp.semester_id)) setFState((x) => ({ ...x, semester_id: pick.id }));
     }).catch(() => {});
   }, []);
 
@@ -131,6 +133,13 @@ export default function ResultsCenterPage() {
           </View>
         </View>
 
+        {!!sem && sem.status !== 'active' && (
+          <View style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 8, backgroundColor: '#fff7ed', borderColor: '#fdba74', borderWidth: 1, borderRadius: 10, paddingVertical: 8, paddingHorizontal: 12, marginBottom: 10 }} testID="rc-sem-banner">
+            <Ionicons name="time-outline" size={16} color="#c2410c" />
+            <Text style={{ flex: 1, textAlign: 'right', color: '#9a3412', fontSize: 13, fontWeight: '700' }}>تعمل الآن على نتائج «{sem.name}» — وهو ليس الفصل الحالي{sem.status === 'closed' ? ' (مغلق)' : sem.status === 'archived' ? ' (مؤرشف)' : ''}. الرصد والاعتماد متاحان كالمعتاد.</Text>
+            {sems.some((x) => x.status === 'active') && <TouchableOpacity onPress={() => setF({ ...f, semester_id: sems.find((x) => x.status === 'active')!.id, level: f.level })} testID="rc-sem-banner-current"><Text style={{ color: '#1565c0', fontSize: 12.5, fontWeight: '700' }}>الانتقال للفصل الحالي</Text></TouchableOpacity>}
+          </View>
+        )}
         {!open && ready && <RcStepper departmentId={f.department_id} level={f.level} semesterId={f.semester_id} tab={levelView ? tab : ''} onOpen={setTab} tick={wfTick} />}
         {levelView && tab === 'sum' ? <RcSummaries departmentId={f.department_id} level={f.level} semesterId={f.semester_id} onChanged={bump} />
         : levelView && tab === 'elig' ? <RcEligibility departmentId={f.department_id} level={f.level} semesterId={f.semester_id} onChanged={bump} onOpenFull={openAbsence} />

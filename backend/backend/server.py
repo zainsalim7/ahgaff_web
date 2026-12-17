@@ -18048,6 +18048,20 @@ async def archive_semester(semester_id: str, current_user: dict = Depends(get_cu
     courses_live = await db.courses.find({"semester_id": semester_id}).to_list(5000)
     course_ids = [str(c["_id"]) for c in courses_live]
 
+    # 🛡️ الأرشفة تحذف المقررات والتسجيلات التي تقوم عليها كشوف مركز النتائج — تُمنع ما دامت نتائج لم تُعتمد كاملة
+    marked = set(await db.rc_marks.distinct("course_id", {"course_id": {"$in": course_ids}}))
+    pending = []
+    for dep_id, lvl in sorted({(c.get("department_id") or "", c.get("level")) for c in courses_live if str(c["_id"]) in marked}, key=str):
+        last = await db.grade_imports.find_one({"source": "results_center", "department_id": dep_id, "level": lvl, "semester_id": semester_id},
+                                               {"partial": 1}, sort=[("_id", -1)])
+        if not last or last.get("partial"):
+            dep = await db.departments.find_one({"_id": ObjectId(dep_id)}, {"name": 1}) if ObjectId.is_valid(dep_id) else None
+            pending.append(f"{(dep or {}).get('name', '—')} م{lvl}")
+    if pending:
+        more = f" و{len(pending) - 5} غيرها" if len(pending) > 5 else ""
+        raise HTTPException(status_code=400, detail="لا يمكن أرشفة الفصل: الأرشفة تحذف مقرراته وتسجيلاته فتفرغ كشوف مركز النتائج، "
+                            f"وما زالت نتائج لم تُعتمد كاملة في: {'، '.join(pending[:5])}{more}. أكمل اعتماد النتائج أولاً (الإغلاق وحده لا يمس النتائج).")
+
     if not course_ids:
         # فصل بلا مقررات - أرشفة فارغة
         archive_record = {
