@@ -1492,7 +1492,7 @@ async def create_user(user: UserCreate, current_user: dict = Depends(get_current
             user_dict["role"] = system_key
             user_dict["permissions"] = role.get("permissions", [])
             # 🔒 عزل تلقائي: أدوار الوحدات الخمسة (مدير HR/مالي/خدمات/سكرتير/موظف عادي) تبدأ مقيّدة بوحدتها فقط
-            if role.get("default_hr_scope"):
+            if role.get("default_hr_scope") and not user_dict.get("hr_scope"):
                 user_dict["hr_scope"] = role["default_hr_scope"]
                 user_dict["hr_scope_unit_ids"] = []
 

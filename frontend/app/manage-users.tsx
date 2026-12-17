@@ -266,6 +266,7 @@ export default function ManageUsersScreen() {
     setSaving(true);
     try {
       const isOrgUnit = formData.permission_level === 'org_unit';
+      const withUnits = isOrgUnit || (['faculty', 'department'].includes(formData.permission_level) && formData.hr_scope_unit_ids.length > 0);
       await usersAPI.create({
         username: formData.username,
         password: formData.password,
@@ -277,8 +278,8 @@ export default function ManageUsersScreen() {
         faculty_ids: isOrgUnit ? undefined : (formData.faculty_ids.length > 0 ? formData.faculty_ids : undefined),
         department_id: isOrgUnit || formData.faculty_ids.length > 1 ? undefined : (formData.department_ids.length > 0 ? formData.department_ids[0] : undefined),
         department_ids: isOrgUnit || formData.faculty_ids.length > 1 ? undefined : (formData.department_ids.length > 0 ? formData.department_ids : undefined),
-        hr_scope: isOrgUnit ? 'UNITS' : undefined,
-        hr_scope_unit_ids: isOrgUnit ? formData.hr_scope_unit_ids : undefined,
+        hr_scope: withUnits ? 'UNITS' : undefined,
+        hr_scope_unit_ids: withUnits ? formData.hr_scope_unit_ids : undefined,
       });
       
       if (Platform.OS === 'web') {
@@ -355,6 +356,7 @@ export default function ManageUsersScreen() {
       const level = formData.permission_level;
       const isOrgUnit = level === 'org_unit';
       const isMultiFaculty = formData.faculty_ids.length > 1;
+      const withUnits = isOrgUnit || (['faculty', 'department'].includes(level) && formData.hr_scope_unit_ids.length > 0);
       const cleanDeptIds = !isOrgUnit && !isMultiFaculty && level === 'department' && formData.department_ids.length > 0
         ? formData.department_ids
         : [];
@@ -373,8 +375,8 @@ export default function ManageUsersScreen() {
         faculty_ids: cleanFacultyIds,
         department_id: cleanDeptId,
         department_ids: cleanDeptIds,
-        hr_scope: isOrgUnit ? 'UNITS' : '',
-        hr_scope_unit_ids: isOrgUnit ? formData.hr_scope_unit_ids : [],
+        hr_scope: withUnits ? 'UNITS' : '',
+        hr_scope_unit_ids: withUnits ? formData.hr_scope_unit_ids : [],
       });
       
       if (Platform.OS === 'web') {
@@ -526,7 +528,7 @@ export default function ManageUsersScreen() {
         : (user.faculty_id ? [user.faculty_id] : []),
       department_id: user.department_id || '',
       department_ids: userDeptIds,
-      hr_scope_unit_ids: (user as any).hr_scope_unit_ids || [],
+      hr_scope_unit_ids: (user as any).hr_scope === 'UNITS' ? ((user as any).hr_scope_unit_ids || []) : [],
       permission_level: permissionLevel,
       permissions: [],
     });
@@ -937,9 +939,10 @@ export default function ManageUsersScreen() {
                     )}
                     
                     {/* 🏢 اختيار الوحدات الإدارية (نطاق مستقل عن الكلية/القسم الأكاديمي — HR) */}
-                    {formData.permission_level === 'org_unit' && (
+                    {['org_unit', 'faculty', 'department'].includes(formData.permission_level) && (
                       <>
-                        <Text style={styles.inputLabel}>الوحدات الإدارية المسؤول عنها *</Text>
+                        <Text style={styles.inputLabel} testID="org-units-label">{formData.permission_level === 'org_unit' ? 'الوحدات الإدارية المسؤول عنها *' : 'نطاق إداري إضافي — وحدات إدارية (اختياري)'}</Text>
+                        {formData.permission_level !== 'org_unit' && <Text style={styles.hintText}>للجمع بين النطاق الأكاديمي أدناه ونطاق إداري في شؤون الموظفين. اتركه فارغاً إن لم يلزم.</Text>}
                         <Text style={styles.hintText}>
                           اختر الوحدة الجذرية فقط — تُضاف كل الوحدات الفرعية تحتها تلقائياً للنطاق
                         </Text>
@@ -964,7 +967,7 @@ export default function ManageUsersScreen() {
                             );
                           })}
                         </View>
-                        {formData.hr_scope_unit_ids.length === 0 && (
+                        {formData.permission_level === 'org_unit' && formData.hr_scope_unit_ids.length === 0 && (
                           <Text style={styles.requiredHint}>⚠️ يجب اختيار وحدة إدارية واحدة على الأقل</Text>
                         )}
                         {formData.hr_scope_unit_ids.length > 0 && (
@@ -1261,9 +1264,10 @@ export default function ManageUsersScreen() {
                     </View>
 
                     {/* 🏢 اختيار الوحدات الإدارية (نطاق مستقل عن الكلية/القسم الأكاديمي — HR) */}
-                    {formData.permission_level === 'org_unit' && (
+                    {['org_unit', 'faculty', 'department'].includes(formData.permission_level) && (
                       <>
-                        <Text style={styles.inputLabel}>الوحدات الإدارية المسؤول عنها</Text>
+                        <Text style={styles.inputLabel} testID="edit-org-units-label">{formData.permission_level === 'org_unit' ? 'الوحدات الإدارية المسؤول عنها' : 'نطاق إداري إضافي — وحدات إدارية (اختياري)'}</Text>
+                        {formData.permission_level !== 'org_unit' && <Text style={styles.hintText}>للجمع بين النطاق الأكاديمي أدناه ونطاق إداري في شؤون الموظفين. اتركه فارغاً إن لم يلزم.</Text>}
                         <Text style={styles.hintText}>
                           اختر الوحدة الجذرية فقط — تُضاف كل الوحدات الفرعية تحتها تلقائياً للنطاق
                         </Text>
