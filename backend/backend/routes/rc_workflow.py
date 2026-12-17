@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, Body, Depends, HTTPException
 
 from .deps import get_current_user, get_db, has_permission, log_activity
-from .results_center import _collect, _need, _view
+from .results_center import _collect, _need, _view, merge_by_name
 from services.absence_engine import course_profiles
 from services.absence_freeze import freeze_key
 
@@ -23,6 +23,12 @@ def _who(u):
 
 def _approved(s: dict, stage: str) -> bool:
     return s["sheet"]["coursework_locked"] if stage == "coursework" else s["sheet"]["stages"][stage]
+
+
+def _any(s: dict, stage: str) -> bool:
+    """أي شعبة من شُعب المقرر معتمدة (اعتماد جزئي سابق للدمج)"""
+    a = s["sheet"].get("any")
+    return a[stage] if a else _approved(s, stage)
 
 
 def _readiness(s: dict, stage: str):
@@ -46,7 +52,7 @@ async def _level(db, u, d: dict):
         raise HTTPException(status_code=400, detail="اختر المستوى")
     dep, sem = d.get("department_id") or "", d.get("semester_id") or ""
     courses, sheets = await _collect(db, u, dep, level, sem)
-    return dep, level, sem, courses, sheets
+    return dep, level, sem, courses, merge_by_name(sheets)  # المقرر متعدد الشُعب وحدة واحدة في الاعتماد
 
 
 @router.post("/rc/workflow/status")
@@ -59,7 +65,7 @@ async def status(data: dict = Body(...), current_user: dict = Depends(get_curren
     lock = await db.rc_level_locks.find_one({"_id": k}) or {}
     courses = []
     for s in sheets:
-        courses.append({"id": s["course"]["id"], "name": s["course"]["name"], "students": len(s["rows"]),
+        courses.append({"id": s["course"]["id"], "ids": s["course"]["ids"], "sections": s["course"]["sections"], "name": s["course"]["name"], "students": len(s["rows"]),
                         "stages": {st: {"approved": _approved(s, st), "ready": _readiness(s, st)} for st in ORDER}})
     summary = {st: sum(1 for c in courses if c["stages"][st]["approved"]) for st in ORDER}
     pub = await db.grade_imports.find_one({"source": "results_center", "department_id": dep, "level": level, "semester_id": sem}, sort=[("imported_at", -1)])
@@ -94,7 +100,7 @@ async def absence(data: dict = Body(...), current_user: dict = Depends(get_curre
         else:
             if fz.get("published"):
                 raise HTTPException(status_code=400, detail="أوقف نشر المحصلة أولاً")
-            if any(s["sheet"]["coursework_locked"] for s in sheets):
+            if any(_any(s, "coursework") for s in sheets):
                 raise HTTPException(status_code=400, detail="لا يمكن فك اعتماد المحصلة بعد اعتماد السعي في أي مقرر — افتح السعي أولاً")
             await db.rc_absence_freeze.update_one({"_id": k}, {"$set": {"frozen": False}, "$unset": {"profiles": ""}})
             msg = "تم فك اعتماد المحصلة — الغياب يُحسب لحظياً"
@@ -129,19 +135,19 @@ async def stage(data: dict = Body(...), current_user: dict = Depends(get_current
     pick = set(data.get("course_ids") or [])
     items = []
     for s in sheets:
-        if pick and s["course"]["id"] not in pick:
+        if pick and not pick & set(s["course"]["ids"]):
             continue
         if act == "approve":
             reason = "معتمد مسبقاً" if _approved(s, st) else _readiness(s, st)
         else:
             nxt = ORDER[ORDER.index(st) + 1] if st != "exc" else None
-            reason = "غير معتمد" if not _approved(s, st) else (f"افتح {STAGES[nxt]} أولاً" if nxt and _approved(s, nxt) else None)
-        items.append({"id": s["course"]["id"], "name": s["course"]["name"], "ok": reason is None, "reason": reason})
+            reason = "غير معتمد" if not _any(s, st) else (f"افتح {STAGES[nxt]} أولاً" if nxt and _any(s, nxt) else None)
+        items.append({"id": s["course"]["id"], "ids": s["course"]["ids"], "name": s["course"]["name"], "ok": reason is None, "reason": reason})
     ok = [x for x in items if x["ok"]]
     if preview or not ok:
         return {"preview": True, "items": items, "ok": len(ok), "message": "" if ok else "لا يوجد مقرر جاهز لهذا الإجراء"}
     now, who = _now(), _who(current_user)
-    for x in ok:
+    for x in [{"id": cid} for x in ok for cid in x["ids"]]:
         if st == "coursework":
             await db.rc_sheets.update_one({"course_id": x["id"]}, {"$set": {"coursework_locked": act == "approve", "locked_at": now if act == "approve" else None,
                                                                             "locked_by_name": who if act == "approve" else ""}}, upsert=True)

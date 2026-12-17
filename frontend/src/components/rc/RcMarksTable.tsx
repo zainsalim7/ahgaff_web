@@ -148,6 +148,7 @@ export const RcMarksTable = ({ tab, sheet, q = '', edits, setEdit, errors, onDec
               <Text style={[rc.td, { width: 30, color: '#94a3b8' }]}>{i + 1}</Text>
               <View style={{ flex: 2 }}>
                 <Text style={[rc.td, { fontWeight: '700' }]} numberOfLines={1}>{r.name}</Text>
+                {(sheet.course as any).sections?.length > 1 && !!(r as any).course_section && <Text style={{ color: '#64748b', fontSize: 11, textAlign: 'right' }} testID={`rc-row-section-${r.student_db_id}`}>شعبة {(r as any).course_section}</Text>}
                 {errors[r.student_db_id] && <Text style={{ color: '#c62828', fontSize: 11, textAlign: 'right' }}>{errors[r.student_db_id]}</Text>}
               </View>
               <Text style={[rc.td, { flex: 0.9, color: '#475569' }]}>{r.reg_no}</Text>

@@ -20,7 +20,7 @@ import { Badge } from '../src/components/rc/rcUi';
 import { RcStudentLookup } from '../src/components/rc/RcStudentLookup';
 
 type Dep = Opt & { faculty_id?: string };
-type Course = { id: string; name: string; code: string; level: number; section: string; department_id: string; department_name: string; students: number; coursework_entered: number; locked: boolean };
+type Course = { id: string; name: string; code: string; level: number; section: string; sections?: string[]; ids?: string[]; department_id: string; department_name: string; students: number; coursework_entered: number; locked: boolean };
 const SEM_KEY = 'rc_semester_id';
 type Sem = { id: string; name: string; term?: number; status?: string; academic_year?: string };
 
@@ -31,7 +31,7 @@ const CourseCard = ({ c, onOpen }: { c: Course; onOpen: () => void }) => {
       <View style={{ flexDirection: 'row-reverse', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
         <View style={{ flex: 1 }}>
           <Text style={st.cName} numberOfLines={2}>{c.name}</Text>
-          <Text style={st.cSub}>{c.code} · المستوى {c.level}{c.section ? ` · شعبة ${c.section}` : ''} · {c.department_name}</Text>
+          <Text style={st.cSub}>{c.code} · المستوى {c.level}{(c.sections?.length || 0) > 1 ? ` · ${c.sections!.length} شُعب: ${c.sections!.join('، ')}` : c.sections?.[0] ? ` · شعبة ${c.sections[0]}` : ''} · {c.department_name}</Text>
         </View>
         <Badge text={c.locked ? 'السعي مقفل' : 'قيد الرصد'} color={c.locked ? '#2e7d32' : '#ef6c00'} testID={`rc-course-state-${c.id}`} />
       </View>

@@ -31,6 +31,7 @@ export const RcSheet = ({ courseId, perms, onBack, onFaculty, onEntry }: { cours
   const [dec, setDec] = useState<{ row: RcRow; kind: DecKind } | null>(null);
   const [busy, setBusy] = useState(false);
   const [q, setQ] = useState('');
+  const [sec, setSec] = useState('');
 
   const load = useCallback(async () => {
     try { const d = (await api.get(`/rc/courses/${courseId}/sheet`)).data; setSheet(d); onFaculty?.(d.course.faculty_id || ''); }
@@ -78,6 +79,8 @@ export const RcSheet = ({ courseId, perms, onBack, onFaculty, onEntry }: { cours
   };
 
   if (!sheet) return <View style={{ padding: 30 }}>{msg ? <Msg m={msg} testID="rc-sheet-msg" /> : <ActivityIndicator />}</View>;
+  const secs: string[] = (sheet.course as any).sections || [];
+  const view = sec ? { ...sheet, rows: sheet.rows.filter((r: any) => r.course_section === sec) } : sheet;
   const c = sheet.counts, s = sheet.settings, locked = sheet.sheet.coursework_locked, dirty = Object.keys(edits).length;
   return (
     <View testID="rc-sheet">
@@ -86,7 +89,7 @@ export const RcSheet = ({ courseId, perms, onBack, onFaculty, onEntry }: { cours
           <View style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 10 }}>
             <TouchableOpacity onPress={onBack} testID="rc-back-btn"><Ionicons name="arrow-forward" size={22} color="#2962ff" /></TouchableOpacity>
             <View>
-              <Text style={{ fontSize: 18, fontWeight: '800', color: '#1a2540', textAlign: 'right' }} testID="rc-sheet-title">{sheet.course.name}</Text>
+              <Text style={{ fontSize: 18, fontWeight: '800', color: '#1a2540', textAlign: 'right' }} testID="rc-sheet-title">{sheet.course.name}{secs.length > 1 ? ` · ${secs.length} شُعب (${secs.join('، ')})` : ''}</Text>
               <Text style={{ fontSize: 12, color: '#64748b', textAlign: 'right' }}>السعي من {s.coursework_max} · الامتحان من {s.final_max} · التأهل {s.coursework_pass_pct}% من السعي · نجاح الأول {(s as any).exam_pass_pct ?? 50}% من الامتحان + التعويض · نجاح الثاني {s.pass_mark} · سقف الثاني {s.second_cap}</Text>
             </View>
           </View>
@@ -134,6 +137,17 @@ export const RcSheet = ({ courseId, perms, onBack, onFaculty, onEntry }: { cours
           placeholder="ابحث عن طالب بالاسم أو رقم القيد" placeholderTextColor="#94a3b8" testID="rc-student-search" />
         {!!q && <TouchableOpacity onPress={() => setQ('')} testID="rc-student-search-clear"><Ionicons name="close-circle" size={16} color="#94a3b8" /></TouchableOpacity>}
       </View>
+      {secs.length > 1 && (
+        <View style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginBottom: 10 }} testID="rc-sheet-sections">
+          <Text style={{ fontSize: 12.5, color: '#475569', fontWeight: '700' }}>الشعبة:</Text>
+          {['', ...secs].map((x) => (
+            <TouchableOpacity key={x || 'all'} onPress={() => setSec(x)} testID={`rc-sheet-sec-${x || 'all'}`}
+              style={{ paddingVertical: 5, paddingHorizontal: 12, borderRadius: 8, borderWidth: 1, borderColor: sec === x ? '#1a2540' : '#e3e7ee', backgroundColor: sec === x ? '#1a2540' : '#fff' }}>
+              <Text style={{ fontSize: 12.5, fontWeight: '700', color: sec === x ? '#fff' : '#334155' }}>{x ? `${x} (${sheet.rows.filter((r: any) => r.course_section === x).length})` : `الكل (${sheet.rows.length})`}</Text>
+            </TouchableOpacity>
+          ))}
+        </View>
+      )}
       {canEdit && sel.size > 0 && field && (
         <RcBulkBar count={sel.size} onClear={() => setSel(new Set())}
           fields={(tab === 'coursework' ? ['coursework', 'first_exam', 'second_exam'] : [field]).filter((x) => (x === 'coursework' ? perms.cw && !locked : perms.exams)) as Field[]}
@@ -145,14 +159,14 @@ export const RcSheet = ({ courseId, perms, onBack, onFaculty, onEntry }: { cours
       )}
       <View style={[rc.card, { overflow: 'hidden' }]}>
         <RcMarksTable sel={sel} onSel={(id) => { const n = new Set(sel); n.has(id) ? n.delete(id) : n.add(id); setSel(n); }}
-          onSelAll={(ids) => { const all = ids.every((i) => sel.has(i)); const n = new Set(sel); ids.forEach((i) => (all ? n.delete(i) : n.add(i))); setSel(n); }} tab={tab} sheet={sheet} q={q} edits={edits} errors={errors} canEdit={canEdit} canDecide={perms.decide} canExams={perms.exams}
+          onSelAll={(ids) => { const all = ids.every((i) => sel.has(i)); const n = new Set(sel); ids.forEach((i) => (all ? n.delete(i) : n.add(i))); setSel(n); }} tab={tab} sheet={view} q={q} edits={edits} errors={errors} canEdit={canEdit} canDecide={perms.decide} canExams={perms.exams}
           setEdit={(id, v) => setEdits({ ...edits, [id]: v })} onDecision={(row, kind) => setDec({ row, kind })} />
       </View>
       <Text style={{ fontSize: 11.5, color: '#64748b', textAlign: 'right' }}>حدود الغياب: بلا عذر أكبر من الحد · بعذر أكبر من الحد · الإجمالي يبلغ الحد = غير مؤهل (ما لم يستثنه مجلس الكلية).</Text>
 
       {modal === 'import' && field && <RcImportModal courseId={courseId} courseName={sheet.course.name} field={field} onClose={() => setModal('')} onDone={load} />}
       {modal === 'log' && <RcLogModal courseId={courseId} onClose={() => setModal('')} onChanged={load} canUndo={false} />}
-      {dec && <RcDecisionModal courseId={courseId} row={dec.row} kind={dec.kind} cap={dec.kind === 'exceptional' ? s.exceptional_cap : s.second_cap}
+      {dec && <RcDecisionModal courseId={(dec.row as any).course_id || courseId} row={dec.row} kind={dec.kind} cap={dec.kind === 'exceptional' ? s.exceptional_cap : s.second_cap}
         onClose={() => setDec(null)} onDone={() => { setDec(null); load(); }} />}
     </View>
   );

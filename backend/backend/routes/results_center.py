@@ -228,7 +228,7 @@ async def list_courses(faculty_id: str = "", department_id: str = "", level: int
         q["level"] = level
     if sc is not None:
         q = {"$and": [q, {"department_id": {"$in": list(sc["deps"])}}]}
-    courses = await db.courses.find(q, {"name": 1, "code": 1, "level": 1, "section": 1, "department_id": 1}).sort([("level", 1), ("name", 1)]).to_list(500)
+    courses = await db.courses.find(q, {"name": 1, "code": 1, "level": 1, "section": 1, "department_id": 1, "semester_id": 1}).sort([("level", 1), ("name", 1), ("section", 1)]).to_list(500)
     ids = [str(c["_id"]) for c in courses]
     sheets = {s["course_id"]: s async for s in db.rc_sheets.find({"course_id": {"$in": ids}})}
     enr: dict = {}
@@ -241,12 +241,20 @@ async def list_courses(faculty_id: str = "", department_id: str = "", level: int
     async for e in db.rc_marks.aggregate([{"$match": {"course_id": {"$in": ids}, "coursework": {"$ne": None}}}, {"$group": {"_id": "$course_id", "n": {"$sum": 1}}}]):
         cw[e["_id"]] = e["n"]
     deps = {str(d["_id"]): d.get("name", "") async for d in db.departments.find({"_id": {"$in": [ObjectId(c["department_id"]) for c in courses if ObjectId.is_valid(c.get("department_id") or "")]}}, {"name": 1})}
-    return {"semester_id": semester_id, "items": [{
-        "id": str(c["_id"]), "name": c.get("name", ""), "code": c.get("code", ""), "level": c.get("level"), "section": c.get("section", ""),
-        "department_id": c.get("department_id"), "department_name": deps.get(c.get("department_id"), ""),
-        "students": enr.get(str(c["_id"]), 0), "coursework_entered": cw.get(str(c["_id"]), 0),
-        "locked": bool((sheets.get(str(c["_id"])) or {}).get("coursework_locked")),
-    } for c in courses]}
+    from .rc_level_entry import _norm
+    groups: dict = {}  # شُعب المقرر الواحد (نفس القسم والمستوى والفصل والاسم) = بطاقة واحدة
+    for c in courses:
+        cid = str(c["_id"])
+        g = groups.setdefault((c.get("department_id"), c.get("level"), str(c.get("semester_id") or ""), _norm(c.get("name", ""))), {
+            "id": cid, "ids": [], "sections": [], "name": (c.get("name") or "").strip(), "code": c.get("code", ""), "level": c.get("level"), "section": "",
+            "department_id": c.get("department_id"), "department_name": deps.get(c.get("department_id"), ""), "students": 0, "coursework_entered": 0, "locked": True})
+        g["ids"].append(cid)
+        if c.get("section"):
+            g["sections"].append(c["section"])
+        g["students"] += enr.get(cid, 0)
+        g["coursework_entered"] += cw.get(cid, 0)
+        g["locked"] = g["locked"] and bool((sheets.get(cid) or {}).get("coursework_locked"))
+    return {"semester_id": semester_id, "items": list(groups.values()), "sheet_count": len(courses)}
 
 
 # ==================== 🔎 الاستعلام عن طالب ====================
@@ -325,6 +333,7 @@ async def _build(db, course: dict) -> dict:
         r = E.compute(m, cfg, att, decs.get(sid) or {})
         rows.append({
             "student_db_id": sid, "name": st.get("full_name", ""), "reg_no": str(st.get("student_id") or ""), "section": st.get("section", ""),
+            "course_id": cid, "course_section": course.get("section") or "",
             "st_level": st.get("level"), "st_department_id": str(st.get("department_id") or ""),
             **{k: m.get(k) for k in E.FIELDS},
             "att": {k: att.get(k) for k in ("pct_unexcused", "pct_excused", "pct_total", "status", "status_ar", "exceeded_unexcused", "exceeded_excused", "exceeded_total", "outcome", "outcome_ar")},
@@ -337,7 +346,7 @@ async def _build(db, course: dict) -> dict:
               "pass1": sum(1 for r in rows if r["pass1"]), "in_second": sum(r["in_second"] for r in rows),
               "pass2": sum(1 for r in rows if r["pass2"]), "in_exc": sum(r["in_exc"] for r in rows), "passed": sum(1 for r in rows if r["result"] == "ناجح"),
               "failed": sum(1 for r in rows if r["result"] == "راسب"), "pending": sum(1 for r in rows if r["stage"] == "pending")}
-    return {"course": {"id": cid, "name": course.get("name", ""), "code": course.get("code", ""), "level": course.get("level"), "department_id": course.get("department_id"),
+    return {"course": {"id": cid, "name": course.get("name", ""), "code": course.get("code", ""), "section": course.get("section") or "", "level": course.get("level"), "department_id": course.get("department_id"),
                        "semester_id": str(course.get("semester_id") or ""), "faculty_id": fid}, "settings": {**cfg, "final_max": 100 - cfg["coursework_max"]}, "rows": rows, "counts": counts,
             "sheet": {"coursework_locked": bool(sheet.get("coursework_locked")), "locked_by_name": sheet.get("locked_by_name", ""),
                       "locked_at": sheet["locked_at"].isoformat() if isinstance(sheet.get("locked_at"), datetime) else None,
@@ -345,11 +354,44 @@ async def _build(db, course: dict) -> dict:
                       "final_locked": bool(await db.rc_level_locks.find_one({"_id": f"{course.get('department_id') or ''}|{course.get('level') or ''}|{course.get('semester_id') or ''}", "locked": True}))}}
 
 
+async def _siblings(db, course: dict) -> list:
+    """شُعب المقرر نفسه: نفس القسم والمستوى والفصل والاسم (المقرر نفسه إن لم تكن له شُعب)"""
+    from .rc_level_entry import _norm
+    k = _norm(course.get("name", ""))
+    sibs = [c async for c in db.courses.find({"department_id": course.get("department_id"), "level": course.get("level"), "semester_id": course.get("semester_id")})
+            if _norm(c.get("name", "")) == k]
+    return sorted(sibs, key=lambda c: str(c.get("section") or "")) if len(sibs) > 1 else [course]
+
+
+def merge_sheets(parts: list) -> dict:
+    """كشف واحد للمقرر متعدد الشُعب — «معتمد» = كل الشُعب · sheet.any = أي شعبة (لفتح اعتماد جزئي قديم)"""
+    first = parts[0]
+    stages = ("first", "second", "exc")
+    sheet = {**first["sheet"], "coursework_locked": all(p["sheet"]["coursework_locked"] for p in parts),
+             "stages": {k: all(p["sheet"]["stages"][k] for p in parts) for k in stages},
+             "any": {"coursework": any(p["sheet"]["coursework_locked"] for p in parts), **{k: any(p["sheet"]["stages"][k] for p in parts) for k in stages}}}
+    return {**first, "course": {**first["course"], "ids": [p["course"]["id"] for p in parts], "sections": [p["course"]["section"] for p in parts if p["course"]["section"]]},
+            "rows": sorted([r for p in parts for r in p["rows"]], key=lambda x: x["name"]),
+            "counts": {k: sum(p["counts"][k] for p in parts) for k in first["counts"]}, "sheet": sheet}
+
+
+def merge_by_name(sheets: list) -> list:
+    from .rc_level_entry import _norm
+    groups: dict = {}
+    for s in sheets:
+        groups.setdefault(_norm(s["course"]["name"]), []).append(s)
+    return [merge_sheets(sorted(g, key=lambda s: s["course"]["section"])) for g in groups.values()]
+
+
+async def _build_group(db, course: dict) -> dict:
+    return merge_sheets([await _build(db, c) for c in await _siblings(db, course)])
+
+
 @router.get("/rc/courses/{course_id}/sheet")
 async def get_sheet(course_id: str, current_user: dict = Depends(get_current_user)):
     _view(current_user)
     db = get_db()
-    return await _build(db, await _course_scoped(db, current_user, course_id))
+    return await _build_group(db, await _course_scoped(db, current_user, course_id))
 
 
 async def _no_final_lock(db, course: dict):
@@ -544,11 +586,11 @@ async def template(course_id: str, field: str, current_user: dict = Depends(get_
 async def export_sheet(course_id: str, current_user: dict = Depends(get_current_user)):
     _view(current_user)
     db = get_db()
-    d = await _build(db, await _course_scoped(db, current_user, course_id))
+    d = await _build_group(db, await _course_scoped(db, current_user, course_id))
     v = lambda x: E.fmt(x) if isinstance(x, (int, float)) else (x or "")
     head = ["رقم القيد", "الاسم", "الشعبة", "السعي", "غياب بلا عذر %", "غياب بعذر %", "الإجمالي %", "الأهلية", "سبب عدم الأهلية",
             "الدور الأول", "مجموع الدور الأول", "الدور الثاني", "المعتمد في الثاني", "الاستثنائي", "المعتمد في الاستثنائي", "الدرجة النهائية", "التقدير", "النتيجة", "الدور"]
-    body = [[r["reg_no"], r["name"], r["section"], v(r["coursework"]), v(r["att"]["pct_unexcused"]), v(r["att"]["pct_excused"]), v(r["att"]["pct_total"]),
+    body = [[r["reg_no"], r["name"], r.get("course_section") or r["section"], v(r["coursework"]), v(r["att"]["pct_unexcused"]), v(r["att"]["pct_excused"]), v(r["att"]["pct_total"]),
              r["eligibility"], "، ".join(r["reasons"]), v(r["first_exam"] if r["eligible"] else None), v(r["total1"]),
              v(r["second_exam"] if r["in_second"] else None), v(r["final2"]), v(r["exceptional_exam"] if r["in_exc"] else None), v(r["final3"]), v(r["final"]), r["letter"] or "", r["result"], r["stage_label"]] for r in d["rows"]]
     return _xlsx("كشف المقرر", head, body, "rc_sheet.xlsx")
@@ -585,9 +627,9 @@ async def lock(course_id: str, data: dict = Body(...), current_user: dict = Depe
 async def course_log(course_id: str, current_user: dict = Depends(get_current_user)):
     _view(current_user)
     db = get_db()
-    await _course_scoped(db, current_user, course_id)
+    ids = [str(c["_id"]) for c in await _siblings(db, await _course_scoped(db, current_user, course_id))]
     items = []
-    async for x in db.rc_log.find({"course_id": course_id}).sort("at", -1).limit(300):
+    async for x in db.rc_log.find({"course_id": {"$in": ids}}).sort("at", -1).limit(300):
         items.append({"id": str(x["_id"]), "op_id": x.get("op_id") or str(x["_id"]), "undone": bool(x.get("undone")), "field": x.get("field"), "field_name": E.FIELDS.get(x.get("field"), {"lock": "إقفال/فتح السعي", "decision": "قرار مجلس"}.get(x.get("field"), "")),
                       "name": x.get("name", ""), "reg_no": x.get("reg_no", ""), "old": x.get("old"), "new": x.get("new"), "via": x.get("via", ""),
                       "note": x.get("note", ""), "by_name": x.get("by_name", ""), "at": x["at"].isoformat() if isinstance(x.get("at"), datetime) else x.get("at")})
