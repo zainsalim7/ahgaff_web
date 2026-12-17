@@ -128,7 +128,7 @@ const WipeModal = ({ params, onClose, onDone }: { params: any; onClose: () => vo
       {!info ? <ActivityIndicator style={{ margin: 16 }} /> : (
         <View>
           <View style={{ backgroundColor: '#ffebee', borderWidth: 1, borderColor: '#ffcdd2', borderRadius: 10, padding: 12, marginBottom: 10 }}>
-            <Text style={{ color: '#c62828', fontWeight: '800', textAlign: 'right' }} testID="rc-es-wipe-warning">تحذير: سيُمسح السعي وكل درجات الأدوار لجميع مقررات هذا المستوى ({info.courses} مقرر · {info.students} طالب · {info.filled} درجة مرصودة).</Text>
+            <Text style={{ color: '#c62828', fontWeight: '800', textAlign: 'right' }} testID="rc-es-wipe-warning">تحذير: سيُمسح السعي وكل درجات الأدوار، ومعها الدرجات السابقة المدخلة لغير المسجّلين، لجميع مقررات هذا المستوى ({info.courses} مقرر · {info.students} طالب · {info.filled} درجة مرصودة).</Text>
             <Text style={{ color: '#7f1d1d', textAlign: 'right', fontSize: 12.5, marginTop: 4 }}>الكشوف المعتمدة أو المقفلة لا تُمسح. كل درجة ممسوحة تُسجَّل، ويمكن التراجع عن المسح كاملاً من هذه النافذة.</Text>
           </View>
           <Msg m={msg} testID="rc-es-wipe-msg" />
@@ -306,8 +306,8 @@ export const RcEntrySheet = ({ departmentId, departmentName, level, semesterId, 
         </View>
       )}
       {pimp && <RcPriorImport params={params} onClose={() => setPimp(false)} onDone={priorDone} />}
-      {wipe && <WipeModal params={params} onClose={() => setWipe(false)} onDone={() => { load(); setTick((x) => x + 1); }} />}
-      {imp && <ImportModal params={params} onClose={() => setImp(false)} onDone={() => { load(); setTick((x) => x + 1); }} />}
+      {wipe && <WipeModal params={params} onClose={() => setWipe(false)} onDone={() => { load(); loadPriors(); setTick((x) => x + 1); }} />}
+      {imp && <ImportModal params={params} onClose={() => setImp(false)} onDone={() => { load(); loadPriors(); setTick((x) => x + 1); }} />}
     </View>
   );
 };

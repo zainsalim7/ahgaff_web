@@ -116,7 +116,7 @@ async def save_prior_cells(db, u, dep: str, level: int, sem: str, sid: str, cour
     """يحفظ خانات نتيجة سابقة (None = تفريغ) ويحسب المجموع بنفس قواعد الكشف — تُحتسب في النتيجة عند النجاح فقط"""
     q = {"department_id": dep, "level": level, "semester_id": sem, "student_db_id": sid}
     cur = await db.rc_prior_results.find_one({**q, "course_id": {"$in": course_ids}}) or {}
-    m = {**prior_marks(cur), **changes}
+    m = {**prior_marks({} if cur.get("empty") else cur), **changes}
     empty = all(v is None for v in m.values())
     if empty and not cur:
         return None

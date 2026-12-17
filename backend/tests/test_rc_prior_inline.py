@@ -110,3 +110,14 @@ def test_06_excel_roundtrip_writes_prior(env):
     assert sum("سابق" in x["field"] for x in r.json()["diffs"]) == 3
     assert prior(env, "B")["total"] == 70 and prior(env, "C")["total"] == 78
     assert level_cell(env, "C")["prior_total"] == 78
+
+
+def test_07_wipe_clears_prior_and_undo_restores(env):
+    info = requests.get(f"{API}/rc/entry-sheet/wipe", headers=env["h"], params=env["P"], timeout=90).json()
+    r = requests.post(f"{API}/rc/entry-sheet/wipe", headers=env["h"], json={**env["P"], "confirm": info["word"]}, timeout=120)
+    assert r.status_code == 200, r.text
+    assert prior(env, "B") is None and prior(env, "C") is None and level_cell(env, "C") is None
+    r = requests.post(f"{API}/rc/entry-sheet/wipe/{r.json()['wipe_id']}/undo", headers=env["h"], timeout=120)
+    assert r.status_code == 200, r.text
+    assert prior(env, "B")["total"] == 70 and prior(env, "C")["ok"] is True
+    assert level_cell(env, "C")["prior_total"] == 78

@@ -84,7 +84,21 @@ async def _priors(db, department_id: str, level: int, semester_id: str, courses:
     """{(الطالب, مفتاح المقرر): النتيجة السابقة}"""
     key = {cid: c["key"] for c in courses for cid in c["course_ids"]}
     return {(p["student_db_id"], key[p["course_id"]]): p
-            async for p in db.rc_prior_results.find({"department_id": department_id, "level": level, "semester_id": semester_id}) if p["course_id"] in key}
+            async for p in db.rc_prior_results.find({"department_id": department_id, "level": level, "semester_id": semester_id, "empty": {"$ne": True}}) if p["course_id"] in key}
+
+
+async def _can_prior(db, user: dict, dep: str, level: int, sem: str) -> bool:
+    from .rc_level_extras import _guard
+    try:
+        await _guard(db, user, dep, level, sem)
+        return True
+    except HTTPException:
+        return False
+
+
+def _prior_filled(priors: dict) -> int:
+    from .rc_level_extras import prior_marks
+    return sum(1 for p in priors.values() for v in prior_marks(p).values() if v is not None)
 
 
 def _filter(d: dict, section: str, course_key: str, guests: bool = True) -> dict:
@@ -414,6 +428,8 @@ async def wipe_info(department_id: str, level: int, semester_id: str, current_us
     _view(current_user)
     d = await _grid(db, current_user, department_id, level, semester_id)
     filled = sum(1 for r in d["rows"] for c in r["cells"].values() for f in ORDER if c[f] is not None)
+    if await _can_prior(db, current_user, department_id, level, semester_id):
+        filled += _prior_filled(await _priors(db, department_id, level, semester_id, d["courses"]))
     last = await db.rc_level_wipes.find_one({"key": f"{department_id}|{level}|{semester_id}"}, sort=[("at", -1)])
     return {"filled": filled, "courses": len(d["courses"]), "students": len(d["rows"]), "word": WIPE_WORD,
             "can": all(has_permission(current_user, p) for p in ("rc_edit_marks", FIELD_PERM["coursework"], FIELD_PERM["first_exam"])),
@@ -443,6 +459,11 @@ async def wipe_level(data: dict = Body(...), current_user: dict = Depends(get_cu
             res = await _save(db, current_user, course, fld, [{"student_db_id": x, "value": None} for x in sids], "reset", op)
             total += res["saved"]
             errors += [{**e, "course": course.get("name", ""), "field": SUB_AR[fld]} for e in res["errors"]]
+    if await _can_prior(db, current_user, dep, level, sem):  # الدرجات السابقة (غير المسجّلين): تُخفى ولا تُحذف حتى يمكن التراجع
+        priors = await _priors(db, dep, level, sem, d["courses"])
+        for pr in priors.values():
+            await db.rc_prior_results.update_one({"_id": pr["_id"]}, {"$set": {"empty": True, "ok": False, "wiped_op": op, "wiped_ok": pr.get("ok") is not False}})
+        total += _prior_filled(priors)
     wid = None
     if total:
         wid = str((await db.rc_level_wipes.insert_one({"key": f"{dep}|{level}|{sem}", "op_id": op, "course_ids": cids, "cleared": total, "by": current_user.get("id"),
@@ -473,6 +494,10 @@ async def wipe_undo(wipe_id: str, current_user: dict = Depends(get_current_user)
             raise
         done += r["undone"]
         skipped += r["skipped"]
+    async for pr in db.rc_prior_results.find({"wiped_op": w["op_id"], "empty": True}):
+        from .rc_level_extras import prior_marks
+        await db.rc_prior_results.update_one({"_id": pr["_id"]}, {"$set": {"empty": False, "ok": bool(pr.get("wiped_ok"))}, "$unset": {"wiped_op": "", "wiped_ok": ""}})
+        done += sum(1 for v in prior_marks(pr).values() if v is not None)
     await db.rc_level_wipes.update_one({"_id": w["_id"]}, {"$set": {"undone": True, "undone_by_name": current_user.get("full_name", ""), "restored": done}})
     await log_activity(current_user, "rc_level_wipe_undo", "rc_marks", w["key"], "", {"restored": done, "skipped": len(skipped)})
     return {"restored": done, "skipped": skipped[:200], "message": f"تمت إعادة {done} درجة" + (f" · تُخطّيت {len(skipped)} (رُصدت فيها درجة بعد المسح أو كشفها معتمد)" if skipped else "")}
