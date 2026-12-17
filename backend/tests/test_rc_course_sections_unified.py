@@ -59,3 +59,17 @@ def test_workflow_counts_and_approves_course_as_one(env):
     r = requests.post(f"{API}/rc/workflow/stage", headers=env["h"], json={**body, "action": "reopen"}, timeout=90)
     assert r.status_code == 200 and r.json().get("ok") == 1, r.text
     assert db.rc_sheets.count_documents({"course_id": {"$in": env["pair"]}, "coursework_locked": True}) == 0
+
+
+def test_exports_limited_to_selected_students(env):
+    import io
+    import openpyxl
+    d = requests.get(f"{API}/rc/level-sheet", headers=env["h"], params={**env["P"], "round": "first"}, timeout=90).json()
+    ids = [r["student_db_id"] for r in d["rows"]][:2]
+    regs = {str(r["reg_no"]) for r in d["rows"]}
+    for url in ("level-sheet", "entry-sheet"):
+        r = requests.post(f"{API}/rc/{url}/export", headers=env["h"], json={**env["P"], "round": "first", "fmt": "xlsx", "student_ids": ids}, timeout=120)
+        assert r.status_code == 200, r.text
+        ws = openpyxl.load_workbook(io.BytesIO(r.content)).active
+        found = {str(c.value) for row in ws.iter_rows() for c in row if c.value is not None} & regs
+        assert len(found) == 2, (url, found)

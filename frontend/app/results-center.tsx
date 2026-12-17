@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, TextInput } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -59,13 +59,13 @@ export default function ResultsCenterPage() {
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState('');
   const open = qp.view === 'course' && qp.course ? String(qp.course) : null;
-  const TABS = ['elig', 'entry', 'first', 'second', 'exc', 'final', 'sum'];
+  const TABS = ['elig', 'entry', 'first', 'second', 'exc', 'publish', 'final', 'sum'];
   const tab = qp.view === 'level' ? 'first' : TABS.includes(String(qp.view)) ? String(qp.view) : '';
   const ready = !!(f.department_id && f.level && f.semester_id);
   const levelView = !!tab && ready;
   const [wfTick, setWfTick] = useState(0);
   const bump = () => setWfTick((x) => x + 1);
-  const TAB_AR: Record<string, string> = { elig: 'الحضور والأهلية', entry: 'السعي والأدوار', first: 'الدور الأول', second: 'الدور الثاني', exc: 'التصفية', final: 'الإقفال والنشر', sum: 'الملخصات' };
+  const TAB_AR: Record<string, string> = { elig: 'الحضور والأهلية', entry: 'السعي والأدوار', first: 'الدور الأول', second: 'الدور الثاني', exc: 'التصفية', publish: 'النشر', final: 'الإقفال', sum: 'الملخصات' };
   const [openFac, setOpenFac] = useState('');
   const [lookup, setLookup] = useState(false);
   const [pubCtx, setPubCtx] = useState<{ department_id: string; level: string; semester_id: string; preselect?: string } | null>(null);
@@ -99,9 +99,11 @@ export default function ResultsCenterPage() {
     } catch (e: any) { setErr(e?.response?.data?.detail || 'تعذر جلب المقررات'); } finally { setLoading(false); }
   }, [f]);
   useEffect(() => { if (!open) load(); }, [f, open]);
+  const scope = useRef<string[] | null>(null);
   const exportRound = async (round: string, fmt: 'xlsx' | 'pdf') => {
     const RN: Record<string, string> = { coursework: 'السعي', first: 'الدور الأول', second: 'الدور الثاني', exc: 'التصفية' };
-    try { downloadBlob((await api.get('/rc/entry-sheet/export', { params: { department_id: f.department_id, level: f.level, semester_id: f.semester_id, round, fmt }, responseType: 'blob' })).data, `درجات ${RN[round]} - م${f.level}.${fmt}`); } catch { setErr('فشل التصدير'); }
+    const p = { department_id: f.department_id, level: f.level, semester_id: f.semester_id, round, fmt }; const ids = scope.current;
+    try { downloadBlob((ids ? await api.post('/rc/entry-sheet/export', { ...p, student_ids: ids }, { responseType: 'blob' }) : await api.get('/rc/entry-sheet/export', { params: p, responseType: 'blob' })).data, `درجات ${RN[round]}${ids ? ` (${ids.length} طالب)` : ''} - م${f.level}.${fmt}`); } catch { setErr('فشل التصدير'); }
   };
 
   const myFacs = filterFaculties(faculties) as Fac[];
@@ -145,16 +147,16 @@ export default function ResultsCenterPage() {
         : levelView && tab === 'elig' ? <RcEligibility departmentId={f.department_id} level={f.level} semesterId={f.semester_id} onChanged={bump} onOpenFull={openAbsence} />
         : levelView && tab === 'entry' ? <RcEntrySheet departmentId={f.department_id} departmentName={departments.find((d) => d.id === f.department_id)?.name || ''} level={f.level}
           semesterId={f.semester_id} perms={perms} canPrior={hasPermission('rc_approve')} onBack={toList} onAbsence={() => setTab('elig')} onWorkflow={bump} />
-        : levelView && tab === 'final' ? <RcApprovalBar tab="final" facultyId={departments.find((d) => d.id === f.department_id)?.faculty_id} departmentId={f.department_id} level={f.level} semesterId={f.semester_id} tick={wfTick} onChanged={bump}
+        : levelView && (tab === 'final' || tab === 'publish') ? <RcApprovalBar key={tab} tab={tab as any} facultyId={departments.find((d) => d.id === f.department_id)?.faculty_id} departmentId={f.department_id} level={f.level} semesterId={f.semester_id} tick={wfTick} onChanged={bump}
           onPublish={canApprove ? () => setPubCtx({ department_id: f.department_id, level: f.level, semester_id: f.semester_id }) : undefined} />
         : levelView ? <RcLevelSheet key={tab} tick={wfTick} round={tab as any} departmentId={f.department_id} departmentName={departments.find((d) => d.id === f.department_id)?.name || ''} level={f.level}
-          semesterId={f.semester_id} canImport={hasPermission('rc_approve')} onBack={toList}>
+          semesterId={f.semester_id} canImport={hasPermission('rc_approve')} onBack={toList} onScope={(ids) => { scope.current = ids; }}>
             <RcApprovalBar tab={tab as any} departmentId={f.department_id} level={f.level} semesterId={f.semester_id} tick={wfTick} onChanged={bump} onExport={(r, fmt) => exportRound(r, fmt)} />
           </RcLevelSheet>
         : open ? <RcSheet courseId={open} perms={perms} onEntry={(c) => router.setParams({ view: 'entry', course: undefined, department_id: c.department_id, level: String(c.level ?? ''), semester_id: c.semester_id } as any)} onBack={() => { setOpenFac(''); toList(); }} onFaculty={setOpenFac} /> : (
           <>
             {!(f.department_id && f.level && f.semester_id) && <View style={st.flow} testID="rc-flow">
-              {['الحضور والأهلية', 'السعي والأدوار', 'الدور الأول', 'الدور الثاني', 'التصفية', 'الإقفال والنشر'].map((x, i, a) => (
+              {['الحضور والأهلية', 'السعي والأدوار', 'الدور الأول', 'الدور الثاني', 'التصفية', 'النشر', 'الإقفال'].map((x, i, a) => (
                 <View key={x} style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 6 }}>
                   <View style={st.flowDot}><Text style={{ color: '#fff', fontWeight: '800', fontSize: 12 }}>{i + 1}</Text></View>
                   <Text style={{ color: '#1a2540', fontWeight: '700', fontSize: 12.5 }}>{x}</Text>

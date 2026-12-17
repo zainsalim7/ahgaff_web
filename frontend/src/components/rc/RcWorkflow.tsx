@@ -57,13 +57,14 @@ const useWorkflow = (departmentId: string, level: string, semesterId: string, on
 
 const ready = (d: any, k: Stage) => d.courses.filter((c: any) => !c.stages[k].approved && !c.stages[k].ready).length;
 const firstReason = (d: any, k: Stage) => { const c = d.courses.find((x: any) => !x.stages[k].approved && x.stages[k].ready); return c ? `${c.name}: ${c.stages[k].ready}` : ''; };
-export type Tab = 'elig' | 'entry' | 'first' | 'second' | 'exc' | 'final';
+export type Tab = 'elig' | 'entry' | 'first' | 'second' | 'exc' | 'publish' | 'final';
 const TAB_STAGE: Record<string, Stage> = { entry: 'coursework', first: 'first', second: 'second', exc: 'exc' };
 const stepsOf = (d: any) => [
   { k: 'elig', label: 'الحضور والأهلية', done: d.absence.frozen, sub: d.absence.frozen ? (d.absence.published ? 'معتمدة · منشورة' : 'معتمدة') : 'غير معتمدة', next: 'اعتماد كشف الأهلية' },
   ...([['entry', 'السعي والأدوار', 'coursework', 'رصد واعتماد السعي'], ['first', 'الدور الأول', 'first', 'اعتماد الدور الأول'], ['second', 'الدور الثاني', 'second', 'اعتماد الدور الثاني'],
     ['exc', 'التصفية', 'exc', 'اعتماد التصفية']] as const).map(([k, label, sk, next]) => ({ k, label, done: d.total > 0 && d.summary[sk] === d.total, sub: `${k === 'entry' ? 'السعي ' : ''}معتمد ${d.summary[sk]}/${d.total}`, next })),
-  { k: 'final', label: 'الإقفال والنشر', done: d.final_locked, sub: d.final_locked ? 'مقفل' : d.results_draft ? 'نُشرت النتائج' : 'غير مقفل', next: 'الإقفال النهائي والنشر' },
+  { k: 'publish', label: 'النشر', icon: 'megaphone', done: !!d.results_draft, sub: d.results_draft ? 'نُشرت النتائج' : 'لم تُنشر', next: 'نشر النتائج للطلاب' },
+  { k: 'final', label: 'الإقفال', icon: 'lock-closed', done: d.final_locked, sub: d.final_locked ? 'مقفل نهائياً' : 'غير مقفل', next: 'الإقفال النهائي' },
 ];
 
 const Step = ({ i, s, cur, next, onPress }: { i: number; s: any; cur: boolean; next?: boolean; onPress: () => void }) => {
@@ -71,7 +72,7 @@ const Step = ({ i, s, cur, next, onPress }: { i: number; s: any; cur: boolean; n
   return (
     <TouchableOpacity onPress={onPress} style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 6, paddingVertical: 6, paddingHorizontal: 10, borderRadius: 10, backgroundColor: cur ? '#1a2540' : 'transparent' }} testID={`rc-step-${s.k}`}>
       <View style={{ width: 22, height: 22, borderRadius: 11, backgroundColor: s.done || next ? color : '#fff', borderWidth: 1.5, borderColor: cur && !s.done && !next ? '#fff' : color, alignItems: 'center', justifyContent: 'center' }}>
-        {s.done ? <Ionicons name="checkmark" size={14} color="#fff" /> : <Text style={{ color: next ? '#fff' : cur ? '#1a2540' : color, fontWeight: '800', fontSize: 11 }}>{i + 1}</Text>}
+        {s.done ? <Ionicons name="checkmark" size={14} color="#fff" /> : s.icon ? <Ionicons name={s.icon} size={12} color={next ? '#fff' : cur ? '#1a2540' : color} /> : <Text style={{ color: next ? '#fff' : cur ? '#1a2540' : color, fontWeight: '800', fontSize: 11 }}>{i + 1}</Text>}
       </View>
       <View>
         <Text style={{ fontSize: 12.5, fontWeight: '800', color: cur ? '#fff' : '#1a2540', textAlign: 'right' }}>{s.label}</Text>
@@ -190,22 +191,23 @@ export const RcApprovalBar = ({ tab, departmentId, level, semesterId, tick = 0, 
         </TouchableOpacity>
       )}
       <View style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-        <Ionicons name={sk ? (all ? 'shield-checkmark' : 'shield-half-outline') : fl ? 'lock-closed' : 'lock-open-outline'} size={18} color={sk ? (all ? '#2e7d32' : '#ef6c00') : fl ? '#3730a3' : '#64748b'} />
+        <Ionicons name={sk ? (all ? 'shield-checkmark' : 'shield-half-outline') : tab === 'publish' ? 'megaphone-outline' : fl ? 'lock-closed' : 'lock-open-outline'} size={18} color={sk ? (all ? '#2e7d32' : '#ef6c00') : fl ? '#3730a3' : '#64748b'} />
         <Text style={{ fontWeight: '800', color: '#1a2540' }} testID="rc-ab-state">
-          {sk ? `اعتماد ${label}: ${d.summary[sk]} من ${d.total} مقرر` : fl ? 'كشوف المستوى مقفلة نهائياً' : 'كشوف المستوى غير مقفلة'}
+          {sk ? `اعتماد ${label}: ${d.summary[sk]} من ${d.total} مقرر` : tab === 'publish' ? (d.results_draft ? 'النتائج منشورة للطلاب' : 'النتائج لم تُنشر بعد') : fl ? 'كشوف المستوى مقفلة نهائياً' : 'كشوف المستوى غير مقفلة'}
         </Text>
         <View style={{ flex: 1 }} />
         {sk && !fl && canA && <Btn icon="checkmark-done-outline" label={n ? `اعتماد ${label} (${n} مقرر جاهز)` : `اعتماد ${label}`} color="#2e7d32" disabled={!n} onPress={() => open(sk, label, 'approve')} testID="rc-ab-approve" />}
         {sk && !fl && canR && d.summary[sk] > 0 && <Btn icon="lock-open-outline" label="فتح" color="#ef6c00" outline onPress={() => open(sk, label, 'reopen')} testID="rc-ab-reopen" />}
         {sk && !!onExport && <Btn icon="grid-outline" label="Excel الدرجات" color="#15803d" outline onPress={() => onExport(sk, 'xlsx')} testID="rc-ab-export-xlsx" />}
         {sk && !!onExport && <Btn icon="document-outline" label="PDF الدرجات" color="#b91c1c" outline onPress={() => onExport(sk, 'pdf')} testID="rc-ab-export-pdf" />}
-        {!sk && can('rc_final_lock') && <Btn icon={fl ? 'lock-open-outline' : 'lock-closed'} label={fl ? 'فك الإقفال' : 'إقفال نهائي'} color={fl ? '#ef6c00' : '#3730a3'} outline={fl}
+        {tab === 'final' && can('rc_final_lock') && <Btn icon={fl ? 'lock-open-outline' : 'lock-closed'} label={fl ? 'فك الإقفال' : 'إقفال نهائي'} color={fl ? '#ef6c00' : '#3730a3'} outline={fl}
           onPress={() => call('/rc/workflow/final-lock', { locked: !fl }, fl ? 'فك الإقفال النهائي؟' : 'إقفال كشوف المستوى نهائياً؟ لا رصد ولا تعديل ولا فتح مراحل بعده')} testID="rc-wf-final-btn" />}
-        {!sk && !!onPublish && <Btn icon="megaphone-outline" label="نشر للطلاب" color="#6d28d9" onPress={onPublish} testID="rc-ab-publish" />}
-        {!sk && <PauseBtn departmentId={departmentId} facultyId={facultyId} />}
+        {tab === 'publish' && !!onPublish && <Btn icon="megaphone-outline" label="نشر للطلاب" color="#6d28d9" onPress={onPublish} testID="rc-ab-publish" />}
+        {tab === 'publish' && <PauseBtn departmentId={departmentId} facultyId={facultyId} />}
       </View>
       {sk && !fl && !n && !all && <Text style={{ fontSize: 11.5, color: '#64748b', textAlign: 'right' }} testID="rc-ab-hint">يتفعّل الاعتماد عند اكتمال رصد مقرر · بانتظار — {firstReason(d, sk)}</Text>}
-      {!sk && <Text style={{ fontSize: 11.5, color: '#64748b', textAlign: 'right' }}>«نشر للطلاب» ينشر مباشرة ما اعتُمد (يشترط اعتماد الدور الأول) — أعد النشر بعد اعتماد كل دور ليظهر الجديد. «إيقاف العرض» يخفي نتائج القسم كله عن الطلاب حتى تستأنفه.</Text>}
+      {tab === 'final' && <Text style={{ fontSize: 11.5, color: '#64748b', textAlign: 'right' }}>الإقفال النهائي آخر خطوة بعد النشر: لا رصد ولا تعديل ولا فتح مراحل بعده (يشترط اعتماد السعي والدور الأول لكل المقررات). يمكن فكّه لصاحب الصلاحية.</Text>}
+      {tab === 'publish' && <Text style={{ fontSize: 11.5, color: '#64748b', textAlign: 'right' }}>«نشر للطلاب» ينشر مباشرة ما اعتُمد (يشترط اعتماد الدور الأول) — أعد النشر بعد اعتماد كل دور ليظهر الجديد. «إيقاف العرض» يخفي نتائج القسم كله عن الطلاب حتى تستأنفه.</Text>}
       <Msg m={msg} testID="rc-wf-msg" />
       {modal}
     </View>

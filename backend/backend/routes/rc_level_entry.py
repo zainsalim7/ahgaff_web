@@ -154,15 +154,24 @@ async def _round_export(db, d: dict, rnd: str, fmt: str, department_id: str, lev
                              headers={"Content-Disposition": f"attachment; filename=rc_{rnd}.xlsx"})
 
 
+@router.post("/rc/entry-sheet/export")
+async def entry_export_selected(data: dict = Body(...), current_user: dict = Depends(get_current_user)):
+    return await entry_export(str(data.get("department_id") or ""), int(data.get("level") or 0), str(data.get("semester_id") or ""), "", "", False,
+                              data.get("round") or "", data.get("fmt") or "xlsx", ",".join(data.get("student_ids") or []), current_user)
+
+
 @router.get("/rc/entry-sheet/export")
 async def entry_export(department_id: str, level: int, semester_id: str, section: str = "", course_key: str = "", guests: bool = False,
-                       round: str = "", fmt: str = "xlsx", current_user: dict = Depends(get_current_user)):
+                       round: str = "", fmt: str = "xlsx", student_ids: str = "", current_user: dict = Depends(get_current_user)):
     import openpyxl
     from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
     from services.rc_round_export import ROUNDS
     _view(current_user)
     db = get_db()
     d = _filter(await _grid(db, current_user, department_id, level, semester_id), section, course_key, guests)
+    if student_ids:  # تصدير المحدد/المفلتر فقط من الصفحة
+        ids = set(student_ids.split(","))
+        d = {**d, "rows": [r for r in d["rows"] if r["student_db_id"] in ids]}
     priors = await _priors(db, department_id, level, semester_id, d["courses"])
     if round:
         if round not in ROUNDS:

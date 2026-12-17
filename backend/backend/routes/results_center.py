@@ -1140,12 +1140,15 @@ async def level_sheet(department_id: str, level: int, semester_id: str, round: s
 
 
 @router.get("/rc/level-sheet/export")
-async def level_sheet_export(department_id: str, level: int, semester_id: str, fmt: str = "xlsx", round: str = "first",
+async def level_sheet_export(department_id: str, level: int, semester_id: str, fmt: str = "xlsx", round: str = "first", student_ids: str = "",
                              current_user: dict = Depends(get_current_user)):
     from services import level_sheet_export as X
     _view(current_user)
     db = get_db()
     d = merge_sections(await _level_sheet(db, current_user, department_id, level, semester_id, round))
+    if student_ids:  # تصدير المحدد/المفلتر فقط من الصفحة
+        ids = set(student_ids.split(","))
+        d = {**d, "rows": [r for r in d["rows"] if r["student_db_id"] in ids]}
     dep = await db.departments.find_one({"_id": ObjectId(department_id)}, {"name": 1, "faculty_id": 1}) if ObjectId.is_valid(department_id) else None
     fac = await db.faculties.find_one({"_id": ObjectId(dep["faculty_id"])}, {"name": 1}) if dep and ObjectId.is_valid(str(dep.get("faculty_id") or "")) else None
     sem = await db.semesters.find_one({"_id": ObjectId(semester_id)}, {"name": 1, "academic_year": 1}) if ObjectId.is_valid(semester_id) else None
@@ -1156,6 +1159,12 @@ async def level_sheet_export(department_id: str, level: int, semester_id: str, f
         return StreamingResponse(X.to_pdf(d, title, sub), media_type="application/pdf", headers={"Content-Disposition": f"attachment; filename=rc_level_{round}_round.pdf"})
     return StreamingResponse(X.to_xlsx(d, title, sub), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                              headers={"Content-Disposition": f"attachment; filename=rc_level_{round}_round.xlsx"})
+
+
+@router.post("/rc/level-sheet/export")
+async def level_sheet_export_selected(data: dict = Body(...), current_user: dict = Depends(get_current_user)):
+    return await level_sheet_export(str(data.get("department_id") or ""), int(data.get("level") or 0), str(data.get("semester_id") or ""), data.get("fmt") or "xlsx",
+                                    data.get("round") or "first", ",".join(data.get("student_ids") or []), current_user)
 
 
 @router.get("/rc/prev-totals/template")
