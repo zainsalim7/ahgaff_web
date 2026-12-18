@@ -40,6 +40,12 @@ const ItemCard = ({ it, i, n, ro, s, set, move, del, setS }: { it: Item; i: numb
       </View>}
     </View>
     {!!it.carried_from && <Badge text={`مرحَّل من الجلسة ${it.carried_from.number} (${it.carried_from.date})`} color="#b45309" />}
+    {!!it.referred_from && (
+      <View style={{ backgroundColor: '#f5f3ff', borderRadius: 10, padding: 10, gap: 4 }} testID={`item-referred-from-${i}`}>
+        <Text style={{ fontSize: 12.5, fontWeight: '800', color: '#6d28d9', textAlign: 'right' }}>مُحال من {it.referred_from.council_name} — الجلسة {it.referred_from.number} بتاريخ {it.referred_from.date}</Text>
+        <Text style={{ fontSize: 13, color: '#334155', textAlign: 'right', lineHeight: 21 }}>{it.referred_from.text}</Text>
+        {!!it.referred_from.note && <Text style={mt.sub}>ملاحظة: {it.referred_from.note}</Text>}
+      </View>)}
     {it.kind === 'ratify' && (
       <View style={{ gap: 8, backgroundColor: '#f0fdfa', borderRadius: 10, padding: 10 }}>
         <Text style={mt.lbl}>نتيجة التصديق على محضر الجلسة السابقة{s.prev ? ` رقم (${s.prev.number})` : ''}:</Text>

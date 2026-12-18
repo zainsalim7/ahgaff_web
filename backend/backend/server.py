@@ -20122,6 +20122,8 @@ from routes.meetings import router as meetings_router
 from routes.meeting_sessions import router as meeting_sessions_router
 app.include_router(meetings_router, prefix="/api")
 app.include_router(meeting_sessions_router, prefix="/api")
+from routes.meeting_followup import router as meeting_followup_router
+app.include_router(meeting_followup_router, prefix="/api")
 app.include_router(global_search_router, prefix="/api")
 app.include_router(alumni_router, prefix="/api")
 app.include_router(entity_details_router, prefix="/api")

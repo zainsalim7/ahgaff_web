@@ -1,0 +1,248 @@
+"""🏛️ متابعة المجالس: سجل القرارات وحالة التنفيذ · مستخرج القرار · الإحالة لمجلس أعلى · دعوة الأعضاء"""
+import uuid
+from datetime import datetime, timezone
+
+from bson import ObjectId
+from fastapi import APIRouter, Body, Depends, HTTPException
+from fastapi.responses import Response
+
+from .deps import get_current_user, get_db, log_activity
+from .meetings import EDIT_ROLES, TYPES, load, my_role, now, oid
+from .meeting_sessions import EDITABLE, OUTCOMES, _item, ctx
+
+router = APIRouter(prefix="/meetings", tags=["اجتماعات ومجالس الجامعة"])
+
+EXEC = {"pending": "لم يبدأ", "in_progress": "جارٍ التنفيذ", "done": "نُفّذ", "blocked": "تعذّر التنفيذ"}
+REF = {"pending": "بانتظار الإدراج", "added": "أُدرج في جدول أعمال", "declined": "اعتُذر عن إدراجه"}
+
+
+async def invite_members(db, s: dict, c: dict):
+    """إشعار أعضاء المجلس المرتبطين بحساب بموعد الجلسة وجدول أعمالها"""
+    from .hr_common import notify_users
+    agenda = "\n".join(f"{i['order']}. {i['title']}" for i in s.get("items") or [])
+    where = (f" — {s['place']}" if s.get("place") else "") + (" (عن بُعد)" if s.get("remote") else "")
+    msg = f"الجلسة رقم ({s['number']}) بتاريخ {s['date']}" + (f" الساعة {s['start_time']}" if s.get("start_time") else "") + where + (f"\nجدول الأعمال:\n{agenda}" if agenda else "")
+    ids = [m["user_id"] for m in c.get("members") or [] if m.get("active", True) and m.get("user_id")]
+    await notify_users(db, ids, f"دعوة لاجتماع {c['name']}", msg[:1500], "council",
+                       {"data": {"route": f"/meetings?council={s['council_id']}&session={s['_id']}", "session_id": str(s["_id"])}})
+    await db.council_sessions.update_one({"_id": s["_id"]}, {"$set": {"invited_at": now().isoformat(), "invited_count": len(set(ids))}})
+    return len(set(ids))
+
+
+@router.post("/sessions/{session_id}/invite")
+async def resend_invite(session_id: str, current_user: dict = Depends(get_current_user)):
+    db = get_db()
+    s, c, _ = await ctx(db, session_id, current_user, edit=True)
+    if s["status"] != "invited":
+        raise HTTPException(status_code=400, detail="تُرسل الدعوة والجلسة في حالة «وُجّهت الدعوة»")
+    n = await invite_members(db, s, c)
+    return {"message": f"أُرسلت الدعوة إلى {n} عضو مرتبط بحساب", "count": n}
+
+
+def _find(s: dict, item_id: str) -> dict:
+    it = next((i for i in s.get("items") or [] if i["id"] == item_id and i.get("decision")), None)
+    if not it:
+        raise HTTPException(status_code=404, detail="القرار غير موجود")
+    return it
+
+
+def _dec(s: dict, i: dict, today: str) -> dict:
+    ex = i.get("execution") or {}
+    st = ex.get("status") or "pending"
+    return {"session_id": str(s["_id"]), "session_number": s["number"], "session_date": s["date"], "year": s["year"], "item_id": i["id"], "decision_no": i.get("decision_no") or "",
+            "title": i["title"], "decision": i["decision"], "outcome": i.get("outcome") or "", "outcome_ar": OUTCOMES.get(i.get("outcome") or "", ""), "assignee": i.get("assignee") or "",
+            "due_date": i.get("due_date") or "", "exec_status": st, "exec_status_ar": EXEC[st], "exec_note": ex.get("note") or "", "exec_by": ex.get("by") or "", "exec_at": ex.get("at") or "",
+            "overdue": bool(i.get("due_date")) and i["due_date"] < today and st not in ("done",), "referral": i.get("referral")}
+
+
+@router.get("/councils/{council_id}/decisions")
+async def decisions(council_id: str, q: str = "", status: str = "", year: str = "", current_user: dict = Depends(get_current_user)):
+    """سجل قرارات المجلس من محاضره المعتمدة — لأعضائه فقط"""
+    db = get_db()
+    c = await load(db, council_id)
+    role = my_role(c, current_user)
+    if not role:
+        raise HTTPException(status_code=403, detail="هذا المجلس مغلق على أعضائه")
+    today, out, years = datetime.now(timezone.utc).strftime("%Y-%m-%d"), [], set()
+    async for s in db.council_sessions.find({"council_id": council_id, "deleted_at": None, "status": "approved"}).sort([("date", -1), ("number", -1)]):
+        years.add(s["year"])
+        if year and s["year"] != year:
+            continue
+        out += [_dec(s, i, today) for i in s.get("items") or [] if i.get("decision") and i.get("kind") != "ratify"]
+    stats = {k: sum(1 for d in out if d["exec_status"] == k) for k in EXEC}
+    stats.update({"total": len(out), "overdue": sum(1 for d in out if d["overdue"])})
+    qq = q.strip()
+    if qq:
+        out = [d for d in out if any(qq in str(d[k]) for k in ("title", "decision", "assignee", "decision_no"))]
+    if status == "overdue":
+        out = [d for d in out if d["overdue"]]
+    elif status in EXEC:
+        out = [d for d in out if d["exec_status"] == status]
+    return {"items": out, "stats": stats, "years": sorted(years, reverse=True), "can_edit": role in EDIT_ROLES, "exec": EXEC}
+
+
+@router.put("/sessions/{session_id}/items/{item_id}/execution")
+async def set_execution(session_id: str, item_id: str, data: dict = Body(...), current_user: dict = Depends(get_current_user)):
+    """حالة تنفيذ القرار — متابعة لا تغيّر نص المحضر المعتمد"""
+    db = get_db()
+    s, c, _ = await ctx(db, session_id, current_user, edit=True)
+    if s["status"] != "approved":
+        raise HTTPException(status_code=400, detail="تُتابَع قرارات المحاضر المعتمدة فقط")
+    _find(s, item_id)
+    if data.get("status") not in EXEC:
+        raise HTTPException(status_code=400, detail="حالة التنفيذ غير معروفة")
+    ex = {"status": data["status"], "note": str(data.get("note") or "").strip()[:1000], "by": current_user.get("full_name", ""), "at": now().isoformat()}
+    await db.council_sessions.update_one({"_id": s["_id"], "items.id": item_id}, {"$set": {"items.$.execution": ex}})
+    await log_activity(current_user, "council_decision_execution", "council_sessions", session_id, f"{c['name']} — قرار {item_id}: {EXEC[ex['status']]}")
+    return {"message": "تم تحديث حالة التنفيذ", **ex}
+
+
+@router.get("/sessions/{session_id}/items/{item_id}/extract")
+async def decision_extract(session_id: str, item_id: str, current_user: dict = Depends(get_current_user)):
+    from services.meeting_pdf import extract_pdf, letterhead_for
+    db = get_db()
+    s, c, _ = await ctx(db, session_id, current_user)
+    if s["status"] != "approved":
+        raise HTTPException(status_code=400, detail="يُستخرج القرار من محضر معتمد")
+    pdf = extract_pdf(s, c, _find(s, item_id), await letterhead_for(db, c))
+    return Response(pdf, media_type="application/pdf", headers={"Content-Disposition": "attachment; filename=decision_extract.pdf"})
+
+
+async def _targets(db, c: dict) -> list:
+    """المجالس الأعلى: مجلس الجهة نفسها (للجان) ثم الكلية ثم مستوى الجامعة — أسماء فقط"""
+    owners = []
+    if c["type"] == "committee":
+        owners.append((c["owner_type"], c.get("owner_id") or ""))
+    if c["owner_type"] == "department" and ObjectId.is_valid(c.get("owner_id") or ""):
+        dep = await db.departments.find_one({"_id": ObjectId(c["owner_id"])}, {"faculty_id": 1})
+        if dep and dep.get("faculty_id"):
+            owners.append(("faculty", str(dep["faculty_id"])))
+    owners.append(("university", ""))
+    out = []
+    if c["type"] == "trustees":
+        return out
+    for t, i in owners:
+        async for x in db.councils.find({"owner_type": t, "owner_id": i, "deleted_at": None, "is_active": {"$ne": False}, "_id": {"$ne": c["_id"]}}):
+            if c["type"] != "university" or x["type"] == "trustees":
+                out.append({"id": str(x["_id"]), "name": x["name"], "type_ar": TYPES[x["type"]]})
+    return out
+
+
+@router.get("/councils/{council_id}/referral-targets")
+async def referral_targets(council_id: str, current_user: dict = Depends(get_current_user)):
+    db = get_db()
+    c = await load(db, council_id)
+    if my_role(c, current_user) not in EDIT_ROLES:
+        raise HTTPException(status_code=403, detail="غير مصرح")
+    return {"items": await _targets(db, c)}
+
+
+@router.post("/sessions/{session_id}/items/{item_id}/refer")
+async def refer(session_id: str, item_id: str, data: dict = Body(...), current_user: dict = Depends(get_current_user)):
+    """إحالة قرار/توصية إلى مجلس أعلى: يصله عنوان البند ونص القرار ومرفقاته فقط، لا المحضر"""
+    db = get_db()
+    s, c, _ = await ctx(db, session_id, current_user, edit=True)
+    if s["status"] != "approved":
+        raise HTTPException(status_code=400, detail="تُحال قرارات المحاضر المعتمدة فقط")
+    it = _find(s, item_id)
+    if (it.get("referral") or {}).get("status") in ("pending", "added"):
+        raise HTTPException(status_code=400, detail="سبق إحالة هذا القرار")
+    target = next((t for t in await _targets(db, c) if t["id"] == data.get("council_id")), None)
+    if not target:
+        raise HTTPException(status_code=400, detail="اختر مجلساً أعلى من القائمة")
+    doc = {"from_council_id": s["council_id"], "from_council_name": c["name"], "from_session_id": session_id, "from_item_id": item_id,
+           "from": {"number": s["number"], "date": s["date"], "year": s["year"], "decision_no": it.get("decision_no") or ""},
+           "to_council_id": target["id"], "to_council_name": target["name"], "title": it["title"], "text": it["decision"], "note": str(data.get("note") or "").strip()[:1000],
+           "attachments": [a for a in s.get("attachments") or [] if a.get("item_id") == item_id], "status": "pending", "created_at": now(), "by": current_user.get("full_name", "")}
+    res = await db.council_referrals.insert_one(doc)
+    ref = {"id": str(res.inserted_id), "to_council_name": target["name"], "status": "pending", "status_ar": REF["pending"], "at": now().isoformat()}
+    await db.council_sessions.update_one({"_id": s["_id"], "items.id": item_id}, {"$set": {"items.$.referral": ref}})
+    tc = await load(db, target["id"])
+    from .hr_common import notify_users
+    await notify_users(db, [m["user_id"] for m in tc.get("members") or [] if m.get("active", True) and m.get("user_id") and m["role"] in EDIT_ROLES],
+                       f"إحالة واردة إلى {tc['name']}", f"من {c['name']}: {it['title']}", "council", {"data": {"route": f"/meetings?council={target['id']}"}})
+    await log_activity(current_user, "council_refer", "council_referrals", ref["id"], f"{c['name']} → {target['name']}: {it['title']}")
+    return {"message": f"أُحيل إلى {target['name']}", "referral": ref}
+
+
+def _ref(r: dict) -> dict:
+    return {"id": str(r["_id"]), "from_council_name": r["from_council_name"], "from": r["from"], "title": r["title"], "text": r["text"], "note": r.get("note") or "",
+            "attachments": [{"id": a["id"], "name": a["name"]} for a in r.get("attachments") or []], "status": r["status"], "status_ar": REF[r["status"]],
+            "by": r.get("by") or "", "created_at": r["created_at"].isoformat() if hasattr(r["created_at"], "isoformat") else r["created_at"], "result": r.get("result")}
+
+
+async def _incoming(db, referral_id: str, user: dict, edit: bool = True):
+    r = await db.council_referrals.find_one({"_id": oid(referral_id, "الإحالة")})
+    if not r:
+        raise HTTPException(status_code=404, detail="الإحالة غير موجودة")
+    c = await load(db, r["to_council_id"])
+    role = my_role(c, user)
+    if not role or (edit and role not in EDIT_ROLES):
+        raise HTTPException(status_code=403, detail="هذا المجلس مغلق على أعضائه")
+    return r, c
+
+
+@router.get("/councils/{council_id}/referrals")
+async def incoming(council_id: str, current_user: dict = Depends(get_current_user)):
+    db = get_db()
+    c = await load(db, council_id)
+    role = my_role(c, current_user)
+    if not role:
+        raise HTTPException(status_code=403, detail="هذا المجلس مغلق على أعضائه")
+    items = [_ref(r) async for r in db.council_referrals.find({"to_council_id": council_id}).sort("created_at", -1)]
+    open_sessions = [{"id": str(s["_id"]), "name": f"الجلسة {s['number']} — {s['date']}"} async for s in
+                     db.council_sessions.find({"council_id": council_id, "deleted_at": None, "status": {"$in": list(EDITABLE)}}).sort("date", -1)] if role in EDIT_ROLES else []
+    return {"items": items, "pending": sum(1 for i in items if i["status"] == "pending"), "sessions": open_sessions, "can_edit": role in EDIT_ROLES}
+
+
+async def _close(db, r: dict, status: str, result: dict):
+    await db.council_referrals.update_one({"_id": r["_id"]}, {"$set": {"status": status, "result": result}})
+    await db.council_sessions.update_one({"_id": oid(r["from_session_id"]), "items.id": r["from_item_id"]},
+                                         {"$set": {"items.$.referral.status": status, "items.$.referral.status_ar": REF[status], "items.$.referral.result": result}})
+
+
+@router.post("/referrals/{referral_id}/add")
+async def add_to_agenda(referral_id: str, data: dict = Body(...), current_user: dict = Depends(get_current_user)):
+    db = get_db()
+    r, c = await _incoming(db, referral_id, current_user)
+    if r["status"] != "pending":
+        raise HTTPException(status_code=400, detail="عولجت هذه الإحالة من قبل")
+    s = await db.council_sessions.find_one({"_id": oid(data.get("session_id"), "الجلسة"), "council_id": r["to_council_id"], "deleted_at": None})
+    if not s or s["status"] not in EDITABLE:
+        raise HTTPException(status_code=400, detail="اختر جلسة غير مقفلة من هذا المجلس")
+    items = list(s.get("items") or [])
+    new = _item({"kind": "normal", "title": r["title"], "presenter": r["from_council_name"],
+                 "referred_from": {"referral_id": referral_id, "council_name": r["from_council_name"], **r["from"], "text": r["text"], "note": r.get("note") or ""}}, 0)
+    at = next((n for n, i in enumerate(items) if i["kind"] == "aob"), len(items))
+    items.insert(at, new)
+    items = [{**i, "order": n} for n, i in enumerate(items, 1)]
+    atts = [{**a, "id": uuid.uuid4().hex, "item_id": new["id"]} for a in r.get("attachments") or []]
+    await db.council_sessions.update_one({"_id": s["_id"]}, {"$set": {"items": items}, "$push": {"attachments": {"$each": atts}}})
+    await _close(db, r, "added", {"session_number": s["number"], "session_date": s["date"], "by": current_user.get("full_name", "")})
+    await log_activity(current_user, "council_referral_add", "council_referrals", referral_id, f"{c['name']} — جلسة {s['number']}")
+    return {"message": f"أُدرج بنداً في الجلسة {s['number']}", "session_id": str(s["_id"])}
+
+
+@router.post("/referrals/{referral_id}/decline")
+async def decline(referral_id: str, data: dict = Body(...), current_user: dict = Depends(get_current_user)):
+    db = get_db()
+    r, c = await _incoming(db, referral_id, current_user)
+    if r["status"] != "pending":
+        raise HTTPException(status_code=400, detail="عولجت هذه الإحالة من قبل")
+    reason = str(data.get("reason") or "").strip()[:500]
+    if len(reason) < 3:
+        raise HTTPException(status_code=400, detail="اكتب سبب الاعتذار")
+    await _close(db, r, "declined", {"reason": reason, "by": current_user.get("full_name", "")})
+    await log_activity(current_user, "council_referral_decline", "council_referrals", referral_id, f"{c['name']}: {reason}")
+    return {"message": "تم الاعتذار عن إدراج الإحالة"}
+
+
+@router.get("/referrals/{referral_id}/files/{file_id}")
+async def referral_file(referral_id: str, file_id: str, current_user: dict = Depends(get_current_user)):
+    from services.storage_service import get_object
+    r, _ = await _incoming(get_db(), referral_id, current_user, edit=False)
+    f = next((a for a in r.get("attachments") or [] if a["id"] == file_id), None)
+    if not f:
+        raise HTTPException(status_code=404, detail="الملف غير موجود")
+    raw, ct = get_object(f["path"])
+    return Response(raw, media_type=f.get("content_type") or ct)

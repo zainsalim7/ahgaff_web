@@ -6,6 +6,7 @@ import { ModalShell } from '../results/resultsUi';
 import { Btn, Msg, Badge, rc } from '../rc/rcUi';
 import { Council, Session, Field, Chips, ROLE_AR, ST_COLOR, errText, mt } from './mtUi';
 import { CouncilForm } from './CouncilForm';
+import { DecisionsRegister, IncomingReferrals } from './CouncilFollowup';
 
 const NewSession = ({ council, onClose, onDone }: { council: Council; onClose: () => void; onDone: (s: Session) => void }) => {
   const [f, setF] = useState({ date: new Date().toISOString().slice(0, 10), start_time: '', place: '', kind: 'regular', remote: false, title: '' });
@@ -30,6 +31,9 @@ const NewSession = ({ council, onClose, onDone }: { council: Council; onClose: (
 export const CouncilView = ({ council, onBack, onOpen, onChanged }: { council: Council; onBack: () => void; onOpen: (id: string) => void; onChanged: (c: Council) => void }) => {
   const [list, setList] = useState<{ items: Session[]; can_create: boolean } | null>(null);
   const [err, setErr] = useState(''); const [modal, setModal] = useState<'' | 'new' | 'edit'>('');
+  const [tab, setTab] = useState('sessions'); const [refs, setRefs] = useState(0);
+  const loadRefs = useCallback(() => { if (council.my_role) api.get(`/meetings/councils/${council.id}/referrals`).then((r) => setRefs(r.data.pending)).catch(() => {}); }, [council.id, council.my_role]);
+  useEffect(() => { loadRefs(); }, [loadRefs]);
   const load = useCallback(async () => {
     if (!council.my_role) { setList({ items: [], can_create: false }); return; }
     try { setList((await api.get(`/meetings/councils/${council.id}/sessions`)).data); } catch (e) { setErr(errText(e, 'تعذر جلب الجلسات')); }
@@ -61,7 +65,15 @@ export const CouncilView = ({ council, onBack, onOpen, onChanged }: { council: C
           <Ionicons name="lock-closed" size={18} color="#6d28d9" />
           <Text style={{ flex: 1, textAlign: 'right', color: '#4c1d95', fontSize: 13, fontWeight: '700' }}>هذا المجلس مغلق على أعضائه. لك تعريفه وإدارة عضويته، أما جلساته ومحاضره وقراراته فلا يطّلع عليها إلا عضو مرتبط بحساب.</Text>
         </View>
-      ) : !list ? <ActivityIndicator style={{ marginTop: 20 }} /> : (
+      ) : <View style={{ flexDirection: 'row-reverse', gap: 6, flexWrap: 'wrap', marginBottom: 12 }}>
+        {([['sessions', 'الجلسات والمحاضر', 'calendar-outline'], ['decisions', 'سجل القرارات', 'list-circle-outline'], ['referrals', `الإحالات الواردة${refs ? ` (${refs})` : ''}`, 'arrow-up-circle-outline']] as [string, string, any][]).map(([k, label, icon]) => (
+          <TouchableOpacity key={k} onPress={() => setTab(k)} testID={`council-tab-${k}`} style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 6, paddingVertical: 9, paddingHorizontal: 14, borderRadius: 10, backgroundColor: tab === k ? '#1a2540' : '#fff', borderWidth: 1, borderColor: tab === k ? '#1a2540' : k === 'referrals' && refs ? '#ef6c00' : '#e3e7ee' }}>
+            <Ionicons name={icon} size={15} color={tab === k ? '#fff' : '#1a2540'} /><Text style={{ fontSize: 13, fontWeight: '800', color: tab === k ? '#fff' : '#1a2540' }}>{label}</Text>
+          </TouchableOpacity>))}
+      </View>}
+      {!council.my_role ? null : tab === 'decisions' ? <DecisionsRegister councilId={council.id} councilName={council.name} onOpenSession={onOpen} />
+        : tab === 'referrals' ? <IncomingReferrals councilId={council.id} onChanged={() => { loadRefs(); load(); }} />
+        : !list ? <ActivityIndicator style={{ marginTop: 20 }} /> : (
         <View style={rc.card} testID="sessions-list">
           <View style={[rc.tr, { backgroundColor: '#f8fafc' }]}>
             <Text style={[rc.th, { width: 90 }]}>الجلسة</Text><Text style={[rc.th, { width: 100 }]}>التاريخ</Text><Text style={[rc.th, { flex: 1 }]}>النوع والمكان</Text>

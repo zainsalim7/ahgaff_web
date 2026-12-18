@@ -91,6 +91,9 @@ def minutes_pdf(s: dict, c: dict, q: dict, lh: dict) -> bytes:
             blk = [P(f"البند ({i['order']}): {i['title']}", "h")]
             if i.get("carried_from"):
                 blk.append(P(f"مرحَّل من الجلسة رقم ({i['carried_from']['number']}) بتاريخ {i['carried_from']['date']}.", "s"))
+            if i.get("referred_from"):
+                rf = i["referred_from"]
+                blk.append(P(f"مُحال من {rf['council_name']} (الجلسة رقم {rf['number']} بتاريخ {rf['date']}) ونصّه:\n{rf.get('text', '')}", "s"))
             if i["kind"] == "ratify" and rat.get("status"):
                 blk.append(P("صادق المجلس على محضر الجلسة السابقة كما هو." if rat["status"] == "as_is" else f"صادق المجلس على محضر الجلسة السابقة مع التعديلات الآتية:\n{rat.get('amendments', '')}"))
             if i.get("discussion"):
@@ -141,3 +144,35 @@ def minutes_pdf(s: dict, c: dict, q: dict, lh: dict) -> bytes:
         return out
 
     return _doc(story, f"محضر {c['name']} — جلسة {s['number']}", lh)
+
+
+def extract_pdf(s: dict, c: dict, i: dict, lh: dict) -> bytes:
+    """مستخرج قرار منفرد من محضر معتمد — يُرسل للجهة المكلّفة بالتنفيذ"""
+    from reportlab.lib import colors
+    from reportlab.platypus import Spacer, Table, TableStyle
+    S = _styles()
+
+    def story(W):
+        P = lambda x, k="p": _para(x, S[k], W)
+        out = [P("مستخرج قرار", "t"), P(f"{c['name']} — الجلسة {KINDS.get(s['kind'], '')} رقم ({s['number']}) للعام الجامعي {s['year']} المنعقدة بتاريخ {s['date']}", "c"), Spacer(1, 10)]
+        if i.get("assignee"):
+            out += [P(f"إلى: {i['assignee']}", "h"), Spacer(1, 4)]
+        out += [P(f"الموضوع: {i['title']}", "h"), Spacer(1, 4),
+                P(f"اطّلع {c['name']} في جلسته المشار إليها على البند رقم ({i['order']}) من جدول الأعمال، وبعد المداولة قرر الآتي:"), Spacer(1, 6)]
+        box = Table([[[_para(f"القرار رقم ({i.get('decision_no') or '—'}) لسنة {s['year']}", S["h"], W - 16), _para(i["decision"], S["p"], W - 16)]]], colWidths=[W])
+        box.setStyle(TableStyle([("BOX", (0, 0), (-1, -1), 0.8, colors.HexColor("#1a3a6b")), ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#eef2f8")),
+                                 ("TOPPADDING", (0, 0), (-1, -1), 6), ("BOTTOMPADDING", (0, 0), (-1, -1), 8)]))
+        out += [box, Spacer(1, 6)]
+        v = _vote(i.get("vote") or {})
+        if v:
+            out.append(P(v, "p"))
+        if i.get("due_date"):
+            out.append(P(f"موعد التنفيذ: {i['due_date']}"))
+        out += [Spacer(1, 6), P("للتكرم بالاطلاع واتخاذ ما يلزم لتنفيذ القرار، وإفادة أمانة سر المجلس بما تم."), Spacer(1, 26)]
+        cw = W / 2
+        t = Table([[[_para("رئيس المجلس", S["c"], cw), Spacer(1, 30), _para(s.get("chair_name") or "", S["c"], cw)],
+                    [_para("أمين السر", S["c"], cw), Spacer(1, 30), _para(s.get("secretary_name") or "", S["c"], cw)]]], colWidths=[cw, cw])
+        out.append(t)
+        return out
+
+    return _doc(story, f"مستخرج قرار — {c['name']}", lh)

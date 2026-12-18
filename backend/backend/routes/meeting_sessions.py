@@ -69,7 +69,7 @@ def ser(s: dict, c: dict, role: str, full: bool = True) -> dict:
             "prev": s.get("prev"), "ratification": s.get("ratification") or {"status": "", "amendments": ""},
             "attachments": [{k: a.get(k) for k in ("id", "name", "item_id", "size")} for a in s.get("attachments") or []],
             "signed_copy": {k: s["signed_copy"].get(k) for k in ("id", "name", "at", "by")} if s.get("signed_copy") else None, "signatures": sig,
-            "approved_at": s.get("approved_at"), "approved_by": s.get("approved_by") or "", "can_sign": s["status"] == "pending_sign" and role in ("chair", "secretary"),
+            "invited_at": s.get("invited_at"), "invited_count": s.get("invited_count", 0), "approved_at": s.get("approved_at"), "approved_by": s.get("approved_by") or "", "can_sign": s["status"] == "pending_sign" and role in ("chair", "secretary"),
             "can_approve": s["status"] == "pending_sign" and role in ("chair", "secretary"), "can_unapprove": s["status"] == "approved" and role == "chair" and not s.get("ratified"),
             "transitions": [{"to": t, "label": STATUS[t]} for t in NEXT.get(s["status"], ())] if role in EDIT_ROLES else []}
 
@@ -89,6 +89,7 @@ def _item(i: dict, order: int) -> dict:
             "title": _s(i.get("title"), 300), "presenter": _s(i.get("presenter"), 150), "discussion": _s(i.get("discussion"), 20000), "decision": _s(i.get("decision"), 8000),
             "outcome": i.get("outcome") if i.get("outcome") in OUTCOMES else "", "assignee": _s(i.get("assignee"), 200), "due_date": _s(i.get("due_date"), 10),
             "referred_to": _s(i.get("referred_to"), 200), "carried_from": i.get("carried_from") or None, "decision_no": i.get("decision_no") or "",
+            "referred_from": i.get("referred_from") or None, "execution": i.get("execution") or None, "referral": i.get("referral") or None,
             "vote": {"mode": mode, "yes": num(v.get("yes")), "no": num(v.get("no")), "abstain": num(v.get("abstain")),
                      "reservations": [{"name": _s(r.get("name"), 120), "text": _s(r.get("text"), 1000)} for r in v.get("reservations") or [] if _s(r.get("name")) or _s(r.get("text"))]}}
 
@@ -231,6 +232,9 @@ async def set_status(session_id: str, data: dict = Body(...), current_user: dict
     if s["status"] == "pending_sign":  # العودة للتحرير تُسقط الأرقام والتواقيع لأن النص قد يتغير
         upd.update({"items": [{**i, "decision_no": ""} for i in s.get("items") or []], "signatures": {}, "signed_copy": None})
     await db.council_sessions.update_one({"_id": s["_id"]}, {"$set": upd})
+    if to == "invited" and s["status"] == "draft":
+        from .meeting_followup import invite_members
+        upd.update({"invited_count": await invite_members(db, s, c), "invited_at": now().isoformat()})
     await log_activity(current_user, "council_session_status", "council_sessions", session_id, f"{c['name']} — جلسة {s['number']}: {STATUS[to]}")
     return ser({**s, **upd}, c, role)
 

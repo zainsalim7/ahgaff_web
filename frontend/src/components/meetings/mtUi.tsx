@@ -9,7 +9,7 @@ export type Council = {
 export type Vote = { mode: string; yes: number; no: number; abstain: number; reservations: { name: string; text: string }[] };
 export type Item = {
   id?: string; order?: number; kind: string; title: string; presenter: string; discussion: string; decision: string; outcome: string; assignee: string; due_date: string;
-  referred_to: string; decision_no?: string; carried_from?: { number: number; date: string } | null; vote: Vote;
+  referred_to: string; decision_no?: string; referred_from?: { council_name: string; number: number; date: string; text: string; note?: string } | null; carried_from?: { number: number; date: string } | null; vote: Vote;
 };
 export type Att = { member_id: string; name: string; title: string; role: string; role_ar: string; status: string; delegate_name: string; note: string };
 export type Session = {
@@ -18,7 +18,7 @@ export type Session = {
   items_count: number; decisions_count: number; can_edit: boolean; my_role: string; chair_name: string; secretary_name: string; attendance: Att[]; guests: { name: string; title: string }[];
   items: Item[]; general_decisions: string; prev: { number: number; date: string } | null; ratification: { status: string; amendments: string };
   attachments: { id: string; name: string; item_id: string; size: number }[]; signed_copy: { id: string; name: string; at: string; by: string } | null;
-  signatures: Record<string, { name: string; at: string; has_image: boolean }>; approved_at: string | null; approved_by: string; can_sign: boolean; can_approve: boolean;
+  signatures: Record<string, { name: string; at: string; has_image: boolean }>; approved_at: string | null; approved_by: string; invited_at?: string | null; invited_count?: number; can_sign: boolean; can_approve: boolean;
   can_unapprove: boolean; transitions: { to: string; label: string }[];
 };
 

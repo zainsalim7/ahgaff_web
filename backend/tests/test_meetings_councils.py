@@ -32,6 +32,8 @@ def env():
     yield st
     ids = [str(c["_id"]) for c in db.councils.find({"name": {"$regex": "^TEST_"}})]
     db.council_sessions.delete_many({"council_id": {"$in": ids}})
+    db.council_referrals.delete_many({"from_council_id": {"$in": ids}})
+    db.notifications.delete_many({"type": "council", "user_id": {"$in": [st["chair"], st["out"], st["admin"]]}})
     db.councils.delete_many({"name": {"$regex": "^TEST_"}})
     for u in (st["chair"], st["out"]):
         requests.delete(f"{API}/users/{u}", headers=h, timeout=30)
@@ -113,3 +115,69 @@ def test_full_flow(env):
     assert requests.post(f"{M}/sessions/{sid2}/unapprove", headers=hc, json={"reason": "خطأ في النص"}, timeout=30).status_code == 200
     assert requests.get(f"{M}/sessions/{sid}", headers=h, timeout=30).json()["ratified"] is None
     assert requests.delete(f"{M}/councils/{cid}", headers=h, timeout=30).status_code == 400  # has documented sessions
+
+
+def _approved_session(h, cid, date, items):
+    s = requests.post(f"{M}/councils/{cid}/sessions", headers=h, json={"date": date}, timeout=30).json()
+    keep = [i for i in s["items"] if i["kind"] != "normal"]
+    body = {**s, "items": [*[i for i in keep if i["kind"] == "ratify"], *items, *[i for i in keep if i["kind"] == "aob"]], "ratification": {"status": "as_is"}}
+    assert requests.put(f"{M}/sessions/{s['id']}", headers=h, json=body, timeout=30).status_code == 200
+    for to in ("invited", "held", "pending_sign"):
+        assert requests.post(f"{M}/sessions/{s['id']}/status", headers=h, json={"to": to, "force": True}, timeout=30).status_code == 200
+    assert requests.post(f"{M}/sessions/{s['id']}/signed-copy", headers=h, files={"file": ("s.pdf", b"%PDF-1.4 x", "application/pdf")}, timeout=60).status_code == 200
+    assert requests.post(f"{M}/sessions/{s['id']}/approve", headers=h, timeout=30).status_code == 200
+    return requests.get(f"{M}/sessions/{s['id']}", headers=h, timeout=30).json()
+
+
+def test_followup_register_extract_referral_invite(env):
+    h, hc, ho = env["h"], env["hc"], env["ho"]
+    mk = lambda name, t, **k: requests.post(f"{M}/councils", headers=h, timeout=30, json={"name": name, "type": t, "members": [
+        {"name": "أمين", "role": "secretary", "user_id": env["admin"]}, *k.pop("extra", [])], **k})
+    low = mk("TEST_لجنة فرعية", "committee", owner_type="faculty", owner_id=env["fac"], extra=[{"name": "عضو", "role": "member", "user_id": env["chair"]}])
+    assert low.status_code == 200, low.text
+    lid = low.json()["id"]
+    # higher council: only the chair user is a member → admin (secretary of the lower one) must not see inside it
+    high = requests.post(f"{M}/councils", headers=h, timeout=30, json={"name": "TEST_مجلس الجامعة", "type": "committee", "owner_type": "university",
+                                                                      "members": [{"name": "رئيس", "role": "chair", "user_id": env["chair"]}]})
+    assert high.status_code == 200, high.text
+    hid = high.json()["id"]
+
+    db.notifications.delete_many({"type": "council", "user_id": env["chair"]})
+    s = _approved_session(h, lid, "2026-10-10", [{"title": "توصية بالميزانية", "decision": "رفع التوصية", "outcome": "referred", "assignee": "المالية", "due_date": "2020-01-01"},
+                                                 {"title": "بند ثان", "decision": "قرار ثان", "outcome": "approved"}])
+    assert db.notifications.count_documents({"type": "council", "user_id": env["chair"], "title": {"$regex": "دعوة"}}) == 1
+    it = next(i for i in s["items"] if i["title"] == "توصية بالميزانية")
+
+    reg = requests.get(f"{M}/councils/{lid}/decisions", headers=h, timeout=30).json()
+    assert reg["stats"]["total"] == 2 and reg["stats"]["overdue"] == 1 and reg["can_edit"]
+    assert requests.get(f"{M}/councils/{lid}/decisions", headers=ho, timeout=30).status_code == 403
+    assert len(requests.get(f"{M}/councils/{lid}/decisions", headers=h, params={"q": "الميزانية"}, timeout=30).json()["items"]) == 1
+    ex = f"{M}/sessions/{s['id']}/items/{it['id']}"
+    assert requests.put(f"{ex}/execution", headers=hc, json={"status": "done"}, timeout=30).status_code == 403  # plain member
+    assert requests.put(f"{ex}/execution", headers=h, json={"status": "done", "note": "تم"}, timeout=30).status_code == 200
+    reg = requests.get(f"{M}/councils/{lid}/decisions", headers=h, params={"status": "done"}, timeout=30).json()
+    assert len(reg["items"]) == 1 and reg["stats"]["overdue"] == 0
+    pdf = requests.get(f"{ex}/extract", headers=hc, timeout=60)
+    assert pdf.status_code == 200 and pdf.content[:4] == b"%PDF"
+    assert requests.get(f"{ex}/extract", headers=ho, timeout=30).status_code == 403
+
+    t = requests.get(f"{M}/councils/{lid}/referral-targets", headers=h, timeout=30).json()["items"]
+    assert any(x["id"] == hid for x in t)
+    assert requests.post(f"{ex}/refer", headers=h, json={"council_id": lid}, timeout=30).status_code == 400
+    r = requests.post(f"{ex}/refer", headers=h, json={"council_id": hid}, timeout=30)
+    assert r.status_code == 200, r.text
+    assert requests.post(f"{ex}/refer", headers=h, json={"council_id": hid}, timeout=30).status_code == 400  # already referred
+    # the referring secretary is not a member of the higher council: cannot see its referrals/sessions
+    assert requests.get(f"{M}/councils/{hid}/referrals", headers=h, timeout=30).status_code == 403
+    inc = requests.get(f"{M}/councils/{hid}/referrals", headers=hc, timeout=30).json()
+    assert inc["pending"] == 1 and inc["items"][0]["text"] == "رفع التوصية" and "discussion" not in inc["items"][0]
+    rid = inc["items"][0]["id"]
+    hs = requests.post(f"{M}/councils/{hid}/sessions", headers=hc, json={"date": "2026-10-20"}, timeout=30).json()
+    assert requests.post(f"{M}/referrals/{rid}/add", headers=h, json={"session_id": hs["id"]}, timeout=30).status_code == 403
+    assert requests.post(f"{M}/referrals/{rid}/add", headers=hc, json={"session_id": hs["id"]}, timeout=30).status_code == 200
+    got = requests.get(f"{M}/sessions/{hs['id']}", headers=hc, timeout=30).json()
+    assert got["items"][0]["referred_from"]["council_name"] == "TEST_لجنة فرعية" and got["items"][-1]["kind"] == "aob"
+    # referred_from survives a save
+    assert requests.put(f"{M}/sessions/{hs['id']}", headers=hc, json=got, timeout=30).json()["items"][0]["referred_from"]["text"] == "رفع التوصية"
+    back = requests.get(f"{M}/councils/{lid}/decisions", headers=h, params={"q": "الميزانية"}, timeout=30).json()["items"][0]
+    assert back["referral"]["status"] == "added" and back["referral"]["result"]["session_number"] == 1
