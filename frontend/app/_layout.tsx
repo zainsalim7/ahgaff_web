@@ -98,6 +98,11 @@ export default function RootLayout() {
   const [menuVisible, setMenuVisible] = useState(false);
   const [searchVisible, setSearchVisible] = useState(false);
   const pathname = usePathname();
+  // 🏛️ المدرس على الويب (رئيس/أمين سر مجلس) محصور في صفحة المجالس وكلمة المرور
+  const webTeacher = Platform.OS === 'web' && useAuthStore((state) => state.user?.role) === 'teacher';
+  useEffect(() => {
+    if (webTeacher && isAuthenticated && !['/meetings', '/login', '/change-password'].some((x) => pathname.startsWith(x))) router.replace('/meetings' as any);
+  }, [webTeacher, isAuthenticated, pathname]);
 
   useEffect(() => {
     loadAuth();

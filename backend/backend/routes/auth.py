@@ -145,7 +145,10 @@ async def login(user_data: UserLogin, request: Request):
     
     # نمنع فقط إذا كان الطلب من متصفح ويب وليس من المواقع المسموحة
     is_web_browser = any(b in user_agent for b in ["mozilla", "chrome", "safari", "firefox", "edge", "opera"]) and platform not in ["ios", "android", "mobile"]
-    if user_role in ["teacher", "student"] and is_web_browser and not is_allowed_web:
+    # 🏛️ استثناء: المدرس رئيس/نائب/أمين سر مجلس يدخل الويب لتحرير محاضر مجالسه فقط (الواجهة تحصره في صفحة المجالس)
+    council_editor = user_role == "teacher" and is_web_browser and await db.councils.count_documents({"deleted_at": None, "members": {
+        "$elemMatch": {"user_id": str(user["_id"]), "active": True, "role": {"$in": ["chair", "vice", "secretary"]}}}}) > 0
+    if user_role in ["teacher", "student"] and is_web_browser and not is_allowed_web and not council_editor:
         record_login_attempt(client_ip, False)
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,

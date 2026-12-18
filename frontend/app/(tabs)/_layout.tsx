@@ -113,6 +113,8 @@ export default function TabsLayout() {
 
   // 🔑 تبويب "محاضراتي" — خاص بالمعلم فقط (بيانات شخصية: محاضراته الخاصة كمدرّس)
   const hasMyLecturesAccess = isReady && role === 'teacher';
+  // 🏛️ المدرس على الويب (رئيس/أمين سر مجلس): محصور في صفحة المجالس
+  useEffect(() => { if (isReady && role === 'teacher' && Platform.OS === 'web') appRouter.replace('/meetings' as any); }, [isReady, role]);
 
   // هل المستخدم طالب؟ (لتبويبات الطالب فقط: حضوري، جدولي)
   const isStudent = isReady && role === 'student';

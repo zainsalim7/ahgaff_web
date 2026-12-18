@@ -573,3 +573,5 @@
 - تنبيه: /app/backend مستودع git متداخل قديم — انظر LEARNINGS.md.
 - اختبارات: `backend/tests/test_meetings_councils.py`, `test_meetings_isolation.py` · تقرير: `/app/test_reports/iteration_246.json`.
 - صلاحيتان جديدتان (ديسمبر 2026): `manage_result_blocks` (صفحة الحجب فقط؛ غير المربوط بكلية/قسم = الجامعة كلها في الحجب فقط — `_user_scope` في result_blocks.py) و`manage_university_councils` (تعريف مجالس مستوى الجامعة: الأمناء/الجامعة/لجانها). اختبار: `tests/test_perm_blocks_and_top_councils.py`.
+- دخول المدرس للويب (ديسمبر 2026): مسموح فقط إن كان رئيس/نائب/أمين سر مجلس (`routes/auth.py`)، ومحصور في `/meetings` (حارس في `app/_layout.tsx` + `(tabs)/_layout.tsx` + `login.tsx`). الأعضاء العاديون: تطبيق فقط. المتبقي: شاشة المجالس (اطلاع + توقيع) في `teacher-app`.
+- استثناء مقرر = استثناء كل شُعبه (`excluded_ids` في results_center.py، `_groups` في rc_level_extras.py).

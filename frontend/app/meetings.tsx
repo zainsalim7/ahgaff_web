@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { View, Text, ScrollView, TouchableOpacity, ActivityIndicator } from 'react-native';
+import { View, Text, ScrollView, TouchableOpacity, ActivityIndicator, Platform } from 'react-native';
+import { useAuth } from '../src/contexts/AuthContext';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { router, useLocalSearchParams } from 'expo-router';
@@ -32,6 +33,8 @@ export default function MeetingsPage() {
   const [items, setItems] = useState<Council[] | null>(null);
   const [canManage, setCanManage] = useState(false);
   const [err, setErr] = useState(''); const [form, setForm] = useState(false);
+  const { user, logout } = useAuth();
+  const webTeacher = Platform.OS === 'web' && user?.role === 'teacher';
   const load = useCallback(async () => {
     try { const [a, l] = await Promise.all([api.get('/meetings/access'), api.get('/meetings/councils')]); setCanManage(a.data.can_manage); setItems(l.data.items); }
     catch (e) { setErr(errText(e, 'تعذر جلب المجالس')); setItems([]); }
@@ -51,6 +54,7 @@ export default function MeetingsPage() {
               {!!crumb && <Text style={{ color: '#64748b', fontSize: 13 }}>‹ {crumb}</Text>}
             </View>
           </View>
+          {webTeacher && <Btn icon="log-out-outline" label="تسجيل الخروج" color="#c62828" outline onPress={async () => { await logout(); router.replace('/login' as any); }} testID="meetings-logout" />}
           {!qp.council && !qp.session && canManage && <Btn icon="add-circle-outline" label="مجلس / لجنة جديدة" color="#1a3a6b" onPress={() => setForm(true)} testID="council-new-btn" />}
         </View>
         {!!err && <Text style={{ color: '#c62828', textAlign: 'right', marginBottom: 8 }} testID="meetings-error">{err}</Text>}

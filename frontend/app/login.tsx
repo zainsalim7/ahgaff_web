@@ -105,7 +105,7 @@ export default function LoginScreen() {
         access_token,
       }));
       
-      router.replace('/(tabs)');
+      router.replace(Platform.OS === 'web' && user?.role === 'teacher' ? '/meetings' : '/(tabs)');
     } catch (error: any) {
       // محاولة الدخول أوفلاين
       if (!error.response) {
