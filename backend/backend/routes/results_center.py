@@ -787,12 +787,24 @@ async def delete_decision(course_id: str, student_db_id: str, kind: str, current
 
 
 # ==================== ✅ الاعتماد ← النتائج (مسودة) ====================
+async def excluded_ids(db, department_id: str, level: int, semester_id: str, courses: list = None) -> set:
+    """المقررات المستثناة من النتيجة — استثناء أي شعبة يستثني المقرر كله (كل شُعبه بالاسم نفسه)"""
+    from .rc_level_entry import _norm
+    ex = set(((await db.rc_level_excluded.find_one({"_id": f"{department_id}|{level}|{semester_id}"})) or {}).get("course_ids") or [])
+    if not ex:
+        return ex
+    if courses is None:
+        courses = await db.courses.find({"department_id": department_id, "level": level, "semester_id": semester_id}, {"name": 1}).to_list(500)
+    names = {_norm(c.get("name", "")) for c in courses if str(c["_id"]) in ex}
+    return ex | {str(c["_id"]) for c in courses if _norm(c.get("name", "")) in names}
+
+
 async def _collect(db, user: dict, department_id: str, level: int, semester_id: str, with_excluded: bool = False):
     sc = await _user_scope(db, user)
     if sc is not None and department_id not in sc["deps"]:
         raise HTTPException(status_code=403, detail="هذا القسم خارج نطاقك")
     courses = await db.courses.find({"department_id": department_id, "level": level, "semester_id": semester_id}).sort("name", 1).to_list(200)
-    excl = set(((await db.rc_level_excluded.find_one({"_id": f"{department_id}|{level}|{semester_id}"})) or {}).get("course_ids") or [])
+    excl = await excluded_ids(db, department_id, level, semester_id, courses)
     if not with_excluded:
         courses = [c for c in courses if str(c["_id"]) not in excl]  # المقررات المستثناة من النتيجة كلياً
     if not courses:
@@ -1033,8 +1045,8 @@ async def _level_sheet(db, user: dict, department_id: str, level: int, semester_
     if rnd not in LEVEL_ROUNDS:
         raise HTTPException(status_code=400, detail="دور غير معروف")
     _, sheets = await _collect(db, user, department_id, level, semester_id)
-    exd = await db.rc_level_excluded.find_one({"_id": f"{department_id}|{level}|{semester_id}"}) or {}
-    excl_names = [c.get("name", "") async for c in db.courses.find({"_id": {"$in": [ObjectId(x) for x in exd.get("course_ids") or [] if ObjectId.is_valid(x)]}}, {"name": 1})]
+    exd = {"course_ids": await excluded_ids(db, department_id, level, semester_id)}
+    excl_names = sorted({(c.get("name") or "").strip() async for c in db.courses.find({"_id": {"$in": [ObjectId(x) for x in exd.get("course_ids") or [] if ObjectId.is_valid(x)]}}, {"name": 1})})
     sem = await db.semesters.find_one({"_id": ObjectId(semester_id)}, {"term": 1}) if ObjectId.is_valid(semester_id) else None
     term = (sem or {}).get("term")
     courses = [{"id": s["course"]["id"], "name": s["course"]["name"], "credits": s["credits"]} for s in sheets]

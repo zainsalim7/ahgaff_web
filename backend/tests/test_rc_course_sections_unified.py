@@ -73,3 +73,19 @@ def test_exports_limited_to_selected_students(env):
         ws = openpyxl.load_workbook(io.BytesIO(r.content)).active
         found = {str(c.value) for row in ws.iter_rows() for c in row if c.value is not None} & regs
         assert len(found) == 2, (url, found)
+
+
+def test_excluding_one_section_excludes_whole_course(env):
+    key = f"{env['dep']}|1|{env['sem']}"
+    db.rc_level_excluded.update_one({"_id": key}, {"$set": {"course_ids": [env["pair"][0]]}}, upsert=True)  # legacy partial exclusion
+    try:
+        g = requests.get(f"{API}/rc/level-excluded", headers=env["h"], params=env["P"], timeout=60).json()["courses"]
+        assert len(g) == 3 and next(c for c in g if len(c["ids"]) == 2)["excluded"] is True
+        d = requests.get(f"{API}/rc/level-sheet", headers=env["h"], params={**env["P"], "round": "first"}, timeout=90).json()
+        assert len(d["courses"]) == 2 and not any(set(env["pair"]) & set(c.get("ids", [c["id"]])) for c in d["courses"])
+        assert requests.post(f"{API}/rc/workflow/status", headers=env["h"], json=env["P"], timeout=90).json()["total"] == 2
+        r = requests.put(f"{API}/rc/level-excluded", headers=env["h"], json={**env["P"], "course_ids": [env["pair"][1]]}, timeout=60)
+        assert r.status_code == 200 and r.json()["course_ids"] == sorted(env["pair"])
+        assert requests.put(f"{API}/rc/level-excluded", headers=env["h"], json={**env["P"], "course_ids": []}, timeout=60).json()["course_ids"] == []
+    finally:
+        db.rc_level_excluded.delete_one({"_id": key})

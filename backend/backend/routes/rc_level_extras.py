@@ -8,7 +8,7 @@ from fastapi.responses import StreamingResponse
 
 from .deps import get_current_user, get_db, log_activity
 from .prep_leave import _user_scope
-from .results_center import _course_settings, _decisions, _level_sheet, _need, _view, prior_total
+from .results_center import _course_settings, _decisions, _level_sheet, _need, _view, prior_total, excluded_ids
 from services import rc_engine as E
 
 router = APIRouter()
@@ -42,14 +42,26 @@ def _base(d: dict) -> tuple:
 
 
 # ==================== 🚫 المقررات المستثناة من النتيجة ====================
+async def _groups(db, dep: str, level: int, sem: str) -> list:
+    """مقررات المستوى مجمّعة بالاسم: المقرر متعدد الشُعب سطر واحد"""
+    from .rc_level_entry import _norm
+    out: dict = {}
+    async for c in db.courses.find({"department_id": dep, "level": level, "semester_id": sem}, {"name": 1, "code": 1, "section": 1}).sort([("name", 1), ("section", 1)]):
+        g = out.setdefault(_norm(c.get("name", "")), {"id": str(c["_id"]), "ids": [], "name": (c.get("name") or "").strip(), "code": c.get("code", ""), "sections": []})
+        g["ids"].append(str(c["_id"]))
+        if c.get("section"):
+            g["sections"].append(c["section"])
+    return list(out.values())
+
+
+
 @router.get("/rc/level-excluded")
 async def get_excluded(department_id: str, level: int, semester_id: str, current_user: dict = Depends(get_current_user)):
     db = get_db()
     await _guard(db, current_user, department_id, level, semester_id, edit=False)
     doc = await db.rc_level_excluded.find_one({"_id": _key(department_id, level, semester_id)}) or {}
-    courses = await db.courses.find({"department_id": department_id, "level": level, "semester_id": semester_id}, {"name": 1, "code": 1, "section": 1}).sort("name", 1).to_list(200)
-    ex = set(doc.get("course_ids") or [])
-    return {"courses": [{"id": str(c["_id"]), "name": c.get("name", ""), "code": c.get("code", ""), "section": c.get("section", ""), "excluded": str(c["_id"]) in ex} for c in courses],
+    ex = await excluded_ids(db, department_id, level, semester_id)
+    return {"courses": [{**g, "excluded": bool(set(g["ids"]) & ex)} for g in await _groups(db, department_id, level, semester_id)],
             "by_name": doc.get("by_name", ""), "updated_at": doc["updated_at"].isoformat() if isinstance(doc.get("updated_at"), datetime) else None}
 
 
@@ -58,14 +70,15 @@ async def put_excluded(data: dict = Body(...), current_user: dict = Depends(get_
     db = get_db()
     dep, level, sem = _base(data)
     await _guard(db, current_user, dep, level, sem)
-    valid = {str(c["_id"]) async for c in db.courses.find({"department_id": dep, "level": level, "semester_id": sem}, {"_id": 1})}
-    ids = sorted({x for x in (data.get("course_ids") or []) if x in valid})
-    if valid and len(ids) >= len(valid):
+    want, groups = set(data.get("course_ids") or []), await _groups(db, dep, level, sem)
+    hit = [g for g in groups if set(g["ids"]) & want]  # استثناء أي شعبة = استثناء المقرر بكل شُعبه
+    ids = sorted({i for g in hit for i in g["ids"]})
+    if groups and len(hit) >= len(groups):
         raise HTTPException(status_code=400, detail="لا يمكن استثناء كل مقررات المستوى")
     await db.rc_level_excluded.update_one({"_id": _key(dep, level, sem)}, {"$set": {"course_ids": ids, "department_id": dep, "level": level, "semester_id": sem,
                                           "by_name": current_user.get("full_name") or current_user.get("username", ""), "updated_at": datetime.now(timezone.utc)}}, upsert=True)
     await log_activity(current_user, "rc_level_excluded", "rc_level_excluded", _key(dep, level, sem), f"م{level}", {"count": len(ids)})
-    return {"course_ids": ids, "message": f"المقررات المستثناة من النتيجة: {len(ids)}" if ids else "لا توجد مقررات مستثناة"}
+    return {"course_ids": ids, "message": f"المقررات المستثناة من النتيجة: {len(hit)}" if ids else "لا توجد مقررات مستثناة"}
 
 
 # ==================== 📜 النتائج السابقة (مقرر نجح فيه سابقاً وغير مسجّل فيه الآن) ====================

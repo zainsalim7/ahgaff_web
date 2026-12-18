@@ -10,7 +10,7 @@ const errOf = (e: any, d: string) => e?.response?.data?.detail || d;
 /** 🚫 اختيار المقررات المستثناة من النتيجة كلياً (كل الأدوار والمعدل والملخصات والاعتماد) */
 export const RcExcludedCourses = ({ params, onClose, onDone }: { params: P; onClose: () => void; onDone: () => void }) => {
   const [d, setD] = useState<any>(null); const [sel, setSel] = useState<string[]>([]); const [msg, setMsg] = useState<any>(null); const [busy, setBusy] = useState(false);
-  useEffect(() => { api.get('/rc/level-excluded', { params }).then((r) => { setD(r.data); setSel(r.data.courses.filter((c: any) => c.excluded).map((c: any) => c.id)); })
+  useEffect(() => { api.get('/rc/level-excluded', { params }).then((r) => { setD(r.data); setSel(r.data.courses.filter((c: any) => c.excluded).flatMap((c: any) => c.ids)); })
     .catch((e) => setMsg({ ok: false, text: errOf(e, 'تعذر الجلب') })); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const save = async () => {
     setBusy(true);
@@ -21,13 +21,13 @@ export const RcExcludedCourses = ({ params, onClose, onDone }: { params: P; onCl
     <ModalShell title="المقررات المستثناة من النتيجة" icon="remove-circle-outline" onClose={onClose} testID="rc-excl-modal">
       <Text style={[rc.td, { color: '#475569', marginBottom: 8 }]}>المقرر المستثنى لا يظهر في كشف المستوى بكل أدواره، ولا يُحسب في الساعات أو المعدل أو قرار الإعادة والفصل أو الملخصات أو الاعتماد. تبقى درجاته محفوظة في كشف المقرر نفسه، ويمكن إعادته في أي وقت.</Text>
       <Msg m={msg} testID="rc-excl-msg" />
-      {!d ? <ActivityIndicator /> : d.courses.map((c: any) => { const on = sel.includes(c.id); return (
-        <TouchableOpacity key={c.id} onPress={() => setSel(on ? sel.filter((x) => x !== c.id) : [...sel, c.id])} style={[rc.tr, { backgroundColor: on ? '#fef2f2' : undefined }]} testID={`rc-excl-course-${c.id}`}>
+      {!d ? <ActivityIndicator /> : d.courses.map((c: any) => { const on = c.ids.some((x: string) => sel.includes(x)); return (
+        <TouchableOpacity key={c.id} onPress={() => setSel(on ? sel.filter((x) => !c.ids.includes(x)) : [...sel, ...c.ids])} style={[rc.tr, { backgroundColor: on ? '#fef2f2' : undefined }]} testID={`rc-excl-course-${c.id}`}>
           <Text style={{ width: 26, fontSize: 16 }}>{on ? '☑' : '☐'}</Text>
-          <Text style={[rc.td, { flex: 1, fontWeight: '700', color: on ? '#b91c1c' : '#1a2540' }]}>{c.name}{c.section ? ` · شعبة ${c.section}` : ''} <Text style={{ color: '#94a3b8', fontWeight: '400' }}>{c.code}</Text></Text>
+          <Text style={[rc.td, { flex: 1, fontWeight: '700', color: on ? '#b91c1c' : '#1a2540' }]}>{c.name}{c.sections.length > 1 ? ` · ${c.sections.length} شُعب: ${c.sections.join('، ')}` : c.sections[0] ? ` · شعبة ${c.sections[0]}` : ''} <Text style={{ color: '#94a3b8', fontWeight: '400' }}>{c.code}</Text></Text>
           {on && <Badge text="مستثنى" color="#b91c1c" />}
         </TouchableOpacity>); })}
-      {!!d && <View style={{ marginTop: 10 }}><Btn icon="save-outline" label={busy ? 'جارٍ الحفظ…' : `حفظ (${sel.length} مستثنى)`} color="#b91c1c" onPress={save} disabled={busy} testID="rc-excl-save-btn" /></View>}
+      {!!d && <View style={{ marginTop: 10 }}><Btn icon="save-outline" label={busy ? 'جارٍ الحفظ…' : `حفظ (${d.courses.filter((c: any) => c.ids.some((x: string) => sel.includes(x))).length} مستثنى)`} color="#b91c1c" onPress={save} disabled={busy} testID="rc-excl-save-btn" /></View>}
     </ModalShell>
   );
 };
