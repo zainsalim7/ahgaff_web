@@ -11,7 +11,7 @@ from bson import ObjectId
 from fastapi import APIRouter, Body, Depends, HTTPException
 
 from .deps import get_current_user, get_db, has_permission, log_activity
-from .prep_leave import _user_scope
+from .prep_leave import _user_scope as _base_scope
 
 router = APIRouter()
 REASON = "feeding_arrears"
@@ -139,14 +139,25 @@ async def sync_now(current_user: dict = Depends(get_current_user)):
     return {"matched": len(found), "over_limit": hit, "removed": gone.modified_count, "unmatched": unmatched, "message": msg + (f" · لم يطابق {len(unmatched)}" if unmatched else "")}
 
 
+async def _user_scope(db, user: dict):
+    """نطاق الحجب: موظف «إدارة حجب النتائج» غير المربوط بكلية أو قسم يعمل على الجامعة كلها (في الحجب فقط)"""
+    if has_permission(user, "manage_result_blocks") and not any(user.get(k) for k in ("faculty_id", "faculty_ids", "department_id", "department_ids")):
+        return None
+    return await _base_scope(db, user)
+
+
+def _can(user: dict) -> bool:
+    return has_permission(user, "manage_results") or has_permission(user, "manage_result_blocks")
+
+
 def _view(user: dict):
-    if not (has_permission(user, "view_results") or has_permission(user, "manage_results")):
+    if not (has_permission(user, "view_results") or _can(user)):
         raise HTTPException(status_code=403, detail="غير مصرح لك — تتطلب صلاحية «عرض النتائج»")
 
 
 def _manage(user: dict):
-    if not has_permission(user, "manage_results"):
-        raise HTTPException(status_code=403, detail="غير مصرح لك — تتطلب صلاحية «إدارة النتائج»")
+    if not _can(user):
+        raise HTTPException(status_code=403, detail="غير مصرح لك — تتطلب صلاحية «إدارة حجب النتائج» أو «إدارة النتائج»")
 
 
 async def _full(db, user: dict):
@@ -205,13 +216,13 @@ async def list_blocks(q: str = "", state: str = "", source: str = "", status: st
     if isinstance(at, datetime) and at.tzinfo is None:
         at = at.replace(tzinfo=timezone.utc)
     hours = round((_now() - at).total_seconds() / 3600, 1) if isinstance(at, datetime) else None
-    full = sc is None and has_permission(current_user, "manage_results")
+    full = sc is None and _can(current_user)
     return {**cfg, "items": rows[(page - 1) * limit: page * limit], "total": len(rows), "page": page, "pages": max(1, -(-len(rows) // limit)), "counts": counts, "statuses": statuses, "options": opts,
             "last_sync": {**last, "at": _iso(at), "hours_ago": hours} if last else None,
             "stale": bool(cfg["enabled"] and counts["feed"] and (hours is None or hours > STALE_HOURS)), "stale_hours": STALE_HOURS,
             "key_configured": bool(d.get("feed_key") or os.environ.get("WAFIDEEN_FEEDING_KEY")),
             "feed_url": d.get("feed_url") or os.environ.get("WAFIDEEN_FEEDING_URL") or FEED_URL, "key_set_at": _iso(d.get("feed_key_at")), "key_set_by_name": d.get("feed_key_by_name", ""),
-            "can_manage": has_permission(current_user, "manage_results"), "can_settings": full, "can_key": current_user.get("role") == "admin"}
+            "can_manage": _can(current_user), "can_settings": full, "can_key": current_user.get("role") == "admin"}
 
 
 @router.get("/results/blocks/search")

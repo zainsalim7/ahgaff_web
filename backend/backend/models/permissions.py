@@ -225,6 +225,8 @@ class Permission:
     PRINT_STUDENT_CARDS = "print_student_cards"
     MANAGE_FACULTY_BOARD = "manage_faculty_board"
     MANAGE_COUNCILS = "manage_councils"
+    MANAGE_UNIVERSITY_COUNCILS = "manage_university_councils"
+    MANAGE_RESULT_BLOCKS = "manage_result_blocks"
     MANAGE_PREP_LEAVE = "manage_prep_leave"
     VIEW_RESULTS = "view_results"
     MANAGE_RESULTS = "manage_results"
@@ -536,6 +538,8 @@ ALL_PERMISSIONS = [
     {"key": Permission.APPROVE_STUDENT_PHOTOS, "label": "اعتماد صور بطاقات الطلاب", "category": "بطاقات الطلاب"},
     {"key": Permission.PRINT_STUDENT_CARDS, "label": "طباعة بطاقات الطلاب وتصميمها", "category": "بطاقات الطلاب"},
     {"key": Permission.MANAGE_FACULTY_BOARD, "label": "اتخاذ قرارات مجلس الكلية", "category": "مجلس الكلية"},
+    {"key": Permission.MANAGE_UNIVERSITY_COUNCILS, "label": "تعريف مجلس الأمناء ومجلس الجامعة ولجان الجامعة وأعضائها (المحاضر لأعضاء المجلس فقط)", "category": "اجتماعات ومجالس الجامعة"},
+    {"key": Permission.MANAGE_RESULT_BLOCKS, "label": "إدارة حجب النتائج فقط (مزامنة، حجب ورفع، إعفاء، إشعار، نص الرسائل) دون الاطلاع على الدرجات", "category": "النتائج"},
     {"key": Permission.MANAGE_COUNCILS, "label": "تعريف المجالس واللجان وأعضائها ضمن نطاقه (المحاضر لأعضاء المجلس فقط)", "category": "اجتماعات ومجالس الجامعة"},
     {"key": Permission.MANAGE_PREP_LEAVE, "label": "تحديد أيام الإجازة التحضيرية", "category": "الحضور"},
     {"key": Permission.VIEW_RESULTS, "label": "عرض جدول نتائج الطلاب وبطاقاتهم (قراءة فقط)", "category": "النتائج"},

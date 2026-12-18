@@ -16,6 +16,7 @@ TYPE_OWNER = {"trustees": "university", "university": "university", "faculty": "
 ROLES = {"chair": "رئيس المجلس", "vice": "نائب الرئيس", "secretary": "أمين السر", "member": "عضو"}
 EDIT_ROLES = ("chair", "vice", "secretary")
 PERM = "manage_councils"
+TOP_PERM = "manage_university_councils"  # مجلس الأمناء ومجلس الجامعة ولجان الجامعة
 
 
 def now() -> datetime:
@@ -44,6 +45,8 @@ async def owner_ok(db, user: dict, owner_type: str, owner_id: str) -> bool:
     """هل تقع الجهة المالكة ضمن نطاق من يعرّف المجالس؟ (مستوى الجامعة لمدير النظام فقط)"""
     if is_admin(user):
         return True
+    if owner_type == "university":
+        return has_permission(user, TOP_PERM)
     if not has_permission(user, PERM):
         return False
     facs = _ids(user, "faculty_ids", "faculty_id")
@@ -126,20 +129,24 @@ async def load(db, council_id: str) -> dict:
     return c
 
 
+def _definer(user: dict) -> bool:
+    return is_admin(user) or has_permission(user, PERM) or has_permission(user, TOP_PERM)
+
+
 @router.get("/access")
 async def access(current_user: dict = Depends(get_current_user)):
     db = get_db()
     member = await db.councils.count_documents({"deleted_at": None, "members": {"$elemMatch": {"user_id": uid(current_user), "active": True}}})
-    return {"can_manage": is_admin(current_user) or has_permission(current_user, PERM), "member": member > 0}
+    return {"can_manage": _definer(current_user), "member": member > 0}
 
 
 @router.get("/meta")
 async def meta(current_user: dict = Depends(get_current_user)):
     """الجهات التي يستطيع المستخدم تعريف مجالس لها (ضمن نطاقه فقط)"""
     db = get_db()
-    if not (is_admin(current_user) or has_permission(current_user, PERM)):
+    if not _definer(current_user):
         raise HTTPException(status_code=403, detail="لا تملك صلاحية تعريف المجالس")
-    out = {"types": TYPES, "roles": ROLES, "university": is_admin(current_user), "faculties": [], "departments": [], "org_units": []}
+    out = {"types": TYPES, "roles": ROLES, "university": await owner_ok(db, current_user, "university", ""), "faculties": [], "departments": [], "org_units": []}
     for key, col, t in (("faculties", db.faculties, "faculty"), ("departments", db.departments, "department"), ("org_units", db.org_units, "org_unit")):
         async for d in col.find({}, {"name": 1}).sort("name", 1):
             if await owner_ok(db, current_user, t, str(d["_id"])):
@@ -149,7 +156,7 @@ async def meta(current_user: dict = Depends(get_current_user)):
 
 @router.get("/user-search")
 async def user_search(q: str = "", current_user: dict = Depends(get_current_user)):
-    if not (is_admin(current_user) or has_permission(current_user, PERM)):
+    if not _definer(current_user):
         raise HTTPException(status_code=403, detail="غير مصرح")
     q = q.strip()
     if len(q) < 2:

@@ -205,6 +205,7 @@ export const MENU_ITEMS: MenuItem[] = [
   { id: 'university-calendar', label: 'التقويم الجامعي والعطل', icon: 'calendar', path: '/university-calendar', category: 'academic', permissions: ['manage_calendar'] },
   { id: 'prep-leave-periods', label: 'إجازة التحضير', icon: 'book', path: '/prep-leave-periods', category: 'academic', permissions: ['manage_prep_leave'] },
   { id: 'faculty-board', label: 'مجلس الكلية', icon: 'shield-checkmark', path: '/faculty-board', category: 'academic', permissions: ['manage_faculty_board'] },
+  { id: 'result-blocks', label: 'حجب النتائج', icon: 'ban', path: '/result-blocks', category: 'academic', permissions: ['manage_result_blocks'] },
   { id: 'meetings', label: 'اجتماعات ومجالس الجامعة', icon: 'people-circle', path: '/meetings', category: 'administrative', permissions: [], councilAccessOnly: true } as any,
   { id: 'assistant-settings', label: 'مرشد الأحقاف (الذكاء الاصطناعي) 🤖', icon: 'sparkles', path: '/assistant-settings', category: 'administrative', permissions: [], roles: ['admin'] },
   { id: 'general-settings', label: 'الإعدادات العامة', icon: 'options', path: '/general-settings', category: 'administrative', permissions: ['manage_settings', 'manage_semesters', 'manage_academic_years', 'manage_institution'] },

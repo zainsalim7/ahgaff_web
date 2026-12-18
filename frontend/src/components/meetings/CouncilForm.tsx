@@ -35,7 +35,7 @@ export const CouncilForm = ({ council, onClose, onSaved }: { council: Council | 
   const [meta, setMeta] = useState<any>(null);
   const [f, setF] = useState<any>(council ? { ...council } : { name: '', type: 'faculty', owner_type: 'faculty', owner_id: '', quorum_pct: 50, chair_casting_vote: true, committee_kind: 'permanent', note: '', is_active: true, members: [] });
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null); const [busy, setBusy] = useState(false);
-  useEffect(() => { api.get('/meetings/meta').then((r) => setMeta(r.data)).catch((e) => setMsg({ ok: false, text: errText(e) })); }, []);
+  useEffect(() => { api.get('/meetings/meta').then((r) => { setMeta(r.data); if (!council && r.data.university && !r.data.faculties.length) setF((x: any) => ({ ...x, type: 'university', owner_type: 'university' })); }).catch((e) => setMsg({ ok: false, text: errText(e) })); }, []);
   const ownerType = f.type === 'committee' ? f.owner_type : TYPE_OWNER[f.type];
   const setM = (i: number, p: Partial<Member>) => setF({ ...f, members: f.members.map((m: Member, j: number) => (j === i ? { ...m, ...p } : m)) });
   const types = meta ? Object.entries(meta.types).filter(([k]) => meta.university || !['trustees', 'university'].includes(k)).map(([id, name]) => ({ id, name: String(name) })) : [];
