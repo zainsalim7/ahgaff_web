@@ -1,0 +1,1 @@
+- /app/backend مستودع git متداخل قديم (HEAD قديم جداً). لا تشغّل أبداً `git stash/reset/checkout` داخل /app/backend — يعيد الملفات لنسخة قديمة. (حدث مرة في ديسمبر 2026 واستُرجع بـ `git stash pop` داخل /app/backend.)

@@ -246,3 +246,68 @@ async def referral_file(referral_id: str, file_id: str, current_user: dict = Dep
         raise HTTPException(status_code=404, detail="الملف غير موجود")
     raw, ct = get_object(f["path"])
     return Response(raw, media_type=f.get("content_type") or ct)
+
+
+@router.post("/sessions/{session_id}/addenda")
+async def add_addendum(session_id: str, data: dict = Body(...), current_user: dict = Depends(get_current_user)):
+    """ملحق على محضر معتمد: يضيفه رئيس المجلس بتوقيعه ولا يمس النص الأصلي ولا يُحذف"""
+    db = get_db()
+    s, c, role = await ctx(db, session_id, current_user)
+    if s["status"] != "approved" or role != "chair":
+        raise HTTPException(status_code=403, detail="الملحق يضيفه رئيس المجلس على محضر معتمد")
+    text = str(data.get("text") or "").strip()[:8000]
+    if len(text) < 10:
+        raise HTTPException(status_code=400, detail="اكتب نص الملحق")
+    ad = {"id": uuid.uuid4().hex[:10], "no": len(s.get("addenda") or []) + 1, "title": str(data.get("title") or "").strip()[:200], "text": text,
+          "at": now().isoformat(), "by": current_user.get("full_name", ""), "by_user_id": str(current_user.get("id") or "")}
+    await db.council_sessions.update_one({"_id": s["_id"]}, {"$push": {"addenda": ad}})
+    await log_activity(current_user, "council_addendum", "council_sessions", session_id, f"{c['name']} — جلسة {s['number']}: ملحق {ad['no']}")
+    from .meeting_sessions import ser
+    return ser({**s, "addenda": [*(s.get("addenda") or []), ad]}, c, role)
+
+
+async def _mine(db, user: dict):
+    me = str(user.get("id") or user.get("_id") or "")
+    async for c in db.councils.find({"deleted_at": None, "members": {"$elemMatch": {"user_id": me, "active": True}}}):
+        yield c, my_role(c, user)
+
+
+@router.get("/my-summary")
+async def my_summary(current_user: dict = Depends(get_current_user)):
+    """لوحة العضو عبر كل مجالسه: الجلسات القادمة · القرارات المتأخرة · ما ينتظر توقيعه · الإحالات الواردة"""
+    db = get_db()
+    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    out = {"councils": 0, "upcoming": [], "overdue": [], "to_sign": [], "referrals": []}
+    async for c, role in _mine(db, current_user):
+        if not role:
+            continue
+        out["councils"] += 1
+        cid, ed = str(c["_id"]), role in EDIT_ROLES
+        async for s in db.council_sessions.find({"council_id": cid, "deleted_at": None}):
+            base = {"council_id": cid, "council_name": c["name"], "session_id": str(s["_id"]), "number": s["number"], "date": s["date"]}
+            if s["date"] >= today and (s["status"] == "invited" or (ed and s["status"] == "draft")):
+                out["upcoming"].append({**base, "start_time": s.get("start_time") or "", "place": s.get("place") or "", "status": s["status"], "items": len(s.get("items") or [])})
+            if s["status"] == "pending_sign" and role in ("chair", "secretary") and not (s.get("signatures") or {}).get(role):
+                out["to_sign"].append(base)
+            if s["status"] == "approved":
+                out["overdue"] += [{**base, "item_id": i["id"], "decision_no": i.get("decision_no") or "", "title": i["title"], "assignee": i.get("assignee") or "", "due_date": i["due_date"]}
+                                   for i in s.get("items") or [] if i.get("decision") and i.get("due_date") and i["due_date"] < today and (i.get("execution") or {}).get("status") != "done"]
+        if ed:
+            n = await db.council_referrals.count_documents({"to_council_id": cid, "status": "pending"})
+            if n:
+                out["referrals"].append({"council_id": cid, "council_name": c["name"], "count": n})
+    out["upcoming"].sort(key=lambda x: x["date"])
+    out["overdue"].sort(key=lambda x: x["due_date"])
+    return out
+
+
+@router.get("/my-sessions")
+async def my_sessions(current_user: dict = Depends(get_current_user)):
+    """جلسات مجالسي (غير المسودات) — لاختيار جلسة حقيقية عند توثيق قرارات مجلس الكلية"""
+    db = get_db()
+    out = []
+    async for c, role in _mine(db, current_user):
+        async for s in db.council_sessions.find({"council_id": str(c["_id"]), "deleted_at": None, "status": {"$ne": "draft"}}).sort("date", -1).limit(30):
+            out.append({"id": str(s["_id"]), "council_name": c["name"], "number": s["number"], "year": s["year"], "date": s["date"], "title": s.get("title") or "",
+                        "label": f"{c['name']} — الجلسة {s['number']} ({s['year']}) بتاريخ {s['date']}"})
+    return {"items": sorted(out, key=lambda x: x["date"], reverse=True)}

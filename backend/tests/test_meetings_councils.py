@@ -181,3 +181,36 @@ def test_followup_register_extract_referral_invite(env):
     assert requests.put(f"{M}/sessions/{hs['id']}", headers=hc, json=got, timeout=30).json()["items"][0]["referred_from"]["text"] == "رفع التوصية"
     back = requests.get(f"{M}/councils/{lid}/decisions", headers=h, params={"q": "الميزانية"}, timeout=30).json()["items"][0]
     assert back["referral"]["status"] == "added" and back["referral"]["result"]["session_number"] == 1
+
+
+def test_addendum_summary_and_faculty_board_link(env):
+    h, hc, ho = env["h"], env["hc"], env["ho"]
+    c = requests.post(f"{M}/councils", headers=h, timeout=30, json={"name": "TEST_مجلس ملحق", "type": "committee", "owner_type": "faculty", "owner_id": env["fac"], "members": [
+        {"name": "رئيس", "role": "chair", "user_id": env["chair"]}, {"name": "أمين", "role": "secretary", "user_id": env["admin"]}]}).json()
+    s = _approved_session(h, c["id"], "2026-09-15", [{"title": "بند", "decision": "قرار متأخر", "outcome": "approved", "due_date": "2020-01-01"}])
+    ad = f"{M}/sessions/{s['id']}/addenda"
+    assert requests.post(ad, headers=h, json={"text": "تصويب اسم العضو الوارد في البند"}, timeout=30).status_code == 403  # secretary, not chair
+    assert requests.post(ad, headers=hc, json={"text": "قصير"}, timeout=30).status_code == 400
+    r = requests.post(ad, headers=hc, json={"title": "تصويب", "text": "تصويب اسم العضو الوارد في البند"}, timeout=30)
+    assert r.status_code == 200 and r.json()["addenda"][0]["no"] == 1 and r.json()["items"] == s["items"]  # original untouched
+    assert requests.post(f"{M}/sessions/{s['id']}/unapprove", headers=hc, json={"reason": "محاولة"}, timeout=30).status_code == 400
+    assert requests.get(f"{M}/sessions/{s['id']}/pdf", headers=hc, timeout=60).content[:4] == b"%PDF"
+
+    up = requests.post(f"{M}/councils/{c['id']}/sessions", headers=h, json={"date": "2099-01-01"}, timeout=30).json()
+    sm = requests.get(f"{M}/my-summary", headers=hc, timeout=30).json()
+    assert any(o["title"] == "بند" for o in sm["overdue"]) and any(u["session_id"] == up["id"] and u["status"] == "draft" for u in sm["upcoming"])
+    assert requests.get(f"{M}/my-summary", headers=ho, timeout=30).json() == {"councils": 0, "upcoming": [], "overdue": [], "to_sign": [], "referrals": []}
+
+    mine = requests.get(f"{M}/my-sessions", headers=h, timeout=30).json()["items"]
+    assert any(x["id"] == s["id"] for x in mine) and all(x["id"] != up["id"] for x in mine)
+    assert requests.get(f"{M}/my-sessions", headers=ho, timeout=30).json()["items"] == []
+    fb = requests.post(f"{API}/faculty-board/sessions", headers=h, timeout=30, json={"meeting_number": "x", "meeting_date": "2026-01-01", "council_session_id": s["id"]})
+    assert fb.status_code == 200, fb.text
+    assert fb.json()["meeting_date"] == "2026-09-15" and fb.json()["meeting_number"].startswith(str(s["number"]))
+    lst = requests.get(f"{API}/faculty-board/sessions", headers=h, timeout=30).json()["items"]
+    assert next(x for x in lst if x["id"] == fb.json()["id"])["council_name"] == "TEST_مجلس ملحق"
+    assert requests.delete(f"{API}/faculty-board/sessions/{fb.json()['id']}", headers=h, timeout=30).status_code == 200
+    # manual entry still works exactly as before
+    old = requests.post(f"{API}/faculty-board/sessions", headers=h, timeout=30, json={"meeting_number": "TEST-9", "meeting_date": "2026-01-01"})
+    assert old.status_code == 200 and old.json()["meeting_number"] == "TEST-9"
+    requests.delete(f"{API}/faculty-board/sessions/{old.json()['id']}", headers=h, timeout=30)

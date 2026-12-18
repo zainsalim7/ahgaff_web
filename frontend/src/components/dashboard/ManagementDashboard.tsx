@@ -12,6 +12,7 @@ import { DashHeader } from './DashHeader';
 import { DashScopeFilter } from './DashScopeFilter';
 import { DashKpis } from './DashKpis';
 import { DashAlerts } from './DashAlerts';
+import { MeetingsSummary } from '../meetings/MeetingsSummary';
 import { DashAttendanceChart } from './DashAttendanceChart';
 import { DashFinance } from './DashFinance';
 import { DashTeachers } from './DashTeachers';
@@ -165,6 +166,7 @@ export const ManagementDashboard = () => {
           canExport={!isModules && data?.sections?.export !== false}
           showPeriod={!isModules}
         />
+        <MeetingsSummary compact />
         <View style={styles.filterRow}>
           {isHR ? (
             <DashUnitFilter units={hrData?.units || []} value={orgUnitId} onChange={setOrgUnitId} />

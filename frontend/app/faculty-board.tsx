@@ -103,6 +103,9 @@ export default function FacultyBoardScreen() {
   const [sessNumber, setSessNumber] = useState('');
   const [sessDate, setSessDate] = useState('');
   const [sessTitle, setSessTitle] = useState('');
+  const [councilSessions, setCouncilSessions] = useState<any[]>([]);
+  const [councilSessId, setCouncilSessId] = useState('');
+  useEffect(() => { api.get('/meetings/my-sessions').then((r) => setCouncilSessions(r.data.items || [])).catch(() => {}); }, []);
 
   const fetchCandidates = useCallback(async () => {
     setLoading(true);
@@ -229,9 +232,9 @@ export default function FacultyBoardScreen() {
     }
     setSaving(true);
     try {
-      await api.post('/faculty-board/sessions', { meeting_number: sessNumber.trim(), meeting_date: sessDate, title: sessTitle.trim() });
+      await api.post('/faculty-board/sessions', { meeting_number: sessNumber.trim(), meeting_date: sessDate, title: sessTitle.trim(), council_session_id: councilSessId || undefined });
       setSessionModal(false);
-      setSessNumber(''); setSessDate(''); setSessTitle('');
+      setSessNumber(''); setSessDate(''); setSessTitle(''); setCouncilSessId('');
       await fetchSessions();
     } catch (e: any) {
       showAlert('خطأ', e?.response?.data?.detail || 'فشل إنشاء الجلسة');
@@ -414,7 +417,7 @@ export default function FacultyBoardScreen() {
                   <TouchableOpacity style={styles.sessionHeader} onPress={() => expandSession(s.id)}>
                     <View style={{ flex: 1 }}>
                       <Text style={styles.sessionTitle}>جلسة رقم {s.meeting_number}{s.title ? ` — ${s.title}` : ''}</Text>
-                      <Text style={styles.sessionMeta}>{s.meeting_date} · {s.decisions_count} قرار · بواسطة {s.created_by_name}</Text>
+                      <Text style={styles.sessionMeta}>{s.meeting_date} · {s.decisions_count} قرار · بواسطة {s.created_by_name}{(s as any).council_name ? ` · مرتبطة بجلسة ${(s as any).council_name}` : ''}</Text>
                     </View>
                     <TouchableOpacity onPress={() => downloadMinutes(s)} style={styles.iconBtn} testID={`session-minutes-pdf-${s.id}`}>
                       <Ionicons name="print-outline" size={20} color="#0f2440" />
@@ -514,6 +517,20 @@ export default function FacultyBoardScreen() {
                 <Text style={styles.modalTitle}>إنشاء جلسة مجلس كلية</Text>
                 <TouchableOpacity onPress={() => setSessionModal(false)}><Ionicons name="close" size={24} color="#666" /></TouchableOpacity>
               </View>
+              {councilSessions.length > 0 && (
+                <View style={styles.formGroup}>
+                  <Text style={styles.label}>اختر جلسة موثّقة من «اجتماعات ومجالس الجامعة» (اختياري)</Text>
+                  <View style={styles.input}>
+                    <Picker selectedValue={councilSessId} testID="council-session-picker" onValueChange={(v) => {
+                      const id = String(v); setCouncilSessId(id); const cs = councilSessions.find((x) => x.id === id);
+                      if (cs) { setSessNumber(`${cs.number} (${cs.year})`); setSessDate(cs.date); if (!sessTitle.trim()) setSessTitle(cs.title || cs.council_name); }
+                    }}>
+                      <Picker.Item label="— إدخال يدوي —" value="" />
+                      {councilSessions.map((cs) => (<Picker.Item key={cs.id} label={cs.label} value={cs.id} />))}
+                    </Picker>
+                  </View>
+                </View>
+              )}
               <View style={styles.formGroup}>
                 <Text style={styles.label}>رقم الجلسة/المحضر *</Text>
                 <TextInput style={styles.input} value={sessNumber} onChangeText={setSessNumber} placeholder="مثال: 3-2026" placeholderTextColor="#aaa" testID="session-number-input" />

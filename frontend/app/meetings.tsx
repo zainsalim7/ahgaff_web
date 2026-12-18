@@ -9,6 +9,7 @@ import { Council, errText, mt } from '../src/components/meetings/mtUi';
 import { CouncilForm } from '../src/components/meetings/CouncilForm';
 import { CouncilView } from '../src/components/meetings/CouncilView';
 import { SessionEditor } from '../src/components/meetings/SessionEditor';
+import { MeetingsSummary } from '../src/components/meetings/MeetingsSummary';
 
 const ICON: Record<string, any> = { trustees: 'ribbon-outline', university: 'business-outline', faculty: 'school-outline', department: 'library-outline', unit: 'briefcase-outline', committee: 'git-network-outline' };
 
@@ -61,7 +62,7 @@ export default function MeetingsPage() {
               <Ionicons name="people-circle-outline" size={44} color="#94a3b8" />
               <Text style={{ color: '#475569', fontSize: 14, textAlign: 'center' }}>{canManage ? 'لم يُعرَّف أي مجلس ضمن نطاقك بعد. ابدأ بـ«مجلس / لجنة جديدة».' : 'لست عضواً في أي مجلس. كل مجلس مغلق على أعضائه.'}</Text>
             </View>)
-          : <View style={{ flexDirection: 'row-reverse', flexWrap: 'wrap', gap: 12 }} testID="councils-grid">{items.map((c) => <CouncilCard key={c.id} c={c} onOpen={() => go({ council: c.id })} />)}</View>}
+          : <><MeetingsSummary /><View style={{ flexDirection: 'row-reverse', flexWrap: 'wrap', gap: 12 }} testID="councils-grid">{items.map((c) => <CouncilCard key={c.id} c={c} onOpen={() => go({ council: c.id })} />)}</View></>}
         {form && <CouncilForm council={null} onClose={() => setForm(false)} onSaved={(c) => { setForm(false); load().then(() => go({ council: c.id })); }} />}
       </ScrollView>
     </SafeAreaView>

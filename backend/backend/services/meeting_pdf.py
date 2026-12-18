@@ -141,6 +141,9 @@ def minutes_pdf(s: dict, c: dict, q: dict, lh: dict) -> bytes:
         out += [Spacer(1, 14), KeepTogether([t])]
         if s["status"] == "approved":
             out.append(P(f"اعتُمد المحضر بتاريخ {str(s.get('approved_at') or '')[:10]}" + (" — النسخة الورقية الموقّعة محفوظة في النظام." if s.get("approval_mode") == "paper" else " — بتوقيع إلكتروني."), "sc"))
+        for a in s.get("addenda") or []:
+            out += [Spacer(1, 10), P(f"ملحق رقم ({a['no']}) بمحضر الجلسة" + (f": {a['title']}" if a.get("title") else ""), "hb"), P(a["text"]),
+                    P(f"أضافه رئيس المجلس {a['by']} ووقّعه إلكترونياً بتاريخ {a['at'][:10]} — لا يغيّر نص المحضر الأصلي.", "s")]
         return out
 
     return _doc(story, f"محضر {c['name']} — جلسة {s['number']}", lh)

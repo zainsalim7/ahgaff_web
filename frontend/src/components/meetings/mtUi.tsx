@@ -18,7 +18,7 @@ export type Session = {
   items_count: number; decisions_count: number; can_edit: boolean; my_role: string; chair_name: string; secretary_name: string; attendance: Att[]; guests: { name: string; title: string }[];
   items: Item[]; general_decisions: string; prev: { number: number; date: string } | null; ratification: { status: string; amendments: string };
   attachments: { id: string; name: string; item_id: string; size: number }[]; signed_copy: { id: string; name: string; at: string; by: string } | null;
-  signatures: Record<string, { name: string; at: string; has_image: boolean }>; approved_at: string | null; approved_by: string; invited_at?: string | null; invited_count?: number; can_sign: boolean; can_approve: boolean;
+  signatures: Record<string, { name: string; at: string; has_image: boolean }>; approved_at: string | null; approved_by: string; invited_at?: string | null; invited_count?: number; addenda: { id: string; no: number; title: string; text: string; at: string; by: string }[]; can_addendum: boolean; can_sign: boolean; can_approve: boolean;
   can_unapprove: boolean; transitions: { to: string; label: string }[];
 };
 

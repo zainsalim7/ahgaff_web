@@ -71,6 +71,7 @@ def ser(s: dict, c: dict, role: str, full: bool = True) -> dict:
             "signed_copy": {k: s["signed_copy"].get(k) for k in ("id", "name", "at", "by")} if s.get("signed_copy") else None, "signatures": sig,
             "invited_at": s.get("invited_at"), "invited_count": s.get("invited_count", 0), "approved_at": s.get("approved_at"), "approved_by": s.get("approved_by") or "", "can_sign": s["status"] == "pending_sign" and role in ("chair", "secretary"),
             "can_approve": s["status"] == "pending_sign" and role in ("chair", "secretary"), "can_unapprove": s["status"] == "approved" and role == "chair" and not s.get("ratified"),
+            "addenda": [{k: a.get(k) for k in ("id", "no", "title", "text", "at", "by")} for a in s.get("addenda") or []], "can_addendum": s["status"] == "approved" and role == "chair",
             "transitions": [{"to": t, "label": STATUS[t]} for t in NEXT.get(s["status"], ())] if role in EDIT_ROLES else []}
 
 
@@ -341,6 +342,8 @@ async def unapprove(session_id: str, data: dict = Body(...), current_user: dict 
         raise HTTPException(status_code=403, detail="إلغاء الاعتماد لرئيس المجلس فقط")
     if s.get("ratified"):
         raise HTTPException(status_code=400, detail="صُودق على هذا المحضر في جلسة لاحقة ولا يُلغى اعتماده")
+    if s.get("addenda"):
+        raise HTTPException(status_code=400, detail="للمحضر ملاحق موقّعة ولا يُلغى اعتماده — أضف ملحقاً آخر للتصويب")
     reason = _s(data.get("reason"), 500)
     if len(reason) < 5:
         raise HTTPException(status_code=400, detail="اكتب سبب إلغاء الاعتماد")

@@ -53,6 +53,7 @@ class SessionCreate(BaseModel):
     meeting_number: str
     meeting_date: str
     title: Optional[str] = ""
+    council_session_id: Optional[str] = None
 
 
 class DecisionCreate(BaseModel):
@@ -162,6 +163,7 @@ async def list_sessions(current_user: dict = Depends(get_current_user)):
         out.append({
             "id": str(s["_id"]), "meeting_number": s.get("meeting_number", ""), "meeting_date": s.get("meeting_date", ""),
             "title": s.get("title", ""), "decisions_count": cnt, "created_by_name": s.get("created_by_name", ""),
+            "council_session_id": s.get("council_session_id") or "", "council_name": s.get("council_name") or "",
         })
     return {"items": out}
 
@@ -179,6 +181,12 @@ async def create_session(data: SessionCreate, current_user: dict = Depends(get_c
         "meeting_number": data.meeting_number.strip(), "meeting_date": data.meeting_date, "title": (data.title or "").strip(),
         "created_by": current_user.get("id"), "created_by_name": current_user.get("full_name", ""), "created_at": _now(),
     }
+    if data.council_session_id:  # ربط اختياري بجلسة حقيقية من «اجتماعات ومجالس الجامعة» — للعضو في ذلك المجلس فقط
+        from .meeting_sessions import ctx
+        cs, cc, _ = await ctx(db, data.council_session_id, current_user)
+        if cs["status"] == "draft":
+            raise HTTPException(status_code=400, detail="الجلسة ما زالت مسودة")
+        doc.update({"council_session_id": data.council_session_id, "council_name": cc["name"], "meeting_number": f"{cs['number']} ({cs['year']})", "meeting_date": cs["date"]})
     res = await db.faculty_board_sessions.insert_one(doc)
     await log_activity(current_user, "create_faculty_board_session", "faculty_board_session", str(res.inserted_id), doc["title"] or doc["meeting_number"])
     return {"id": str(res.inserted_id), "meeting_number": doc["meeting_number"], "meeting_date": doc["meeting_date"], "title": doc["title"], "decisions_count": 0}

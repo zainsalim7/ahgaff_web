@@ -4,7 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import api from '../../services/api';
 import { downloadBlob } from '../results/resultsUi';
 import { Btn, Msg, Badge, confirmBox } from '../rc/rcUi';
-import { Session, errText, mt } from './mtUi';
+import { Session, Field, errText, mt } from './mtUi';
 
 type M = { ok: boolean; text: string } | null;
 const pickFile = (accept: string, cb: (f: File) => void) => { const i = document.createElement('input'); i.type = 'file'; i.accept = accept; i.onchange = () => i.files?.[0] && cb(i.files[0]); i.click(); };
@@ -12,6 +12,7 @@ const pickFile = (accept: string, cb: (f: File) => void) => { const i = document
 /** المرفقات · حالة الجلسة · طباعة المحضر · التوقيع (ورقي أو إلكتروني) · الاعتماد */
 export const SessionApproval = ({ s, dirty, onSession, save }: { s: Session; dirty: boolean; onSession: (s: Session) => void; save: () => Promise<boolean> }) => {
   const [msg, setMsg] = useState<M>(null); const busy = useRef(false);
+  const [ad, setAd] = useState<{ title: string; text: string } | null>(null);
   const run = async (fn: () => Promise<any>, ok?: string) => {
     if (busy.current) return; busy.current = true; setMsg(null);
     try { const r = await fn(); if (r?.data?.id) onSession(r.data); if (ok) setMsg({ ok: true, text: ok }); } catch (e) { setMsg({ ok: false, text: errText(e) }); } finally { busy.current = false; }
@@ -92,6 +93,26 @@ export const SessionApproval = ({ s, dirty, onSession, save }: { s: Session; dir
             {s.can_unapprove && <Btn icon="lock-open-outline" label="إلغاء الاعتماد" color="#c62828" outline onPress={unapprove} testID="session-unapprove" />}
           </View>
           {s.status === 'approved' && <Text style={{ color: '#2e7d32', fontWeight: '800', textAlign: 'right' }} testID="session-approved-note">اعتُمد المحضر في {String(s.approved_at).slice(0, 10)} — {s.approved_by}{s.ratified ? ` · صُودق عليه في الجلسة ${s.ratified.number}${s.ratified.status === 'amended' ? ' مع تعديلات' : ''}` : ' · بانتظار التصديق عليه في الجلسة التالية'}</Text>}
+        </View>)}
+      {s.status === 'approved' && (s.addenda.length > 0 || s.can_addendum) && (
+        <View style={mt.box} testID="session-addenda">
+          <Text style={mt.h}>ملاحق المحضر</Text>
+          <Text style={mt.sub}>الملحق يُضاف بتوقيع رئيس المجلس للتصويب أو الاستدراك. لا يغيّر نص المحضر الأصلي، ولا يُحذف، ويُطبع في آخر المحضر.</Text>
+          {s.addenda.map((a) => (
+            <View key={a.id} style={{ borderRightWidth: 3, borderRightColor: '#6d28d9', paddingRight: 10, gap: 3 }} testID={`addendum-${a.no}`}>
+              <Text style={{ fontWeight: '800', color: '#1a2540', textAlign: 'right' }}>ملحق ({a.no}){a.title ? `: ${a.title}` : ''}</Text>
+              <Text style={{ color: '#334155', textAlign: 'right', fontSize: 13.5, lineHeight: 22 }}>{a.text}</Text>
+              <Text style={mt.sub}>وقّعه {a.by} في {a.at.slice(0, 10)}</Text>
+            </View>))}
+          {s.can_addendum && !ad && <View style={{ flexDirection: 'row-reverse' }}><Btn icon="add-circle-outline" label="إضافة ملحق" color="#6d28d9" outline onPress={() => setAd({ title: '', text: '' })} testID="addendum-new" /></View>}
+          {!!ad && <View style={{ gap: 8 }}>
+            <Field label="عنوان الملحق (اختياري)" value={ad.title} onChange={(v) => setAd({ ...ad, title: v })} testID="addendum-title" />
+            <Field label="نص الملحق" value={ad.text} onChange={(v) => setAd({ ...ad, text: v })} multiline testID="addendum-text" />
+            <View style={{ flexDirection: 'row-reverse', gap: 8 }}>
+              <Btn icon="finger-print-outline" label="توقيع الملحق وإضافته" color="#6d28d9" onPress={async () => { if (await confirmBox('إضافة الملحق بتوقيعك؟ لا يُعدّل ولا يُحذف بعد إضافته.')) { await run(async () => { const r = await api.post(`/meetings/sessions/${s.id}/addenda`, ad); setAd(null); return r; }, 'أُضيف الملحق'); } }} testID="addendum-save" />
+              <Btn icon="close-outline" label="إلغاء" color="#64748b" outline onPress={() => setAd(null)} testID="addendum-cancel" />
+            </View>
+          </View>}
         </View>)}
     </View>
   );
