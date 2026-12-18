@@ -16,7 +16,7 @@ import { useAuth, PERMISSIONS } from '../contexts/AuthContext';
 import { getRoleLabel } from '../utils/roleLabels';
 import { useAdvancedAccessContextStore } from '../store/advancedAccessContextStore';
 import { useRealEnforcementStore } from '../store/realEnforcementStore';
-import { correspondenceAPI } from '../services/api';
+import api, { correspondenceAPI } from '../services/api';
 
 interface MenuItem {
   id: string;
@@ -205,6 +205,7 @@ export const MENU_ITEMS: MenuItem[] = [
   { id: 'university-calendar', label: 'التقويم الجامعي والعطل', icon: 'calendar', path: '/university-calendar', category: 'academic', permissions: ['manage_calendar'] },
   { id: 'prep-leave-periods', label: 'إجازة التحضير', icon: 'book', path: '/prep-leave-periods', category: 'academic', permissions: ['manage_prep_leave'] },
   { id: 'faculty-board', label: 'مجلس الكلية', icon: 'shield-checkmark', path: '/faculty-board', category: 'academic', permissions: ['manage_faculty_board'] },
+  { id: 'meetings', label: 'اجتماعات ومجالس الجامعة', icon: 'people-circle', path: '/meetings', category: 'administrative', permissions: [], councilAccessOnly: true } as any,
   { id: 'assistant-settings', label: 'مرشد الأحقاف (الذكاء الاصطناعي) 🤖', icon: 'sparkles', path: '/assistant-settings', category: 'administrative', permissions: [], roles: ['admin'] },
   { id: 'general-settings', label: 'الإعدادات العامة', icon: 'options', path: '/general-settings', category: 'administrative', permissions: ['manage_settings', 'manage_semesters', 'manage_academic_years', 'manage_institution'] },
   { id: 'app-versions', label: 'إعدادات تحديث التطبيقات', icon: 'phone-portrait', path: '/app-versions', category: 'administrative', permissions: [], adminOnly: true },
@@ -233,6 +234,8 @@ export const SideMenu: React.FC<SideMenuProps> = ({ visible, onClose }) => {
   const isRealEnforced = !!user?.advanced_access_real_enforcement;
   const { permissionKeys: realEnforcedKeys, checked: realEnforcedChecked, checkAccess: checkRealEnforcedAccess } = useRealEnforcementStore();
   const [hasCorrAccess, setHasCorrAccess] = useState<boolean | null>(null);
+  const [hasCouncil, setHasCouncil] = useState(false);
+  React.useEffect(() => { if (user?.id) api.get('/meetings/access').then((r) => setHasCouncil(!!(r.data?.can_manage || r.data?.member))).catch(() => setHasCouncil(false)); }, [user?.id]);
 
   React.useEffect(() => {
     if (user?.id && hasCorrAccess === null) {
@@ -254,6 +257,7 @@ export const SideMenu: React.FC<SideMenuProps> = ({ visible, onClose }) => {
   const filteredItems = MENU_ITEMS.filter(item => {
     if ((item as any).advancedAccessOnly) return hasAdvAccess;
     if ((item as any).corrMembershipOnly) return isAdmin || !!hasCorrAccess;
+    if ((item as any).councilAccessOnly) return hasCouncil;
     if (item.forAll) return true;
     // العناصر الخاصة بالمعلم فقط (يجب أن تُفحص قبل isAdmin لإخفائها عن الأدمن أيضاً، كالسابق)
     if ((item as any).teacherOnly && userRole !== 'teacher') return false;

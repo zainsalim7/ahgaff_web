@@ -20118,6 +20118,10 @@ app.include_router(weekly_digest_router, prefix="/api")
 app.include_router(calendar_router, prefix="/api")
 app.include_router(prep_leave_router, prefix="/api")
 app.include_router(faculty_board_router, prefix="/api")
+from routes.meetings import router as meetings_router
+from routes.meeting_sessions import router as meeting_sessions_router
+app.include_router(meetings_router, prefix="/api")
+app.include_router(meeting_sessions_router, prefix="/api")
 app.include_router(global_search_router, prefix="/api")
 app.include_router(alumni_router, prefix="/api")
 app.include_router(entity_details_router, prefix="/api")

@@ -176,6 +176,7 @@ export default function RootLayout() {
           <Stack.Screen name="student-results" options={{ title: 'النتائج' }} />
           <Stack.Screen name="results-center" options={{ title: 'مركز النتائج' }} />
           <Stack.Screen name="result-blocks" options={{ title: 'حجب النتائج' }} />
+          <Stack.Screen name="meetings" options={{ title: 'اجتماعات ومجالس الجامعة' }} />
           <Stack.Screen name="schedule" options={{ title: 'جدول المحاضرات' }} />
           <Stack.Screen name="students" options={{ title: 'الطلاب' }} />
           <Stack.Screen name="add-teacher" options={{ title: 'إضافة معلم' }} />
