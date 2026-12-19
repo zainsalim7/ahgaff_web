@@ -11,7 +11,7 @@ const newId = () => `as-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
 
 const splitNav = (text: string) => {
   const navs: Array<{ path: string; label: string }> = [];
-  const clean = text.replace(NAV_RE, (_m, p, l) => { navs.push({ path: p.trim(), label: l.trim() }); return ''; }).replace(/\*\*(.+?)\*\*/g, '$1').replace(/^#+\s*/gm, '').trim();
+  const clean = text.replace(NAV_RE, (_m, p, l) => { if (!navs.some((n) => n.path === p.trim())) navs.push({ path: p.trim(), label: l.trim() }); return ''; }).replace(/\*\*(.+?)\*\*/g, '$1').replace(/^#+\s*/gm, '').trim();
   return { clean, navs };
 };
 

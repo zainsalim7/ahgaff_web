@@ -151,6 +151,10 @@ export default function AssistantSettingsScreen() {
 
         <View style={s.card} testID="assistant-access">
           <Text style={s.cardTitle}>🔑 من يُسمح له باستخدام المرشد</Text>
+          <View style={s.rowBetween}>
+            <Switch value={st.all_web_users !== false} onValueChange={(v) => save({ all_web_users: v })} testID="assistant-all-web-switch" />
+            <Text style={s.lbl}>كل مستخدمي النظام على الويب (كلٌّ ضمن صلاحياته ونطاقه)</Text>
+          </View>
           <Text style={s.lbl}>أدوار كاملة</Text>
           <View style={s.chips}>{st.roles.map((r: any) => { const on = (st.allowed_roles || []).includes(r.key); return (
             <TouchableOpacity key={r.key} onPress={() => save({ allowed_roles: on ? st.allowed_roles.filter((x: string) => x !== r.key) : [...(st.allowed_roles || []), r.key] })} style={[s.chip, on && s.chipOn]} testID={`assistant-role-${r.key}`}><Text style={[s.chipTxt, on && { color: '#fff' }]}>{r.label}</Text></TouchableOpacity>); })}</View>

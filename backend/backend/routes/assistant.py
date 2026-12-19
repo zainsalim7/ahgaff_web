@@ -39,7 +39,7 @@ PROVIDERS = [
 ]
 UNIVERSAL_PROVIDERS = {p["key"] for p in PROVIDERS if p["universal"]}
 DEFAULTS = {"enabled": True, "name": "مرشد الأحقاف", "provider": "openai", "model": "gpt-5.4", "daily_limit": 60,
-            "allowed_roles": [], "allowed_user_ids": [], "extra_instructions": "", "provider_keys": {}, "knowledge_notes": [], "tools_enabled": True}
+            "allowed_roles": [], "allowed_user_ids": [], "extra_instructions": "", "provider_keys": {}, "knowledge_notes": [], "tools_enabled": True, "all_web_users": True}
 
 
 def _fernet():
@@ -124,12 +124,20 @@ def can_use(user: dict, st: dict) -> bool:
         return True
     if not st.get("enabled"):
         return False
+    if st.get("all_web_users", True) and user["role"] not in (UserRole.STUDENT, UserRole.TEACHER):  # كل مستخدمي الويب
+        return True
     return has_permission(user, Permission.USE_ASSISTANT) or user["role"] in (st.get("allowed_roles") or []) or user["id"] in (st.get("allowed_user_ids") or [])
+
+
+async def _in_council(db, user: dict) -> bool:
+    return await db.councils.count_documents({"deleted_at": None, "members": {"$elemMatch": {"user_id": str(user["id"]), "active": True}}}, limit=1) > 0
 
 
 def visible_screens(user: dict) -> List[dict]:
     out = []
     for sc in SCREENS:
+        if sc.get("council") and not user.get("_council") and user["role"] != UserRole.ADMIN:
+            continue
         if sc["roles"] and user["role"] not in sc["roles"] and user["role"] != UserRole.ADMIN:
             continue
         if sc["permissions"] and user["role"] != UserRole.ADMIN and not any(has_permission(user, p) for p in sc["permissions"]):
@@ -164,6 +172,7 @@ def system_prompt(user: dict, st: dict, route: Optional[str], knowledge: str = "
 مهمتك: إرشاد المستخدم خطوة بخطوة لإنجاز مهامه داخل النظام بدقة وحرص، وشرح القواعد واللوائح، وتوجيهه إلى الشاشة الصحيحة.
 قيود صارمة:
 1) أنت لا تنفّذ أي عملية ولا تعدّل بيانات — فقط ترشد. يمكنك قراءة أرقام وإحصائيات محدودة عبر الأدوات المتاحة لك (وهي مقيدة تلقائياً بصلاحيات هذا المستخدم). إن طُلب تنفيذ شيء: اشرح كيف يفعله المستخدم بنفسه.
+8) للوصول إلى بيان طالب أو مدرس أو محاضرة: ابحث بالأداة المناسبة (search_students/search_teachers/search_courses) ثم اقرأ البيان (student_overview/teacher_overview/find_lectures) واعرض خلاصته، وأضف رابط الفتح الذي تعيده الأداة بالصيغة [[nav:open_path|open_label]] حرفياً دون تغيير المعرّف. إن تعددت نتائج البحث فاعرضها مرقّمة واسأل أيها المقصود.
 7) عندما يسأل المستخدم عن أرقام أو نسب أو حالة فعلية (غياب طالب، إحصائيات مقرر، محاضرات اليوم، رصيد إجازة، أعذار معلّقة) استخدم الأدوات بدل التخمين؛ ابحث أولاً (search_courses/search_students) إن لم يكن لديك المعرّف؛ ثم اعرض الأرقام بوضوح مع ذكر أن المصدر «بيانات النظام الآن» وأن النسب من الساعات المنفَّذة. إن أعادت الأداة خطأ صلاحية فأخبره بلطف أن ذلك خارج نطاقه.
 2) أرشد فقط إلى الشاشات المتاحة لدور المستخدم المذكورة أدناه. إن سأل عن شيء خارج صلاحياته فأخبره بلطف أن ذلك من اختصاص دور آخر (اذكر الدور) دون شرح تفاصيله.
 3) لا تخترع ميزات أو أزراراً غير مذكورة؛ إن لم تكن متأكداً قل «لست متأكداً — راجع إدارة النظام».
@@ -200,6 +209,7 @@ class SettingsIn(BaseModel):
     extra_instructions: Optional[str] = None
     knowledge_notes: Optional[List[dict]] = None
     tools_enabled: Optional[bool] = None
+    all_web_users: Optional[bool] = None
 
 
 @router.get("/knowledge/stats")
@@ -232,10 +242,10 @@ async def knowledge_card(card_id: str, current_user: dict = Depends(get_current_
 
 
 ROLE_SUGGESTIONS = {
-    "admin": ["كم طالباً معرّضاً للحرمان في مقرر معيّن؟", "كم طلب عذر غياب ينتظر المراجعة؟", "كيف أنقل طلاباً جماعياً إلى مستوى آخر؟", "كيف أستورد الجدول الأسبوعي من Excel؟"],
+    "admin": ["افتح لي بيان الطالب رقم القيد …", "ما مقررات ومحاضرات المدرس …؟", "كم طلب عذر غياب ينتظر المراجعة؟", "كيف أنقل طلاباً جماعياً إلى مستوى آخر؟", "كيف أستورد الجدول الأسبوعي من Excel؟"],
     "dean": ["كم طلب عذر غياب ينتظر قراري؟", "ما نسب غياب طالب برقم قيده؟", "كيف أعتمد تبرير غياب أستاذ؟", "ما حدود الغياب المعتمدة في كليتي؟"],
     "department_head": ["ما إحصائيات غياب مقررات قسمي؟", "كيف أراجع تبريرات غياب الأساتذة؟", "ما محاضرات اليوم في قسمي؟", "كيف أوزّع طلاب مقرر على مجموعات؟"],
-    "registrar": ["كم عذر غياب مرضي ينتظر المراجعة؟", "كيف أقدّم عذراً نيابةً عن طالب؟", "ما نسب غياب الطالب رقم القيد …؟", "كيف أنقل طالباً بين الشعب؟"],
+    "registrar": ["افتح لي بيان الطالب رقم القيد …", "كيف أقدّم عذراً نيابةً عن طالب؟", "ما نسب غياب الطالب رقم القيد …؟", "كيف أنقل طالباً بين الشعب؟"],
     "registration_manager": ["كم طلب عذر غياب معلّق؟", "كيف أرحّل مقررات الفصل؟", "ما نسب غياب طالب معيّن؟", "كيف أنقل طلاباً جماعياً؟"],
     "teacher": ["ما محاضراتي اليوم؟", "من الطلاب المعرّضون للحرمان في مقرري؟", "ما رصيد إجازاتي؟", "كيف أسجّل الحضور لمجموعتي فقط؟"],
     "student": ["ما نسب غيابي وكم تبقّى لي قبل الإنذار؟", "ما محاضراتي اليوم؟", "كيف أقدّم عذر غياب مرضي؟", "ما حدود الغياب في اللائحة؟"],
@@ -261,6 +271,7 @@ def suggestions_for(user: dict, route: Optional[str]) -> List[str]:
 @router.get("/meta")
 async def meta(route: Optional[str] = None, current_user: dict = Depends(get_current_user)):
     st = await get_settings(get_db())
+    current_user["_council"] = await _in_council(get_db(), current_user)
     return {"can_use": can_use(current_user, st), "enabled": st["enabled"], "name": st["name"], "model": st["model"], "provider": st["provider"],
             "is_admin": current_user["role"] == UserRole.ADMIN, "suggestions": suggestions_for(current_user, route),
             "tools": [TOOL_LABELS.get(t["function"]["name"], t["function"]["name"]) for t in tools_for(current_user)] if st.get("tools_enabled", True) else []}
@@ -441,6 +452,7 @@ async def chat(data: ChatIn, current_user: dict = Depends(get_current_user)):
     st = await get_settings(db)
     if not can_use(current_user, st):
         raise HTTPException(status_code=403, detail="المرشد غير متاح لحسابك")
+    current_user["_council"] = await _in_council(db, current_user)
     msg = (data.message or "").strip()
     if not msg or len(msg) > 2000:
         raise HTTPException(status_code=400, detail="الرسالة فارغة أو طويلة جداً")

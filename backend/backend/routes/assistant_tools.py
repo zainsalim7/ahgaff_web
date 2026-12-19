@@ -8,6 +8,7 @@ from fastapi import HTTPException
 
 from models.permissions import UserRole
 
+STAFF_WEB = {"admin", "dean", "department_head", "registrar", "registration_manager", "university_president"}
 STAFF_ACADEMIC = {"admin", "dean", "department_head", "registrar", "registration_manager", "teacher", "university_president"}
 
 
@@ -184,15 +185,117 @@ async def pending_student_excuses(db, user: dict) -> dict:
             "sample": [{"student": i.get("student_name"), "type": i.get("excuse_type") or i.get("type"), "route": i.get("route"), "from": i.get("from_date") or i.get("start_date"), "to": i.get("to_date") or i.get("end_date")} for i in items[:8]]}
 
 
+async def student_overview(db, user: dict, student_db_id: str) -> dict:
+    """بيان الطالب: بياناته الأساسية ومقرراته ورابط صفحته"""
+    oid = _oid(student_db_id)
+    q = {"_id": oid} if oid else {"$or": [{"student_id": student_db_id.strip()}, {"reference_number": student_db_id.strip()}]}
+    st = await db.students.find_one({**q, **(await _scope(user, "students"))})
+    if not st:
+        raise PermissionError("الطالب غير موجود أو خارج نطاق صلاحياتك")
+    dep = await db.departments.find_one({"_id": _oid(st.get("department_id"))}, {"name": 1, "faculty_id": 1}) if _oid(st.get("department_id")) else None
+    fac = await db.faculties.find_one({"_id": _oid((dep or {}).get("faculty_id") or st.get("faculty_id"))}, {"name": 1}) if _oid((dep or {}).get("faculty_id") or st.get("faculty_id")) else None
+    cids = [e["course_id"] for e in await db.enrollments.find({"student_id": str(st["_id"])}, {"course_id": 1}).to_list(200)]
+    sem = await db.semesters.find_one({"status": "active"}, {"_id": 1})
+    cq = {"_id": {"$in": [o for o in (_oid(c) for c in cids) if o]}, "is_active": True, **({"semester_id": str(sem["_id"])} if sem else {})}
+    courses = await db.courses.find(cq, {"name": 1, "code": 1, "teacher_name": 1, "section": 1}).limit(40).to_list(40)
+    return {"student": {"name": st.get("full_name") or st.get("name"), "student_number": st.get("student_id"), "reference_number": st.get("reference_number"),
+                        "faculty": (fac or {}).get("name"), "department": (dep or {}).get("name"), "level": st.get("level"), "section": st.get("section"),
+                        "status": STUDENT_STATUS.get(st.get("status") or "active", st.get("status")), "nationality": st.get("nationality"), "phone": st.get("phone"),
+                        "has_account": bool(st.get("user_id"))},
+            "current_courses": [{"course_id": str(c["_id"]), "name": c.get("name"), "code": c.get("code"), "teacher": c.get("teacher_name"), "section": c.get("section")} for c in courses],
+            "open_path": f"/student-details?studentId={st['_id']}", "open_label": f"بيان الطالب {st.get('full_name') or ''}".strip()}
+
+
+async def search_teachers(db, user: dict, query: str = "", limit: int = 8) -> dict:
+    q = {**(await _scope(user, "teachers"))}
+    if query.strip():
+        q["$or"] = [{"full_name": _rx(query)}, {"teacher_id": _rx(query)}, {"employee_number": _rx(query)}]
+    rows = await db.teachers.find(q, {"full_name": 1, "teacher_id": 1, "academic_title": 1, "department_id": 1, "is_active": 1}).limit(limit).to_list(limit)
+    deps = {str(d["_id"]): d.get("name", "") for d in await db.departments.find({"_id": {"$in": [o for o in (_oid(r.get("department_id")) for r in rows) if o]}}, {"name": 1}).to_list(50)}
+    return {"count": len(rows), "teachers": [{"teacher_db_id": str(r["_id"]), "name": r.get("full_name"), "teacher_number": r.get("teacher_id"), "title": r.get("academic_title"),
+                                               "department": deps.get(str(r.get("department_id")), ""), "active": r.get("is_active", True)} for r in rows]}
+
+
+async def teacher_overview(db, user: dict, teacher_db_id: str) -> dict:
+    """بيان المدرس: بياناته ومقرراته في الفصل الحالي ومحاضراته القادمة ورابط صفحته"""
+    oid = _oid(teacher_db_id)
+    q = {"_id": oid} if oid else {"teacher_id": teacher_db_id.strip()}
+    tc = await db.teachers.find_one({**q, **(await _scope(user, "teachers"))})
+    if not tc:
+        raise PermissionError("المدرس غير موجود أو خارج نطاق صلاحياتك")
+    tid = str(tc["_id"])
+    dep = await db.departments.find_one({"_id": _oid(tc.get("department_id"))}, {"name": 1}) if _oid(tc.get("department_id")) else None
+    sem = await db.semesters.find_one({"status": "active"}, {"_id": 1, "name": 1})
+    courses = await db.courses.find({"teacher_id": tid, "is_active": True, **({"semester_id": str(sem["_id"])} if sem else {})}, {"name": 1, "code": 1, "level": 1, "section": 1}).limit(40).to_list(40)
+    today = _today()
+    lecs = await db.lectures.find({"teacher_id": tid, "date": {"$gte": today}, "status": {"$ne": "cancelled"}}, LEC_FIELDS).sort([("date", 1), ("start_time", 1)]).limit(8).to_list(8)
+    return {"teacher": {"name": tc.get("full_name"), "teacher_number": tc.get("teacher_id"), "title": tc.get("academic_title"), "department": (dep or {}).get("name"),
+                        "weekly_hours": tc.get("weekly_hours"), "phone": tc.get("phone"), "active": tc.get("is_active", True), "has_account": bool(tc.get("user_id"))},
+            "semester": (sem or {}).get("name"),
+            "courses": [{"course_id": str(c["_id"]), "name": c.get("name"), "code": c.get("code"), "level": c.get("level"), "section": c.get("section")} for c in courses],
+            "upcoming_lectures": [_lec(x) for x in lecs],
+            "open_path": f"/teacher-courses?teacherId={tid}", "open_label": f"مقررات المدرس {tc.get('full_name') or ''}".strip()}
+
+
+async def find_lectures(db, user: dict, course_id: str = "", teacher_db_id: str = "", date: str = "", date_to: str = "") -> dict:
+    """محاضرات مقرر أو مدرس في يوم أو فترة — ضمن مقررات نطاق المستخدم"""
+    if not course_id and not teacher_db_id and not date:
+        raise ValueError("حدد مقرراً أو مدرساً أو تاريخاً")
+    q: dict = {}
+    if course_id:
+        await _visible_course(db, user, course_id)
+        q["course_id"] = course_id
+    else:
+        cq = {**(await _scope(user, "courses"))}
+        if teacher_db_id:
+            if not await db.teachers.find_one({"_id": _oid(teacher_db_id), **(await _scope(user, "teachers"))}, {"_id": 1}):
+                raise PermissionError("المدرس غير موجود أو خارج نطاق صلاحياتك")
+            q["teacher_id"] = teacher_db_id
+        if cq:
+            q["course_id"] = {"$in": [str(c["_id"]) for c in await db.courses.find(cq, {"_id": 1}).to_list(3000)]}
+    d1 = (date or _today())[:10]
+    q["date"] = {"$gte": d1, "$lte": (date_to or d1)[:10]} if (date or date_to or not (course_id or teacher_db_id)) else {"$gte": d1}
+    lecs = await db.lectures.find(q, LEC_FIELDS).sort([("date", 1), ("start_time", 1)]).limit(40).to_list(40)
+    out = {"count": len(lecs), "lectures": [_lec(x) for x in lecs], "note": "يُعرض حتى 40 محاضرة"}
+    if course_id:
+        out.update({"open_path": f"/course-lectures?courseId={course_id}", "open_label": "محاضرات المقرر"})
+    return out
+
+
+STUDENT_STATUS = {"active": "مستمر", "repeat": "إعادة", "expelled": "مفصول", "frozen": "مجمَّد", "graduated": "متخرج"}
+LEC_STATUS = {"scheduled": "مجدولة", "completed": "منفَّذة", "cancelled": "ملغاة", "absent": "غياب المدرس", "absent_excused": "غياب المدرس بعذر"}
+LEC_FIELDS = {"course_id": 1, "course_name": 1, "teacher_name": 1, "date": 1, "start_time": 1, "end_time": 1, "room": 1, "status": 1, "group_name": 1}
+
+
+def _today() -> str:
+    from datetime import datetime, timedelta, timezone
+    return (datetime.now(timezone.utc) + timedelta(hours=3)).strftime("%Y-%m-%d")
+
+
+def _lec(x: dict) -> dict:
+    return {"course": x.get("course_name"), "course_id": x.get("course_id"), "teacher": x.get("teacher_name"), "date": x.get("date"), "time": f"{x.get('start_time')}–{x.get('end_time')}",
+            "room": x.get("room"), "group": x.get("group_name"), "status": LEC_STATUS.get(x.get("status"), x.get("status"))}
+
+
+P_STU, P_TCH, P_CRS = ("view_students", "manage_students"), ("view_teachers", "manage_teachers"), ("view_courses", "manage_courses", "view_lectures", "manage_lectures")
+
 TOOLS = {
-    "search_courses": {"fn": search_courses, "roles": STAFF_ACADEMIC, "desc": "البحث عن مقرر بالاسم أو الرمز أو اسم الأستاذ ضمن نطاق صلاحيات المستخدم (يعيد course_id والمجموعات).",
+    "search_courses": {"fn": search_courses, "roles": STAFF_ACADEMIC, "perms": P_CRS, "desc": "البحث عن مقرر بالاسم أو الرمز أو اسم الأستاذ ضمن نطاق صلاحيات المستخدم (يعيد course_id والمجموعات).",
                        "params": {"query": {"type": "string", "description": "جزء من اسم المقرر أو رمزه أو اسم الأستاذ (قد يكون فارغاً لعرض أول المقررات)"}}},
-    "course_absence_stats": {"fn": course_absence_stats, "roles": STAFF_ACADEMIC, "desc": "إحصائيات غياب مقرر وفق اللائحة: عدد المحاضرات المنفذة، توزيع الطلاب حسب الحالة، والطلاب المعرّضون للإنذار/الحرمان. استخدم search_courses أولاً للحصول على course_id.",
+    "course_absence_stats": {"fn": course_absence_stats, "roles": STAFF_ACADEMIC, "perms": P_CRS, "desc": "إحصائيات غياب مقرر وفق اللائحة: عدد المحاضرات المنفذة، توزيع الطلاب حسب الحالة، والطلاب المعرّضون للإنذار/الحرمان. استخدم search_courses أولاً للحصول على course_id.",
                              "params": {"course_id": {"type": "string"}, "group": {"type": "string", "description": "رمز المجموعة (اختياري)"}}, "required": ["course_id"]},
-    "search_students": {"fn": search_students, "roles": STAFF_ACADEMIC, "desc": "البحث عن طالب بالاسم أو رقم القيد ضمن نطاق صلاحيات المستخدم.",
+    "search_students": {"fn": search_students, "roles": STAFF_ACADEMIC, "perms": P_STU, "desc": "البحث عن طالب بالاسم أو رقم القيد ضمن نطاق صلاحيات المستخدم.",
                         "params": {"query": {"type": "string"}}, "required": ["query"]},
-    "student_absence_summary": {"fn": student_absence_summary, "roles": STAFF_ACADEMIC, "desc": "نسب غياب طالب في كل مقرراته (ضمن نطاق المستخدم) وفق اللائحة. يقبل student_db_id من نتائج البحث أو رقم القيد.",
+    "student_absence_summary": {"fn": student_absence_summary, "roles": STAFF_ACADEMIC, "perms": P_STU, "desc": "نسب غياب طالب في كل مقرراته (ضمن نطاق المستخدم) وفق اللائحة. يقبل student_db_id من نتائج البحث أو رقم القيد.",
                                 "params": {"student_db_id": {"type": "string"}}, "required": ["student_db_id"]},
+    "student_overview": {"fn": student_overview, "roles": STAFF_WEB, "perms": P_STU, "desc": "بيان طالب: كليته وقسمه ومستواه وحالته ومقرراته الحالية ورابط فتح صفحته. يقبل student_db_id من نتائج البحث أو رقم القيد.",
+                         "params": {"student_db_id": {"type": "string"}}, "required": ["student_db_id"]},
+    "search_teachers": {"fn": search_teachers, "roles": STAFF_WEB, "perms": P_TCH, "desc": "البحث عن مدرس بالاسم أو رقمه ضمن نطاق صلاحيات المستخدم (يعيد teacher_db_id).",
+                        "params": {"query": {"type": "string"}}, "required": ["query"]},
+    "teacher_overview": {"fn": teacher_overview, "roles": STAFF_WEB, "perms": P_TCH, "desc": "بيان مدرس: قسمه ولقبه ومقرراته في الفصل الحالي ومحاضراته القادمة ورابط فتح صفحته. استخدم search_teachers أولاً.",
+                         "params": {"teacher_db_id": {"type": "string"}}, "required": ["teacher_db_id"]},
+    "find_lectures": {"fn": find_lectures, "roles": STAFF_WEB, "perms": P_CRS, "desc": "محاضرات مقرر أو مدرس في يوم أو فترة (التاريخ بصيغة YYYY-MM-DD؛ بلا تاريخ: القادمة للمقرر أو المدرس، ومحاضرات اليوم إن لم يُحدَّد أيٌّ منهما). يعيد الوقت والقاعة والحالة ورابط محاضرات المقرر.",
+                      "params": {"course_id": {"type": "string"}, "teacher_db_id": {"type": "string"}, "date": {"type": "string"}, "date_to": {"type": "string"}}},
     "my_absence_summary": {"fn": my_absence_summary, "roles": {"student"}, "desc": "نسب غياب الطالب الحالي في كل مقرراته وما تبقى له قبل الإنذار/الحرمان.", "params": {}},
     "my_leaves": {"fn": my_leaves, "roles": None, "desc": "رصيد إجازات الموظف/الأستاذ الحالي وطلباته الأخيرة وعدد طلبات فريقه المعلّقة.", "params": {}},
     "my_courses_today": {"fn": my_courses_today, "roles": None, "desc": "محاضرات اليوم للمستخدم الحالي (مقرراته أو مقررات نطاقه).", "params": {}},
@@ -200,10 +303,16 @@ TOOLS = {
 }
 
 
+def _tool_ok(user: dict, t: dict) -> bool:
+    """متاحة للدور، أو لمن يملك إحدى صلاحياتها (الأدوار المخصصة) — والنطاق يُفرض داخل الأداة دائماً"""
+    from .deps import has_permission
+    return t["roles"] is None or user["role"] == UserRole.ADMIN or user["role"] in t["roles"] or any(has_permission(user, p) for p in t.get("perms") or ())
+
+
 def tools_for(user: dict) -> List[dict]:
     out = []
     for name, t in TOOLS.items():
-        if t["roles"] is not None and user["role"] not in t["roles"] and user["role"] != UserRole.ADMIN:
+        if not _tool_ok(user, t):
             continue
         if name == "my_absence_summary" and user["role"] != UserRole.STUDENT:
             continue
@@ -213,12 +322,13 @@ def tools_for(user: dict) -> List[dict]:
 
 
 TOOL_LABELS = {"search_courses": "يبحث عن المقرر", "course_absence_stats": "يقرأ إحصائيات غياب المقرر", "search_students": "يبحث عن الطالب", "student_absence_summary": "يقرأ نسب غياب الطالب",
-               "my_absence_summary": "يقرأ نسب غيابك", "my_leaves": "يقرأ رصيد إجازاتك", "my_courses_today": "يقرأ محاضرات اليوم", "pending_student_excuses": "يعدّ الأعذار المعلّقة"}
+               "my_absence_summary": "يقرأ نسب غيابك", "my_leaves": "يقرأ رصيد إجازاتك", "my_courses_today": "يقرأ محاضرات اليوم", "pending_student_excuses": "يعدّ الأعذار المعلّقة",
+               "student_overview": "يقرأ بيان الطالب", "search_teachers": "يبحث عن المدرس", "teacher_overview": "يقرأ بيان المدرس", "find_lectures": "يبحث عن المحاضرات"}
 
 
 async def run_tool(db, user: dict, name: str, args: dict) -> str:
     t = TOOLS.get(name)
-    if not t or (t["roles"] is not None and user["role"] not in t["roles"] and user["role"] != UserRole.ADMIN):
+    if not t or not _tool_ok(user, t):
         return json.dumps({"error": "الأداة غير متاحة لدورك"}, ensure_ascii=False)
     try:
         allowed = set(t["params"].keys())

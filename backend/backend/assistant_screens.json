@@ -572,7 +572,9 @@
   "label": "إعدادات تحديث التطبيقات",
   "path": "/app-versions",
   "permissions": [],
-  "roles": []
+  "roles": [
+   "admin"
+  ]
  },
  {
   "id": "roles",
@@ -619,5 +621,177 @@
    "purge_trash"
   ],
   "roles": []
+ },
+ {
+  "id": "student-results",
+  "label": "النتائج",
+  "path": "/student-results",
+  "permissions": [
+   "view_results",
+   "manage_results"
+  ],
+  "roles": []
+ },
+ {
+  "id": "results-center",
+  "label": "مركز النتائج",
+  "path": "/results-center",
+  "permissions": [
+   "rc_view",
+   "rc_enter_coursework",
+   "rc_enter_exams",
+   "rc_board_decisions",
+   "rc_approve",
+   "rc_manage_settings"
+  ],
+  "roles": []
+ },
+ {
+  "id": "video-production",
+  "label": "الإنتاج المرئي",
+  "path": "/video-production",
+  "permissions": [
+   "vp_view",
+   "vp_manage_contracts",
+   "vp_studio",
+   "vp_payments",
+   "vp_studio_manager"
+  ],
+  "roles": []
+ },
+ {
+  "id": "vp-plan",
+  "label": "برنامج التصوير",
+  "path": "/vp-plan",
+  "permissions": [
+   "vp_manage_plan"
+  ],
+  "roles": []
+ },
+ {
+  "id": "vp-studio-manager",
+  "label": "مدير الأستوديو",
+  "path": "/vp-studio-manager",
+  "permissions": [
+   "vp_studio_manager"
+  ],
+  "roles": []
+ },
+ {
+  "id": "vp-editing",
+  "label": "المونتاج",
+  "path": "/vp-editing",
+  "permissions": [
+   "vp_editor",
+   "vp_studio_manager"
+  ],
+  "roles": []
+ },
+ {
+  "id": "student-requests",
+  "label": "طلبات الطلاب",
+  "path": "/student-requests",
+  "permissions": [
+   "manage_student_requests",
+   "manage_student_excuses",
+   "manage_request_types"
+  ],
+  "roles": []
+ },
+ {
+  "id": "report-absence-summary",
+  "label": "المحصلة النهائية للغياب",
+  "path": "/report-absence-summary",
+  "permissions": [
+   "report_warnings"
+  ],
+  "roles": []
+ },
+ {
+  "id": "management-dashboard",
+  "label": "لوحة التقارير الإدارية",
+  "path": "/management-dashboard",
+  "permissions": [],
+  "roles": [
+   "admin"
+  ]
+ },
+ {
+  "id": "hr-contracts",
+  "label": "عقود الموظفين",
+  "path": "/hr-contracts",
+  "permissions": [
+   "hr_manage_contracts"
+  ],
+  "roles": []
+ },
+ {
+  "id": "hr-my-contracts",
+  "label": "عقودي ومستحقاتي",
+  "path": "/hr-my-contracts",
+  "permissions": [],
+  "roles": []
+ },
+ {
+  "id": "prep-leave-periods",
+  "label": "إجازة التحضير",
+  "path": "/prep-leave-periods",
+  "permissions": [
+   "manage_prep_leave"
+  ],
+  "roles": []
+ },
+ {
+  "id": "faculty-board",
+  "label": "مجلس الكلية",
+  "path": "/faculty-board",
+  "permissions": [
+   "manage_faculty_board"
+  ],
+  "roles": []
+ },
+ {
+  "id": "result-blocks",
+  "label": "حجب النتائج",
+  "path": "/result-blocks",
+  "permissions": [
+   "manage_result_blocks"
+  ],
+  "roles": []
+ },
+ {
+  "id": "meetings",
+  "label": "اجتماعات ومجالس الجامعة",
+  "path": "/meetings",
+  "permissions": [],
+  "roles": [],
+  "council": true
+ },
+ {
+  "id": "assistant-settings",
+  "label": "مرشد الأحقاف (الذكاء الاصطناعي)",
+  "path": "/assistant-settings",
+  "permissions": [],
+  "roles": [
+   "admin"
+  ]
+ },
+ {
+  "id": "default-credentials",
+  "label": "بيانات الدخول الافتراضية",
+  "path": "/default-credentials",
+  "permissions": [],
+  "roles": [
+   "admin"
+  ]
+ },
+ {
+  "id": "advanced-access-control",
+  "label": "مركز الصلاحيات المتقدم",
+  "path": "/advanced-access-control",
+  "permissions": [],
+  "roles": [
+   "admin"
+  ]
  }
 ]
