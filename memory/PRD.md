@@ -575,3 +575,12 @@
 - صلاحيتان جديدتان (ديسمبر 2026): `manage_result_blocks` (صفحة الحجب فقط؛ غير المربوط بكلية/قسم = الجامعة كلها في الحجب فقط — `_user_scope` في result_blocks.py) و`manage_university_councils` (تعريف مجالس مستوى الجامعة: الأمناء/الجامعة/لجانها). اختبار: `tests/test_perm_blocks_and_top_councils.py`.
 - دخول المدرس للويب (ديسمبر 2026): مسموح فقط إن كان رئيس/نائب/أمين سر مجلس (`routes/auth.py`)، ومحصور في `/meetings` (حارس في `app/_layout.tsx` + `(tabs)/_layout.tsx` + `login.tsx`). الأعضاء العاديون: تطبيق فقط. المتبقي: شاشة المجالس (اطلاع + توقيع) في `teacher-app`.
 - استثناء مقرر = استثناء كل شُعبه (`excluded_ids` في results_center.py، `_groups` في rc_level_extras.py).
+
+## 2026-12-19 — المجالس: دخول المدرس المحرر + الهجري + الدعوة + الذكاء
+- المدرس رئيس/نائب/أمين سر مجلس يدخل الويب لصفحة /meetings فقط (tests/test_meetings_teacher_web.py).
+- التاريخ الهجري (أم القرى) تلقائياً في محضر PDF، مستخرج القرار، الدعوة، وشاشة الجلسة (`hdate` في services/meeting_pdf.py، `hijri` في mtUi.tsx).
+- منتقي تاريخ/وقت `PickField` بدل الإدخال النصي (الجلسة، جلسة جديدة، موعد التنفيذ).
+- «بيانات الجلسة»: قسم بنود جدول الأعمال `AgendaDraft` + نافذة الدعوة `InviteModal` (نص قابل للتعديل، إرسال للحسابات، واتساب، بريد، نسخ) — SessionInvite.tsx؛ GET /meetings/sessions/{id}/invite-text، و`invite_text` يُحفظ على الجلسة.
+- «جدول الأعمال»: بنود مطوية (accordion) + مساعد صياغة `AiAssist` كمقترح يُعتمد/يُرفض — POST /meetings/sessions/{id}/ai (claude-sonnet-5-5 عبر EMERGENT_LLM_KEY).
+- اختبار: iteration_247 (12/12 backend + واجهة). tests/test_meetings_invite_ai.py.
+- مؤجل: (ج) اطلاع/توقيع الأعضاء في تطبيق المدرس.

@@ -1,0 +1,31 @@
+{
+  "summary": "Full backend + frontend testing of the new /meetings UX requirements (iteration 247): dynamic date/time pickers with auto-Hijri, invite modal with WhatsApp/email/copy, collapsible agenda accordion, and AI suggestion (accept/reject without mutating original). Backend: existing 3 tests in test_meetings_councils.py pass; added new test_meetings_invite_ai.py with 9 focused tests covering GET /invite-text (shape, isolation 403), POST /ai (empty text 400 for rewrite_discussion and rewrite_decision, empty discussion 400 for draft_decision, unknown mode 400, outsider 403, live happy path returns non-empty text ~2s), and resend invite (400 before invited / 200 after). Total 12/12 backend tests pass (18.5s). Frontend E2E on preview URL: logged in as admin, created a TEST_UI_council_v2 via API, navigated to /meetings?council=<id>, opened «جلسة جديدة»: confirmed session-new-date is input type=date, session-new-time is type=time, and session-new-date-hijri shows '16 رجب 1448هـ' after filling 2026-12-25. Created the session and verified in editor: session-date type=date, session-start/session-end type=time, session-date-hijri present, session-status 'مسودة'. Added two draft items via draft-item-add, filled title/presenter, session-save returned 'تم الحفظ'. Opened session-invite-open → invite-modal appears with invite-text containing council name + session kind/number + year + hijri+gregorian dates + place + agenda titles + 'ما يستجد من أعمال'; invite-info shows '1 عضو مرتبط بحساب' + without_account list; invite-send/whatsapp/email/copy buttons all present. Clicking invite-send returned 'أُرسلت الدعوة إلى 1 عضو مرتبط بحساب', session-status flipped to 'وُجّهت الدعوة', and session-invite-open button label changed to 'إعادة توجيه الدعوة'. Agenda tab: items start collapsed (no item-discussion-0 rendered); clicking item-head-0 opens item 0 (discussion/decision/due-type=date visible); clicking item-head-1 collapses 0 and opens 1 (single-open accordion). AI assist: typed discussion in item 0; item-ai-rewrite_discussion-0 & item-ai-draft_decision-0 visible; rewrite_decision button hidden while decision is empty. Clicked rewrite_discussion → item-ai-suggestion-0 appeared in ~2s with 164 chars, original discussion value UNCHANGED. Clicked item-ai-reject-0 → suggestion vanished, discussion still unchanged. Clicked draft_decision → suggestion in ~1s; item-ai-accept-0 populated item-decision-0 (120 chars); item-ai-rewrite_decision-0 now visible. All TEST_UI_ data cleaned from MongoDB.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/login", "issues": ["Login submit is a Text node styled as a button, not a <button>. Playwright button:has-text(...) misses it; had to use get_by_text('تسجيل الدخول'). Consider wrapping in semantic <button> or add data-testid='login-submit' for test stability."]}
+    ]
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_meetings_invite_ai.py",
+    "/app/backend/tests/test_meetings_councils.py",
+    "/app/test_reports/pytest/meetings_all.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "meeting_followup.py: ai_assist correctly branches source by mode (discussion vs decision) and returns 400 with right Arabic message; good.",
+    "ai_assist returns 503 only when EMERGENT_LLM_KEY missing — appropriate and non-fatal; retry logic not present, but a single call takes 1-2s in practice.",
+    "invite_text() includes hijri date via services.meeting_pdf.hdate — hijri render works in invite_text and session-date-hijri; consistent.",
+    "SessionAgenda.tsx: accordion single-open (opening item closes others) works; item-ai-suggestion hides original field edits — AI never mutates until accept, which matches the spec exactly.",
+    "SessionInvite.tsx: invite-send relies on text.trim() non-empty and busy flag — both honored. WhatsApp uses https://wa.me/?text=... and mailto subject includes council name — correct."
+  ],
+  "updated_files": ["/app/backend/tests/test_meetings_invite_ai.py"],
+  "success_rate": {"backend": "100% (12/12)", "frontend": "100% of specified testids verified interactively; AI suggest/accept/reject verified against live LLM"},
+  "test_credentials": "admin/admin123",
+  "seed_data_creation": "Created 1 TEST_UI_council_v2 + 1 session + 2 TEST_mia_* users during backend tests; all deleted at teardown. MongoDB verified 0 TEST_UI_ leftovers.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run: pytest backend/tests/test_meetings_councils.py backend/tests/test_meetings_invite_ai.py — 12 tests, ~19s. AI live call takes 1-3s per request; module fixture creates council+session+members on first run. Frontend login: Arabic placeholders, no data-testid on login button — use get_by_text('تسجيل الدخول').first.click() after filling placeholders."
+}
