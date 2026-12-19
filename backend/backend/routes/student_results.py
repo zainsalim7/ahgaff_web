@@ -175,8 +175,6 @@ async def get_my_results(current_user: dict = Depends(get_current_user)):
     if await _student_paused(db, student):
         return {"levels": [], "paused": True, "message": PAUSED_MSG}
     bm = await student_block(db, student)
-    if bm:
-        return {"levels": [], "paused": True, "message": bm}
     groups: dict = {}
     async for e in db.result_entries.find({"reg_no": reg}):
         groups.setdefault(e["level"], {}).setdefault(e["semester"], []).append(e)
@@ -189,7 +187,10 @@ async def get_my_results(current_user: dict = Depends(get_current_user)):
         return None
 
     out = [{"level": lvl, "first_semester": _cell(pick(lvl, 1)), "second_semester": _cell(pick(lvl, 2))} for lvl in sorted(groups)]
-    return {"levels": [x for x in out if any(x["first_semester"].values()) or any(x["second_semester"].values())]}
+    levels = [x for x in out if any(x["first_semester"].values()) or any(x["second_semester"].values())]
+    if bm and levels:  # رسالة الحجب تظهر فقط حين توجد نتيجة منشورة تُحجب
+        return {"levels": [], "paused": True, "message": bm}
+    return {"levels": levels}
 
 
 # ==================== جدول النتائج (الإدارة) ====================
@@ -826,8 +827,6 @@ async def get_my_grades(current_user: dict = Depends(get_current_user)):
     if await _student_paused(db, student):
         return {"semesters": [], "paused": True, "message": PAUSED_MSG}
     bm = await student_block(db, student)
-    if bm:
-        return {"semesters": [], "paused": True, "message": bm}
     sid, reg = str(student["_id"]), _text(student.get("student_id"))
     recs = await db.student_grades.find({"$or": [{"student_db_id": sid}] + ([{"student_db_id": {"$in": ["", None]}, "reg_no": reg}] if reg else [])}).to_list(100)
     draft_imports = {b["grade_import_id"] async for b in db.result_batches.find(
@@ -852,6 +851,8 @@ async def get_my_grades(current_user: dict = Depends(get_current_user)):
                          "stage_label": {"first": "دور أول", "second": "دور ثان", "tasfiya": "تصفية", "exceptional": "استثنائي"}.get(g.get("stage") or "first")}
                         for g in r.get("grades", [])],
         })
+    if bm and out:
+        return {"semesters": [], "paused": True, "message": bm}
     return {"semesters": out}
 
 

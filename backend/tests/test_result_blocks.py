@@ -43,7 +43,11 @@ def env():
     sids = [str(mdb.students.find_one({"student_id": r})["_id"]) for r in (REG, REG2)]
     mdb.result_block_settings.delete_one({"_id": "feeding_arrears"})
     mdb.result_blocks.delete_many({})
+    mdb.result_entries.insert_one({"reg_no": REG, "level": 97, "semester": 1, "academic_year": "TEST_RB", "result": "ناجح"})
+    mdb.student_grades.insert_one({"student_db_id": sids[0], "reg_no": REG, "level": 97, "semester_no": 1, "academic_year": "TEST_RB", "grades": []})
     yield {"admin": login("admin", "admin123"), "stu": login(REG, "test1234"), "sid": sids[0], "sid2": sids[1]}
+    mdb.result_entries.delete_many({"academic_year": "TEST_RB"})
+    mdb.student_grades.delete_many({"academic_year": "TEST_RB"})
     mdb.result_blocks.delete_many({})
     if keep:
         mdb.result_blocks.insert_many(keep)
@@ -236,3 +240,19 @@ def test_scope_filters_and_pick_all(env):
     r = requests.get(f"{API}/results/blocks", headers=env["admin"], params={"ids_only": "true", "limit": 1}, timeout=30).json()
     assert r["total"] == len(r["ids"]) >= 2 and env["sid"] in r["ids"]
     assert requests.get(f"{API}/results/blocks", headers=env["admin"], params={"ids_only": "true", "months_min": 5}, timeout=30).json()["ids"] == [env["sid"]]
+
+
+def test_no_banner_without_published_result(env):
+    """المحجوب الذي لا نتيجة منشورة له لا تظهر له رسالة الحجب — تظهر عند النشر"""
+    sync(env, feed((REG, 9)))
+    assert me(env)[0].get("paused") is True
+    e, g = mdb.result_entries.find_one({"academic_year": "TEST_RB"}), mdb.student_grades.find_one({"academic_year": "TEST_RB"})
+    mdb.result_entries.delete_many({"academic_year": "TEST_RB"})
+    mdb.student_grades.delete_many({"academic_year": "TEST_RB"})
+    try:
+        a, b = me(env)
+        has = mdb.result_entries.count_documents({"reg_no": REG, "hidden": {"$ne": True}}) > 0  # نتائج أخرى منشورة لطالب الاختبار
+        assert not b.get("paused") and "message" not in b and (has or not a.get("paused"))
+    finally:
+        mdb.result_entries.insert_one(e)
+        mdb.student_grades.insert_one(g)
