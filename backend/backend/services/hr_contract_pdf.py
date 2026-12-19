@@ -1,5 +1,5 @@
 """PDF عقود الموظفين وكشف الحساب وسند الاستلام — بكليشة سجل الخطابات"""
-from .vp_pdf import _doc, _dots, _fill, _money, _para, _styles, fp_block, sign_table
+from .vp_pdf import _receipt_signs, _doc, _dots, _fill, _money, _para, _styles, fp_block, sign_table
 
 HC_VARS = {
     "day": "اليوم", "date": "تاريخ العقد", "ref_no": "رقم العقد", "employee_name": "اسم الموظف", "national_id": "رقم الهوية", "address": "العنوان",
@@ -187,6 +187,7 @@ def receipt_pdf(c: dict, x: dict, st: dict, lh: dict = None) -> bytes:
         P = lambda t_, s_="p": _para(t_, S[s_], W)
         rows = [[_ar(str(v)), _ar(k)] for k, v in (("رقم السند", x.get("receipt_no", "")), ("المبلغ", f"{_money(x['amount'])} {cur}"), ("النوع", kind),
                                                     ("تاريخ الصرف", x.get("date", "")), ("تاريخ تأكيد الاستلام", (x.get("received_at") or "")[:16].replace("T", " ")),
+                                                    *((("عن الفترة", x["_period"]), ("المتبقي عن الفترة بعد هذه الدفعة", f"{_money(x['_left'])} {cur}")) if x.get("_period") else ()),
                                                     ("البيان", x.get("note") or "—"), ("الموظف", c.get("employee_name", "")), ("العقد", c["ref_no"]))]
         t = Table(rows, colWidths=[W * 0.65, W * 0.35])
         t.setStyle(TableStyle([("FONTNAME", (0, 0), (-1, -1), "Amiri"), ("FONTNAME", (1, 0), (1, -1), "Amiri-Bold"), ("FONTSIZE", (0, 0), (-1, -1), 11.5),
@@ -195,8 +196,7 @@ def receipt_pdf(c: dict, x: dict, st: dict, lh: dict = None) -> bytes:
         return [P("سند استلام", "t"), Spacer(1, 6),
                 P(f"أقرّ أنا {c.get('employee_name', '')} باستلامي مبلغ ({_money(x['amount'])} {cur}) {kind} من {st.get('first_party_org') or 'كلية التعليم عن بُعد'} بموجب عقد العمل رقم {c['ref_no']}."),
                 Spacer(1, 8), t, Spacer(1, 10), P("تم تأكيد الاستلام إلكترونياً من الموظف، ويُعد هذا السند جزءاً من كشف حسابه."), Spacer(1, 24),
-                Table([[_ar("المستلم: ......................"), _ar("المحاسب: ......................")]], colWidths=[W / 2] * 2,
-                      style=TableStyle([("FONTNAME", (0, 0), (-1, -1), "Amiri-Bold"), ("FONTSIZE", (0, 0), (-1, -1), 11), ("ALIGN", (0, 0), (-1, -1), "CENTER")]))]
+                *_receipt_signs(c, W, S, Table, TableStyle, _ar)]
 
     return _doc(story, x.get("receipt_no", "receipt"), lh)
 

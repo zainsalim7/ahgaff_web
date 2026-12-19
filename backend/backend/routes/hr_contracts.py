@@ -173,10 +173,47 @@ def _balance(c: dict) -> dict:
             continue
         cr += x["amount"] if side == "credit" else 0
         db_ += x["amount"] if side == "debit" else 0
-        desc = KINDS[x["kind"]][0] + (f" — {x['period']}" if x.get("period") else "") + (f" — {x['note']}" if x.get("note") else "")
+        desc = KINDS[x["kind"]][0] + (f" — {x.get('period_label') or x['period']}" if x.get("period") else "") + (f" — {x['note']}" if x.get("note") else "")
         rows.append({"date": x.get("date", ""), "desc": desc, "credit": x["amount"] if side == "credit" else 0, "debit": x["amount"] if side == "debit" else 0,
                      "receipt_no": x.get("receipt_no", "")})
     return {"credit": cr, "debit": db_, "balance": cr - db_, "pending": pend, "rows": rows}
+
+
+def _pkey(x: dict) -> str:
+    """فترة الحركة: شهر (YYYY-MM) للراتب والساعات، أو مرحلة العمل المقطوع"""
+    return f"ms:{x.get('ref_id')}" if x["kind"] == "milestone" else (x.get("period") or "")
+
+
+def _periods(c: dict) -> list:
+    """لكل فترة: المستحق عنها والمستلم منها والمصروف بانتظار التأكيد والمتبقي"""
+    ps: dict = {}
+    for x in c.get("ledger") or []:
+        k = _pkey(x)
+        if not k:
+            continue
+        p = ps.setdefault(k, {"key": k, "label": k, "due": 0.0, "paid": 0.0, "pending": 0.0})
+        if x["kind"] in ("accrual", "hours", "milestone"):
+            p["due"] += x["amount"]
+            if x["kind"] == "milestone":
+                p["label"] = f"مرحلة: {x.get('note') or ''}"
+        elif x["kind"] == "payment":
+            p["paid" if x.get("status") == "received" else "pending"] += x["amount"]
+    out = []
+    for p in sorted(ps.values(), key=lambda p: (p["key"].startswith("ms:"), p["key"])):
+        left = round(p["due"] - p["paid"] - p["pending"], 2)
+        st = "paid" if p["due"] > 0 and p["due"] - p["paid"] < 0.01 else ("partial" if p["paid"] + p["pending"] > 0 else "unpaid")
+        out.append({**{k: round(v, 2) if isinstance(v, float) else v for k, v in p.items()}, "remaining": left, "status": st,
+                    "status_ar": {"paid": "مسدَّد", "partial": "مسدَّد جزئياً", "unpaid": "غير مسدَّد"}[st]})
+    return out
+
+
+def _summary(c: dict, b: dict) -> dict:
+    led = c.get("ledger") or []
+    ent = sum(x["amount"] for x in led if KINDS[x["kind"]][1] == "credit") - sum(x["amount"] for x in led if x["kind"] == "deduction")
+    rec = sum(x["amount"] for x in led if x["kind"] in CASH and x.get("status") == "received")
+    return {"entitled": round(ent, 2), "received": round(rec, 2), "pending": round(b["pending"], 2), "remaining": round(ent - rec, 2),
+            "percent": round(rec * 100 / ent) if ent > 0 else 0,
+            "unassigned": round(sum(x["amount"] for x in led if x["kind"] == "payment" and not x.get("period") and x.get("status") == "received"), 2)}
 
 
 def _out(c: dict) -> dict:
@@ -187,6 +224,7 @@ def _out(c: dict) -> dict:
     d["ledger"] = [{**x, "kind_ar": KINDS[x["kind"]][0], "side": KINDS[x["kind"]][1]} for x in c.get("ledger") or []]
     d["balance"] = {k: b[k] for k in ("credit", "debit", "balance", "pending")}
     d["ledger_rows"] = b["rows"]
+    d["periods"], d["summary"] = _periods(c), _summary(c, b)
     d["pay_type_ar"] = PAY_TYPES.get((c.get("fields") or {}).get("pay_type") or "monthly", "")
     hrs = c.get("hours") or []
     d["hours"] = sorted(hrs, key=lambda h: h["date"], reverse=True)
@@ -466,6 +504,44 @@ async def create_contract(body: ContractIn, u: dict = Depends(get_current_user))
     return {"id": str(r.inserted_id), "ref_no": d["ref_no"]}
 
 
+@router.get("/payments-report")
+async def payments_report(fmt: str = "", u: dict = Depends(get_current_user)):
+    """المستلم والمدفوع والمتبقي لكل عقد معمَّد وفتراته — ضمن نطاق المستخدم"""
+    _guard(u)
+    db = get_db()
+    allowed = await scope_employee_ids(db, u)
+    flt = {"status": {"$in": ["issued", "ended"]}, **({"employee_id": {"$in": allowed}} if allowed is not None else {})}
+    rows = []
+    for c in await db.hr_contracts.find(flt).sort("employee_name", 1).to_list(2000):
+        rows.append({"id": str(c["_id"]), "ref_no": c["ref_no"], "employee_name": c.get("employee_name", ""), "employee_no": c.get("employee_no", ""),
+                     "pay_type_ar": PAY_TYPES.get((c.get("fields") or {}).get("pay_type") or "monthly", ""), **_summary(c, _balance(c)), "periods": _periods(c)})
+    keys = ("entitled", "received", "pending", "remaining")
+    totals = {k: round(sum(r[k] for r in rows), 2) for k in keys}
+    if fmt != "xlsx":
+        return {"items": rows, "totals": totals}
+    import io
+    from openpyxl import Workbook
+    wb = Workbook()
+    ws = wb.active
+    ws.title, ws.sheet_view.rightToLeft = "العقود", True
+    ws.append(["رقم العقد", "الموظف", "الرقم الوظيفي", "نوع التعاقد", "إجمالي المستحق", "المستلم", "بانتظار التأكيد", "المتبقي", "نسبة المستلم %"])
+    for r in rows:
+        ws.append([r["ref_no"], r["employee_name"], r["employee_no"], r["pay_type_ar"], *[r[k] for k in keys], r["percent"]])
+    ws.append(["الإجمالي", "", "", "", *[totals[k] for k in keys], ""])
+    w2 = wb.create_sheet("الفترات")
+    w2.sheet_view.rightToLeft = True
+    w2.append(["رقم العقد", "الموظف", "الفترة", "المستحق", "المستلم", "بانتظار التأكيد", "المتبقي", "الحالة"])
+    for r in rows:
+        for p in r["periods"]:
+            w2.append([r["ref_no"], r["employee_name"], p["label"], p["due"], p["paid"], p["pending"], p["remaining"], p["status_ar"]])
+        if r["unassigned"]:
+            w2.append([r["ref_no"], r["employee_name"], "دفعات غير محددة الفترة", "", r["unassigned"], "", "", ""])
+    buf = io.BytesIO()
+    wb.save(buf)
+    return Response(content=buf.getvalue(), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": "attachment; filename=hr-contracts-payments.xlsx"})
+
+
 @router.get("/my")
 async def my_contracts(u: dict = Depends(get_current_user)):
     db = get_db()
@@ -616,7 +692,16 @@ async def add_ledger(cid: str, body: LedgerIn, u: dict = Depends(get_current_use
         b = _balance(c)
         if body.amount > b["balance"] - b["pending"] + 0.001:
             raise HTTPException(status_code=400, detail=f"الدفعة تتجاوز الرصيد المستحق للموظف ({b['balance'] - b['pending']:,.0f}) — سجّل الاستحقاق أولاً أو اصرفها كسلفة")
-    x = {"id": str(ObjectId()), "kind": body.kind, "amount": round(body.amount, 2), "date": body.date[:10], "note": body.note.strip(), "period": body.period[:7],
+    plabel = ""
+    if body.kind == "payment" and body.period:  # الدفعة المربوطة بفترة لا تتجاوز المستحق عنها — وتُترك الفترة فارغة للصرف خارج هذا القيد
+        p = next((p for p in _periods(c) if p["key"] == body.period), None)
+        if not p or p["due"] <= 0:
+            raise HTTPException(status_code=400, detail="لا يوجد استحقاق مسجَّل عن هذه الفترة — سجّل الاستحقاق أولاً أو امسح الفترة")
+        if body.amount > p["remaining"] + 0.001:
+            raise HTTPException(status_code=400, detail=f"صُرف عن {p['label']} {p['paid'] + p['pending']:,.0f} من {p['due']:,.0f} والمتبقي {max(p['remaining'], 0):,.0f} — خفّض المبلغ أو امسح الفترة لصرفه دون ربط")
+        plabel = p["label"]
+    x = {"id": str(ObjectId()), "kind": body.kind, "amount": round(body.amount, 2), "date": body.date[:10], "note": body.note.strip(),
+         "period": body.period[:40] if body.kind == "payment" else (body.period[:7] if body.kind == "accrual" else ""), **({"period_label": plabel} if plabel else {}),
          "created_at": _now(), "created_by": u.get("full_name") or u.get("username", "")}
     if body.kind in CASH:
         x["status"] = "pending"
@@ -658,7 +743,8 @@ async def confirm_receipt(cid: str, lid: str, u: dict = Depends(get_current_user
     year = datetime.now(YEMEN_TZ).year
     rno = f"HR-RC-{year}-{await _seq(db, f'hrrc{year}'):04d}"
     await db.hr_contracts.update_one({"_id": c["_id"], "ledger.id": lid},
-                                     {"$set": {"ledger.$.status": "received", "ledger.$.received_at": _now(), "ledger.$.receipt_no": rno, "ledger.$.employee_note": ""}})
+                                     {"$set": {"ledger.$.status": "received", "ledger.$.received_at": _now(), "ledger.$.receipt_no": rno, "ledger.$.employee_note": "",
+                                               "ledger.$.signature_id": (c.get("employee_signature") or {}).get("id")}})
     await _notify_admins(db, c, "🧾 أكّد موظف استلام مبلغ", f"{c['employee_name']} أكّد استلام {x['amount']:,.0f} — سند {rno}")
     return {"ok": True, "receipt_no": rno}
 
@@ -711,4 +797,14 @@ async def receipt(cid: str, lid: str, u: dict = Depends(get_current_user)):
     if not x:
         raise HTTPException(status_code=404, detail="لا يوجد سند لهذه الحركة")
     st = await _settings_c(db, c)
+    import base64
+    from .hr_contracts_sign import cur_fp
+    sid = x.get("signature_id") or (c.get("employee_signature") or {}).get("id")  # توقيع الموظف المعتمد في عقده — لا يُطلب توقيع جديد
+    doc = await db.hr_signatures.find_one({"_id": sid}) if sid else None
+    c["_rsig"] = {"img": base64.b64decode(doc["image"]), "name": c.get("employee_name", ""), "at": (x.get("received_at") or "")[:16].replace("T", " ")} if doc else None
+    c["_fp"] = await cur_fp(db, st)
+    if x["kind"] == "payment" and x.get("period"):
+        p = next((p for p in _periods(c) if p["key"] == x["period"]), None)
+        before = sum(y["amount"] for y in c["ledger"] if y["kind"] == "payment" and y.get("period") == x["period"] and y.get("status") == "received" and (y.get("received_at") or "") <= (x.get("received_at") or ""))
+        x = {**x, "_period": x.get("period_label") or x["period"], "_left": max(round((p["due"] if p else 0) - before, 2), 0)}
     return _pdf(receipt_pdf(c, x, st, await _letterhead(db, st)), _dl_name("سند استلام", x["receipt_no"], c.get("employee_name")))

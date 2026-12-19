@@ -7,6 +7,7 @@ import { HcContractForm } from '../src/components/hr/contracts/HcContractForm';
 import { HcContractDetail } from '../src/components/hr/contracts/HcContractDetail';
 import { HcTemplates } from '../src/components/hr/contracts/HcTemplates';
 import { HcSettings } from '../src/components/hr/contracts/HcSettings';
+import { HcPayReport } from '../src/components/hr/contracts/HcPayReport';
 import { BulkBar, BulkAction, SelBox, useSelection } from '../src/components/corr/BulkBar';
 
 const ContractsTab = ({ meta }: { meta: any }) => {
@@ -60,10 +61,10 @@ const ContractsTab = ({ meta }: { meta: any }) => {
 export default function HrContractsPage() {
   const { hasPermission } = useAuth();
   const allowed = hasPermission('hr_manage_contracts');
-  const [tab, setTab] = useState<'contracts' | 'templates' | 'settings'>('contracts'); const [meta, setMeta] = useState<any>(null);
+  const [tab, setTab] = useState<'contracts' | 'pay' | 'templates' | 'settings'>('contracts'); const [meta, setMeta] = useState<any>(null);
   const loadMeta = useCallback(() => api.get(hc('/settings')).then((r) => setMeta(r.data)).catch(() => {}), []);
   useEffect(() => { if (allowed) loadMeta(); }, [allowed, loadMeta]);
-  const tabs: [typeof tab, string][] = [['contracts', 'العقود'], ['templates', 'نماذج العقود'], ['settings', 'الإعدادات']];
+  const tabs: [typeof tab, string][] = [['contracts', 'العقود'], ['pay', 'المستلم والمدفوع'], ['templates', 'نماذج العقود'], ['settings', 'الإعدادات']];
   return (
     <CorrPage title="📝 عقود الموظفين" subtitle="إعداد عقود العمل من نماذج قابلة للتعديل، موافقة الموظف ثم التعميد، والمستحقات والدفعات وكشف الحساب والسندات" testID="hc-page" hideNav loading={allowed && !meta}>
       {!allowed ? <Empty text="ليس لديك صلاحية إدارة عقود الموظفين" /> : meta && (<>
@@ -71,6 +72,7 @@ export default function HrContractsPage() {
           {tabs.map(([k, l]) => <button key={k} onClick={() => setTab(k)} style={btn(tab === k ? '#0f2440' : '#e2e8f0', { color: tab === k ? '#fff' : '#0f2440' })} data-testid={`hc-tab-${k}`}>{l}</button>)}
         </div>
         {tab === 'contracts' && <ContractsTab meta={meta} />}
+        {tab === 'pay' && <HcPayReport />}
         {tab === 'templates' && <HcTemplates vars={meta.vars} />}
         {tab === 'settings' && <HcSettings meta={meta} onSaved={loadMeta} />}
       </>)}

@@ -80,6 +80,36 @@ def test_ledger(ctx):
         assert r.status_code == 200 and r.headers["content-type"] == "application/pdf", path
 
 
+def test_periods_and_signed_receipt(ctx):
+    """الدفعة المربوطة بفترة لا تتجاوز مستحقها، ومسح الفترة يسمح بالصرف، والسند يحمل توقيع العقد"""
+    A, E, cid = ctx["A"], ctx["E"], ctx["cid"]
+    L = lambda **b: requests.post(f"{API}/hr/contracts/{cid}/ledger", json=b, headers=A)
+    assert L(kind="accrual", amount=120000, date="2026-12-31", period="2026-12").status_code == 200
+    assert L(kind="bonus", amount=100000, date="2026-12-31", note="مكافأة").status_code == 200
+    assert L(kind="payment", amount=10, date="2026-12-31", period="2027-05").status_code == 400  # لا استحقاق للفترة
+    pid = L(kind="payment", amount=70000, date="2026-12-31", period="2026-12").json()["id"]
+    r = L(kind="payment", amount=60000, date="2026-12-31", period="2026-12")
+    assert r.status_code == 400 and "50,000" in r.json()["detail"]
+    assert L(kind="payment", amount=50000, date="2026-12-31", period="2026-12").status_code == 200
+    assert L(kind="payment", amount=1000, date="2026-12-31", period="2026-12").status_code == 400  # الفترة مكتملة
+    assert L(kind="payment", amount=1000, date="2026-12-31").status_code == 200  # بلا فترة: مسموح ضمن الرصيد
+    assert requests.post(f"{API}/hr/contracts/{cid}/ledger/{pid}/confirm", headers=E).status_code == 200
+    c = requests.get(f"{API}/hr/contracts/{cid}", headers=A).json()
+    p = next(x for x in c["periods"] if x["key"] == "2026-12")
+    assert (p["due"], p["paid"], p["pending"], p["remaining"], p["status"]) == (120000, 70000, 50000, 0, "partial")
+    x = next(x for x in c["ledger"] if x["id"] == pid)
+    assert x["signature_id"] == c["employee_signature"]["id"]
+    assert c["summary"]["received"] == 170000 and c["summary"]["entitled"] == 345000 and c["summary"]["unassigned"] == 100000
+    r = requests.get(f"{API}/hr/contracts/{cid}/ledger/{pid}/receipt", headers=E)
+    assert r.status_code == 200 and len(r.content) > 5000
+    open("/tmp/hr_receipt.pdf", "wb").write(r.content)
+    rep = requests.get(f"{API}/hr/contracts/payments-report", headers=A).json()
+    assert any(i["id"] == cid and i["received"] == 170000 for i in rep["items"])
+    assert requests.get(f"{API}/hr/contracts/payments-report", headers=E).status_code == 403
+    x = requests.get(f"{API}/hr/contracts/payments-report", params={"fmt": "xlsx"}, headers=A)
+    assert x.status_code == 200 and x.content[:2] == b"PK"
+
+
 def test_templates(ctx):
     A, E = ctx["A"], ctx["E"]
     assert requests.get(f"{API}/hr/contracts/templates", headers=E).status_code == 403
