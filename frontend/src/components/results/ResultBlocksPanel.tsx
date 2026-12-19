@@ -10,11 +10,11 @@ export type BData = { enabled: boolean; months: number; message: string; manual_
   counts: { total: number; blocked: number; lifted: number; feed: number; manual: number }; stale: boolean; stale_hours: number; can_manage: boolean; can_settings: boolean; can_key: boolean; key_configured: boolean; feed_url: string; key_set_at: string | null; key_set_by_name: string;
   last_sync: { at: string; hours_ago: number; received: number; matched: number; over_limit: number; unmatched: string[]; unmatched_count: number; by_name?: string } | null };
 
-export const ST_AR: Record<string, string> = { active: 'نشط', graduated: 'خريج', repeat: 'إعادة', inactive: 'غير نشط', suspended: 'موقوف', withdrawn: 'منسحب', dismissed: 'مفصول' };
+export const ST_AR: Record<string, string> = { active: 'مستمر', graduated: 'متخرج', repeat: 'إعادة', expelled: 'مفصول', dismissed: 'مفصول', frozen: 'مجمَّد', inactive: 'غير نشط', suspended: 'موقوف', withdrawn: 'منسحب', transferred: 'منقول' };
 const inp: any = { borderWidth: 1, borderColor: '#d7dce5', borderRadius: 8, paddingHorizontal: 10, paddingVertical: 8, fontSize: 13, textAlign: 'right', backgroundColor: '#fff' };
 const sel: any = { height: 36, border: '1px solid #d7dce5', borderRadius: 8, padding: '0 8px', fontSize: 13, direction: 'rtl', background: '#fff', fontFamily: 'inherit' };
 const red = { backgroundColor: '#ffebee', borderColor: '#ffcdd2' };
-const EMPTY = { q: '', state: '', source: '', status: '', months_min: '', faculty_id: '', department_id: '', level: '' };
+const EMPTY = { q: '', state: 'blocked', source: '', status: '', months_min: '', faculty_id: '', department_id: '', level: '' };
 const arrears = (i: BItem) => !i.in_feed ? '—' : !i.arrears_months ? 'لا متأخرات' : i.arrears_months === 1 ? 'شهر' : i.arrears_months === 2 ? 'شهران' : `${i.arrears_months} أشهر`;
 const stateOf = (i: BItem, on: boolean) => i.lifted ? ['مرفوع عنه', '#2e7d32'] : !on ? ['الحجب معطّل', '#64748b'] : i.state === 'manual' ? ['محجوب — من الإدارة', '#b91c1c']
   : i.state === 'arrears' ? ['محجوب — متأخرات', '#b91c1c'] : i.state === 'exempt' ? ['خريج — لا يُحجب', '#1565c0'] : ['غير محجوب', '#64748b'];
@@ -114,7 +114,7 @@ export const ResultBlocksPanel = () => {
         <select style={sel} value={f.level} onChange={(e) => setF({ ...f, level: e.target.value })} data-testid="blocks-filter-level">
           <option value="">كل المستويات</option>{(d.options?.levels || []).map((x) => <option key={x} value={x}>المستوى {x}</option>)}</select>
         <select style={sel} value={f.state} onChange={(e) => setF({ ...f, state: e.target.value })} data-testid="blocks-filter-state">
-          <option value="">كل حالات الحجب</option><option value="blocked">محجوب</option><option value="lifted">مرفوع عنه</option><option value="clear">غير محجوب</option></select>
+          <option value="">الكل (كل حالات الحجب)</option><option value="blocked">محجوب</option><option value="lifted">مرفوع عنه</option><option value="clear">غير محجوب</option></select>
         <select style={sel} value={f.source} onChange={(e) => setF({ ...f, source: e.target.value })} data-testid="blocks-filter-source">
           <option value="">كل المصادر</option><option value="feed">من الوافدين</option><option value="manual">من الموقع</option></select>
         <select style={sel} value={f.status} onChange={(e) => setF({ ...f, status: e.target.value })} data-testid="blocks-filter-status">
