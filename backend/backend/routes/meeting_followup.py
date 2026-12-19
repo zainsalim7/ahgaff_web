@@ -99,13 +99,19 @@ def _find(s: dict, item_id: str) -> dict:
     return it
 
 
+def _void(i: dict) -> bool:
+    """قرار عُدِّل أو أُلغي بقرار لاحق — لا يُتابَع تنفيذه"""
+    return (i.get("superseded") or {}).get("effect") in ("amend", "revoke")
+
+
 def _dec(s: dict, i: dict, today: str) -> dict:
     ex = i.get("execution") or {}
     st = ex.get("status") or "pending"
     return {"session_id": str(s["_id"]), "session_number": s["number"], "session_date": s["date"], "year": s["year"], "item_id": i["id"], "decision_no": i.get("decision_no") or "",
             "title": i["title"], "decision": i["decision"], "outcome": i.get("outcome") or "", "outcome_ar": OUTCOMES.get(i.get("outcome") or "", ""), "assignee": i.get("assignee") or "",
             "due_date": i.get("due_date") or "", "exec_status": st, "exec_status_ar": EXEC[st], "exec_note": ex.get("note") or "", "exec_by": ex.get("by") or "", "exec_at": ex.get("at") or "",
-            "overdue": bool(i.get("due_date")) and i["due_date"] < today and st not in ("done",), "referral": i.get("referral")}
+            "overdue": bool(i.get("due_date")) and i["due_date"] < today and st not in ("done",) and not _void(i), "referral": i.get("referral"),
+            "superseded": i.get("superseded"), "reopens": {k: (i["reopens"] or {}).get(k) for k in ("number", "date", "decision_no")} if i.get("reopens") else None, "reopen_effect": i.get("reopen_effect") or ""}
 
 
 @router.get("/councils/{council_id}/decisions")
@@ -344,7 +350,7 @@ async def my_summary(current_user: dict = Depends(get_current_user)):
                 out["to_sign"].append(base)
             if s["status"] == "approved":
                 out["overdue"] += [{**base, "item_id": i["id"], "decision_no": i.get("decision_no") or "", "title": i["title"], "assignee": i.get("assignee") or "", "due_date": i["due_date"]}
-                                   for i in s.get("items") or [] if i.get("decision") and i.get("due_date") and i["due_date"] < today and (i.get("execution") or {}).get("status") != "done"]
+                                   for i in s.get("items") or [] if i.get("decision") and i.get("due_date") and i["due_date"] < today and (i.get("execution") or {}).get("status") != "done" and not _void(i)]
         if ed:
             n = await db.council_referrals.count_documents({"to_council_id": cid, "status": "pending"})
             if n:

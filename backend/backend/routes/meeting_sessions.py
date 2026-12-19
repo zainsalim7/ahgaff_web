@@ -18,6 +18,7 @@ ATT = {"present": "حاضر", "excused": "غائب بعذر", "absent": "غائ�
 OUTCOMES = {"": "—", "approved": "أُقرّ", "rejected": "رُفض", "deferred": "أُجّل", "referred": "أُحيل", "noted": "أُحيط المجلس علماً"}
 VOTES = {"": "بدون تصويت", "unanimous": "بالإجماع", "majority": "بالأغلبية"}
 ITEM_KINDS = ("ratify", "normal", "aob")
+REOPEN = {"confirm": "تأكيد القرار السابق", "amend": "تعديل القرار السابق", "revoke": "إلغاء القرار السابق"}
 EDITABLE = ("draft", "invited", "held")
 MAX_FILE = 15 * 1024 * 1024
 
@@ -86,11 +87,15 @@ def _item(i: dict, order: int) -> dict:
     v = i.get("vote") or {}
     num = lambda x: max(0, int(x or 0)) if str(x or "0").strip().lstrip("-").isdigit() else 0
     mode = v.get("mode") if v.get("mode") in VOTES else ""
+    ro = i.get("reopens") if isinstance(i.get("reopens"), dict) and i["reopens"].get("session_id") and i["reopens"].get("item_id") else None
     return {"id": str(i.get("id") or uuid.uuid4().hex[:10]), "order": order, "kind": i.get("kind") if i.get("kind") in ITEM_KINDS else "normal",
             "title": _s(i.get("title"), 300), "presenter": _s(i.get("presenter"), 150), "discussion": _s(i.get("discussion"), 20000), "decision": _s(i.get("decision"), 8000),
             "outcome": i.get("outcome") if i.get("outcome") in OUTCOMES else "", "assignee": _s(i.get("assignee"), 200), "due_date": _s(i.get("due_date"), 10),
             "referred_to": _s(i.get("referred_to"), 200), "carried_from": i.get("carried_from") or None, "decision_no": i.get("decision_no") or "",
-            "referred_from": i.get("referred_from") or None, "execution": i.get("execution") or None, "referral": i.get("referral") or None,
+            "referred_from": i.get("referred_from") or None,
+            "reopens": {"session_id": _s(ro["session_id"], 24), "item_id": _s(ro["item_id"], 12), "number": ro.get("number"), "date": _s(ro.get("date"), 10), "year": _s(ro.get("year"), 9),
+                        "decision_no": _s(ro.get("decision_no"), 10), "title": _s(ro.get("title"), 300), "text": _s(ro.get("text"), 8000)} if ro else None,
+            "reopen_effect": i.get("reopen_effect") if ro and i.get("reopen_effect") in REOPEN else "", "superseded": i.get("superseded") or None, "execution": i.get("execution") or None, "referral": i.get("referral") or None,
             "vote": {"mode": mode, "yes": num(v.get("yes")), "no": num(v.get("no")), "abstain": num(v.get("abstain")),
                      "reservations": [{"name": _s(r.get("name"), 120), "text": _s(r.get("text"), 1000)} for r in v.get("reservations") or [] if _s(r.get("name")) or _s(r.get("text"))]}}
 
@@ -146,6 +151,19 @@ async def create_session(council_id: str, data: dict = Body(...), current_user: 
 async def get_session(session_id: str, current_user: dict = Depends(get_current_user)):
     s, c, role = await ctx(get_db(), session_id, current_user)
     return ser(s, c, role)
+
+
+@router.get("/sessions/{session_id}/prev-items")
+async def prev_items(session_id: str, current_user: dict = Depends(get_current_user)):
+    """بنود المحضر السابق بقراراتها — للتصويب في التدوين أو لإعادة طرح بند للنظر"""
+    db = get_db()
+    s, _, _ = await ctx(db, session_id, current_user)
+    p = await db.council_sessions.find_one({"_id": oid(s["prev"]["session_id"]), "council_id": s["council_id"], "deleted_at": None}) if s.get("prev") else None
+    if not p:
+        return {"items": []}
+    return {"session_id": str(p["_id"]), "number": p["number"], "date": p["date"], "year": p["year"],
+            "items": [{"id": i["id"], "order": i["order"], "title": i["title"], "decision": i.get("decision") or "", "decision_no": i.get("decision_no") or "",
+                       "outcome_ar": OUTCOMES.get(i.get("outcome") or "", ""), "superseded": i.get("superseded")} for i in p.get("items") or [] if i["kind"] != "ratify"]}
 
 
 @router.put("/sessions/{session_id}")
@@ -220,6 +238,8 @@ async def set_status(session_id: str, data: dict = Body(...), current_user: dict
         rat = next((i for i in s.get("items") or [] if i["kind"] == "ratify"), None)
         if rat and s.get("prev") and not (s.get("ratification") or {}).get("status"):
             raise HTTPException(status_code=400, detail="حدد نتيجة التصديق على محضر الجلسة السابقة")
+        if any(i.get("reopens") and i.get("decision") and not i.get("reopen_effect") for i in s.get("items") or []):
+            raise HTTPException(status_code=400, detail="حدد أثر القرار الجديد على القرار السابق (تأكيد / تعديل / إلغاء) في بند إعادة النظر")
         n = 0
         async for o in db.council_sessions.find({"council_id": s["council_id"], "year": s["year"], "deleted_at": None, "_id": {"$ne": s["_id"]}}, {"items.decision_no": 1}):
             n += sum(1 for i in o.get("items") or [] if i.get("decision_no"))
@@ -330,6 +350,10 @@ async def approve(session_id: str, current_user: dict = Depends(get_current_user
     if s.get("prev") and rat.get("status"):
         await db.council_sessions.update_one({"_id": oid(s["prev"]["session_id"]), "council_id": s["council_id"]}, {"$set": {"ratified": {
             "in_session_id": session_id, "number": s["number"], "date": s["date"], "status": rat["status"], "amendments": rat.get("amendments", "")}}})
+    for i in s.get("items") or []:  # أثر إعادة النظر يُسجَّل على القرار القديم دون مساس نصّه
+        if i.get("reopens") and i.get("decision") and i.get("reopen_effect"):
+            await db.council_sessions.update_one({"_id": oid(i["reopens"]["session_id"]), "council_id": s["council_id"], "items.id": i["reopens"]["item_id"]}, {"$set": {"items.$.superseded": {
+                "effect": i["reopen_effect"], "effect_ar": REOPEN[i["reopen_effect"]], "in_session_id": session_id, "number": s["number"], "date": s["date"], "year": s["year"], "decision_no": i.get("decision_no") or ""}}})
     await log_activity(current_user, "council_session_approve", "council_sessions", session_id, f"{c['name']} — جلسة {s['number']}")
     return ser({**s, **upd}, c, role)
 
@@ -351,6 +375,7 @@ async def unapprove(session_id: str, data: dict = Body(...), current_user: dict 
     await db.council_sessions.update_one({"_id": s["_id"]}, {"$set": upd, "$push": {"unapprovals": {"at": now().isoformat(), "by": current_user.get("full_name", ""), "reason": reason}}})
     if s.get("prev"):
         await db.council_sessions.update_one({"_id": oid(s["prev"]["session_id"]), "ratified.in_session_id": session_id}, {"$unset": {"ratified": ""}})
+    await db.council_sessions.update_many({"council_id": s["council_id"], "items.superseded.in_session_id": session_id}, {"$unset": {"items.$[x].superseded": ""}}, array_filters=[{"x.superseded.in_session_id": session_id}])
     await log_activity(current_user, "council_session_unapprove", "council_sessions", session_id, f"{c['name']} — جلسة {s['number']}: {reason}")
     return ser({**s, **upd}, c, role)
 

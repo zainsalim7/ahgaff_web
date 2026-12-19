@@ -584,3 +584,4 @@
 - «جدول الأعمال»: بنود مطوية (accordion) + مساعد صياغة `AiAssist` كمقترح يُعتمد/يُرفض — POST /meetings/sessions/{id}/ai (claude-sonnet-5-5 عبر EMERGENT_LLM_KEY).
 - اختبار: iteration_247 (12/12 backend + واجهة). tests/test_meetings_invite_ai.py.
 - مؤجل: (ج) اطلاع/توقيع الأعضاء في تطبيق المدرس.
+- 2026-12-19: إعادة النظر في قرار سابق: تحت بند التصديق «بنود المحضر السابق» (GET /meetings/sessions/{id}/prev-items) → «تصويب في المحضر» (يضاف لتعديلات التصديق) أو «إعادة طرح البند» (بند مستقل `reopens` + `reopen_effect` confirm/amend/revoke). عند الاعتماد يُسجَّل `superseded` على القرار القديم (يُزال عند إلغاء الاعتماد)، والمعدَّل/الملغى يخرج من المتأخرات. tests/test_meetings_reopen.py.

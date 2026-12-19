@@ -9,6 +9,7 @@ ATT = {"present": "حاضر", "excused": "غائب بعذر", "absent": "غائ�
 OUT = {"approved": "أُقرّ", "rejected": "رُفض", "deferred": "أُجّل", "referred": "أُحيل", "noted": "أُحيط المجلس علماً"}
 KINDS = {"regular": "عادية", "extraordinary": "استثنائية", "urgent": "طارئة"}
 ROLES = {"chair": "رئيس المجلس", "vice": "نائب الرئيس", "secretary": "أمين السر", "member": "عضو"}
+REOPEN = {"confirm": "تأكيدٌ للقرار السابق", "amend": "يُعدِّل القرار السابق ويحلّ محلّه", "revoke": "يُلغي القرار السابق"}
 DAYS = ["الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت", "الأحد"]
 
 
@@ -105,13 +106,16 @@ def minutes_pdf(s: dict, c: dict, q: dict, lh: dict) -> bytes:
             if i.get("referred_from"):
                 rf = i["referred_from"]
                 blk.append(P(f"مُحال من {rf['council_name']} (الجلسة رقم {rf['number']} بتاريخ {hdate(rf['date'])}) ونصّه:\n{rf.get('text', '')}", "s"))
+            if i.get("reopens"):
+                ro = i["reopens"]
+                blk.append(P(f"إعادة نظر في القرار" + (f" رقم ({ro['decision_no']})" if ro.get("decision_no") else "") + f" الصادر في الجلسة رقم ({ro.get('number')}) بتاريخ {hdate(ro.get('date'))}، ونصّه:\n{ro.get('text', '')}", "s"))
             if i["kind"] == "ratify" and rat.get("status"):
                 blk.append(P("صادق المجلس على محضر الجلسة السابقة كما هو." if rat["status"] == "as_is" else f"صادق المجلس على محضر الجلسة السابقة مع التعديلات الآتية:\n{rat.get('amendments', '')}"))
             if i.get("discussion"):
                 blk += [P("المداولات:", "s"), P(i["discussion"])]
             if i.get("decision"):
                 no = f" رقم ({i['decision_no']}) لسنة {s['year']}" if i.get("decision_no") else ""
-                extra = [x for x in [OUT.get(i.get("outcome")), _vote(i.get("vote") or {}), f"الجهة المكلّفة بالتنفيذ: {i['assignee']}" if i.get("assignee") else "",
+                extra = [x for x in [REOPEN.get(i.get("reopen_effect")) if i.get("reopens") else "", OUT.get(i.get("outcome")), _vote(i.get("vote") or {}), f"الجهة المكلّفة بالتنفيذ: {i['assignee']}" if i.get("assignee") else "",
                                      f"موعد التنفيذ: {i['due_date']}" if i.get("due_date") else "", f"أُحيل إلى: {i['referred_to']}" if i.get("referred_to") else ""] if x]
                 box = Table([[[_para(f"القرار{no}:", S["h"], W - 16), _para(i["decision"], S["p"], W - 16)] + ([_para(" · ".join(extra), S["s"], W - 16)] if extra else [])]], colWidths=[W])
                 box.setStyle(TableStyle([("BOX", (0, 0), (-1, -1), 0.8, NAVY), ("BACKGROUND", (0, 0), (-1, -1), LIGHT), ("TOPPADDING", (0, 0), (-1, -1), 4), ("BOTTOMPADDING", (0, 0), (-1, -1), 6)]))

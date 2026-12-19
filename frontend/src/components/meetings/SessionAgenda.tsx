@@ -62,11 +62,46 @@ const AiAssist = ({ sid, it, i, set }: { sid: string; it: Item; i: number; set: 
 };
 
 const OUT_AR: Record<string, string> = Object.fromEntries(OUTCOMES);
-const ItemCard = ({ it, i, n, ro, s, set, move, del, setS, open, toggle }: { open: boolean; toggle: () => void; it: Item; i: number; n: number; ro: boolean; s: Session; set: (p: Partial<Item>) => void; move: (d: number) => void; del: () => void; setS: (p: Partial<Session>) => void }) => (
+const REOPEN: [string, string, string][] = [['confirm', 'تأكيد القرار السابق', '#2e7d32'], ['amend', 'تعديل القرار السابق', '#b45309'], ['revoke', 'إلغاء القرار السابق', '#c62828']];
+
+/** بنود المحضر السابق تحت بند التصديق: تصويب في التدوين، أو إعادة طرح البند كبند مستقل */
+const PrevItems = ({ s, setS, ro, reopen }: { s: Session; setS: (p: Partial<Session>) => void; ro: boolean; reopen: (r: NonNullable<Item['reopens']>) => void }) => {
+  const [d, setD] = useState<any>(null); const [open, setOpen] = useState(false); const [err, setErr] = useState('');
+  const toggle = async () => {
+    setOpen(!open);
+    if (!d) try { setD((await api.get(`/meetings/sessions/${s.id}/prev-items`)).data); } catch (e) { setErr(errText(e, 'تعذر جلب بنود المحضر السابق')); }
+  };
+  const fix = (x: any) => setS({ ratification: { status: 'amended', amendments: `${s.ratification.amendments ? `${s.ratification.amendments}\n` : ''}البند (${x.order}) «${x.title}»: ` } });
+  return (
+    <View style={{ gap: 8 }} testID="prev-items">
+      <TouchableOpacity onPress={toggle} style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 6 }} testID="prev-items-toggle">
+        <Ionicons name={open ? 'chevron-up' : 'chevron-down'} size={16} color="#0f766e" /><Text style={{ fontSize: 13, fontWeight: '800', color: '#0f766e' }}>بنود المحضر السابق وقراراته</Text>
+      </TouchableOpacity>
+      {open && !!err && <Text style={{ color: '#c62828', fontSize: 12.5, textAlign: 'right' }}>{err}</Text>}
+      {open && !d && !err && <ActivityIndicator />}
+      {open && !!d && <>
+        <Text style={mt.sub}>«تصويب» لخطأ في التدوين فقط. أما إعادة النقاش في القرار نفسه فتكون ببند مستقل في هذه الجلسة، والمحضر السابق يبقى كما اعتُمد.</Text>
+        {d.items.length === 0 && <Text style={mt.sub}>لا بنود في المحضر السابق.</Text>}
+        {d.items.map((x: any) => { const done = s.items.some((i) => i.reopens?.item_id === x.id); return (
+          <View key={x.id} style={{ backgroundColor: '#fff', borderRadius: 10, borderWidth: 1, borderColor: '#ccfbf1', padding: 10, gap: 6 }} testID={`prev-item-${x.id}`}>
+            <Text style={{ fontSize: 13.5, fontWeight: '800', color: '#1a2540', textAlign: 'right' }}>{x.order}. {x.title}{x.decision_no ? ` — قرار (${x.decision_no})` : ''}{x.outcome_ar && x.outcome_ar !== '—' ? ` · ${x.outcome_ar}` : ''}</Text>
+            {!!x.decision && <Text style={{ fontSize: 13, color: '#334155', textAlign: 'right', lineHeight: 21 }}>{x.decision}</Text>}
+            {!!x.superseded && <Text style={[mt.sub, { color: '#b45309' }]}>{x.superseded.effect_ar} بالقرار ({x.superseded.decision_no}) في الجلسة {x.superseded.number}</Text>}
+            {!ro && <View style={{ flexDirection: 'row-reverse', gap: 8, flexWrap: 'wrap' }}>
+              <Btn icon="create-outline" label="تصويب في المحضر" color="#0f766e" outline onPress={() => fix(x)} testID={`prev-fix-${x.id}`} />
+              {!!x.decision && <Btn icon="refresh-circle-outline" label={done ? 'أُعيد طرحه في هذه الجلسة' : 'إعادة طرح البند'} color="#6d28d9" outline disabled={done}
+                onPress={() => reopen({ session_id: d.session_id, item_id: x.id, number: d.number, date: d.date, year: d.year, decision_no: x.decision_no, title: x.title, text: x.decision })} testID={`prev-reopen-${x.id}`} />}
+            </View>}
+          </View>); })}
+      </>}
+    </View>);
+};
+const ItemCard = ({ it, i, n, ro, s, set, move, del, setS, open, toggle, reopen }: { reopen: (r: NonNullable<Item['reopens']>) => void; open: boolean; toggle: () => void; it: Item; i: number; n: number; ro: boolean; s: Session; set: (p: Partial<Item>) => void; move: (d: number) => void; del: () => void; setS: (p: Partial<Session>) => void }) => (
   <View style={[mt.box, { borderColor: open ? '#1a2540' : it.kind === 'ratify' ? '#99f6e4' : '#e2e8f0' }]} testID={`item-${i}`}>
     <TouchableOpacity onPress={toggle} style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 8 }} testID={`item-head-${i}`}>
       <View style={{ width: 28, height: 28, borderRadius: 14, backgroundColor: '#1a2540', alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: '#fff', fontWeight: '800', fontSize: 12.5 }}>{i + 1}</Text></View>
       <Text style={{ flex: 1, fontSize: 14, fontWeight: '800', color: it.title ? '#1a2540' : '#94a3b8', textAlign: 'right' }} numberOfLines={open ? undefined : 1}>{it.title || 'بند بلا عنوان'}</Text>
+      {!!it.reopens && <Badge text="إعادة نظر" color="#6d28d9" />}
       {!!it.outcome && <Badge text={OUT_AR[it.outcome]} color="#1565c0" />}
       {!!it.decision && <Badge text="قرار" color="#2e7d32" />}
       {!it.decision && !!it.discussion && <Badge text="مداولات" color="#b45309" />}
@@ -89,12 +124,22 @@ const ItemCard = ({ it, i, n, ro, s, set, move, del, setS, open, toggle }: { ope
         <Text style={{ fontSize: 13, color: '#334155', textAlign: 'right', lineHeight: 21 }}>{it.referred_from.text}</Text>
         {!!it.referred_from.note && <Text style={mt.sub}>ملاحظة: {it.referred_from.note}</Text>}
       </View>)}
+    {!!it.reopens && (
+      <View style={{ backgroundColor: '#f5f3ff', borderRadius: 10, padding: 10, gap: 6 }} testID={`item-reopens-${i}`}>
+        <Text style={{ fontSize: 12.5, fontWeight: '800', color: '#6d28d9', textAlign: 'right' }}>إعادة نظر في القرار{it.reopens.decision_no ? ` رقم (${it.reopens.decision_no})` : ''} — الجلسة {it.reopens.number} بتاريخ {it.reopens.date}</Text>
+        <Text style={{ fontSize: 13, color: '#334155', textAlign: 'right', lineHeight: 21 }}>{it.reopens.text}</Text>
+        <View style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <Text style={mt.lbl}>أثر القرار الجديد:</Text>
+          <Chips options={REOPEN} value={it.reopen_effect || ''} onChange={(v) => set({ reopen_effect: v })} testPrefix={`item-reopen-effect-${i}`} disabled={ro} />
+        </View>
+      </View>)}
     {it.kind === 'ratify' && (
       <View style={{ gap: 8, backgroundColor: '#f0fdfa', borderRadius: 10, padding: 10 }}>
         <Text style={mt.lbl}>نتيجة التصديق على محضر الجلسة السابقة{s.prev ? ` رقم (${s.prev.number})` : ''}:</Text>
         <Chips options={[['', 'لم يُحدد'], ['as_is', 'صُودق عليه كما هو'], ['amended', 'صُودق عليه مع تعديلات']]} value={s.ratification.status}
           onChange={(v) => setS({ ratification: { ...s.ratification, status: v } })} testPrefix="ratify" disabled={ro} />
         {s.ratification.status === 'amended' && <Field label="التعديلات المطلوبة على المحضر السابق" value={s.ratification.amendments} onChange={(v) => setS({ ratification: { ...s.ratification, amendments: v } })} multiline testID="ratify-amendments" editable={!ro} />}
+        {!!s.prev && <PrevItems s={s} setS={setS} ro={ro} reopen={reopen} />}
       </View>)}
     <Field label="المداولات والنقاش" value={it.discussion} onChange={(v) => set({ discussion: v })} multiline testID={`item-discussion-${i}`} editable={!ro} minHeight={110} />
     {it.kind !== 'ratify' && <>
@@ -122,9 +167,11 @@ export const SessionAgenda = ({ s, setS, ro }: { s: Session; setS: (p: Partial<S
   const setI = (i: number, p: Partial<Item>) => setS({ items: items.map((x, j) => (j === i ? { ...x, ...p } : x)) });
   const move = (i: number, d: number) => { const a = [...items]; [a[i], a[i + d]] = [a[i + d], a[i]]; setS({ items: a }); };
   const add = () => { const at = items.findIndex((x) => x.kind === 'aob'); const a = [...items]; const k = at < 0 ? a.length : at; a.splice(k, 0, emptyItem()); setS({ items: a }); setOpen(k); };
+  const reopen = (r: NonNullable<Item['reopens']>) => { const at = items.findIndex((x) => x.kind === 'aob'); const a = [...items]; const k = at < 0 ? a.length : at;
+    a.splice(k, 0, { ...emptyItem(), title: `إعادة النظر في القرار${r.decision_no ? ` رقم (${r.decision_no})` : ''}: ${r.title}`.slice(0, 300), reopens: r }); setS({ items: a }); setOpen(k); };
   return (
     <View testID="session-agenda">
-      {items.map((it, i) => <ItemCard key={it.id || `n${i}`} it={it} i={i} n={items.length} ro={ro} s={s} set={(p) => setI(i, p)} open={open === i} toggle={() => setOpen(open === i ? -1 : i)} move={(d) => { move(i, d); setOpen(i + d); }} del={() => { setS({ items: items.filter((_, j) => j !== i) }); setOpen(-1); }} setS={setS} />)}
+      {items.map((it, i) => <ItemCard key={it.id || `n${i}`} it={it} i={i} n={items.length} ro={ro} s={s} set={(p) => setI(i, p)} reopen={reopen} open={open === i} toggle={() => setOpen(open === i ? -1 : i)} move={(d) => { move(i, d); setOpen(i + d); }} del={() => { setS({ items: items.filter((_, j) => j !== i) }); setOpen(-1); }} setS={setS} />)}
       {!ro && <View style={{ flexDirection: 'row-reverse', marginBottom: 12 }}><Btn icon="add-circle-outline" label="إضافة بند" color="#1565c0" outline onPress={add} testID="item-add" /></View>}
       <View style={mt.box}>
         <Text style={mt.h}>قرارات وتوصيات عامة</Text>

@@ -74,6 +74,8 @@ export const DecisionsRegister = ({ councilId, councilName, onOpenSession }: { c
             <View style={{ flex: 1 }} />
             {!!x.outcome_ar && x.outcome && <Badge text={x.outcome_ar} color="#475569" />}
             <Badge text={x.exec_status_ar} color={EX_COLOR[x.exec_status]} testID={`decision-exec-${x.item_id}`} />
+            {!!x.superseded && <Badge text={`${x.superseded.effect === 'revoke' ? 'أُلغي' : x.superseded.effect === 'amend' ? 'عُدِّل' : 'أُكِّد'} بالقرار (${x.superseded.decision_no}) — الجلسة ${x.superseded.number}`} color={x.superseded.effect === 'confirm' ? '#2e7d32' : '#b45309'} testID={`decision-superseded-${x.item_id}`} />}
+            {!!x.reopens && <Badge text={`إعادة نظر في القرار (${x.reopens.decision_no}) — الجلسة ${x.reopens.number}`} color="#6d28d9" testID={`decision-reopens-${x.item_id}`} />}
             {x.overdue && <Badge text={`متأخر — الموعد ${x.due_date}`} color="#c62828" testID={`decision-overdue-${x.item_id}`} />}
           </View>
           <Text style={{ fontWeight: '800', color: '#1a2540', textAlign: 'right' }}>{x.title}</Text>

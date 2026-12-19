@@ -10,6 +10,7 @@ export type Vote = { mode: string; yes: number; no: number; abstain: number; res
 export type Item = {
   id?: string; order?: number; kind: string; title: string; presenter: string; discussion: string; decision: string; outcome: string; assignee: string; due_date: string;
   referred_to: string; decision_no?: string; referred_from?: { council_name: string; number: number; date: string; text: string; note?: string } | null; carried_from?: { number: number; date: string } | null; vote: Vote;
+  reopens?: { session_id: string; item_id: string; number: number; date: string; year?: string; decision_no: string; title: string; text: string } | null; reopen_effect?: string;
 };
 export type Att = { member_id: string; name: string; title: string; role: string; role_ar: string; status: string; delegate_name: string; note: string };
 export type Session = {
