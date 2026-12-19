@@ -9,6 +9,7 @@ from fastapi.responses import Response
 from .deps import get_current_user, get_db, log_activity
 from .meetings import EDIT_ROLES, TYPES, load, my_role, now, oid
 from .meeting_sessions import EDITABLE, OUTCOMES, _item, ctx
+from services.meeting_pdf import hdate
 
 router = APIRouter(prefix="/meetings", tags=["اجتماعات ومجالس الجامعة"])
 
@@ -21,7 +22,7 @@ async def invite_members(db, s: dict, c: dict):
     from .hr_common import notify_users
     agenda = "\n".join(f"{i['order']}. {i['title']}" for i in s.get("items") or [])
     where = (f" — {s['place']}" if s.get("place") else "") + (" (عن بُعد)" if s.get("remote") else "")
-    msg = f"الجلسة رقم ({s['number']}) بتاريخ {s['date']}" + (f" الساعة {s['start_time']}" if s.get("start_time") else "") + where + (f"\nجدول الأعمال:\n{agenda}" if agenda else "")
+    msg = f"الجلسة رقم ({s['number']}) بتاريخ {hdate(s['date'])}" + (f" الساعة {s['start_time']}" if s.get("start_time") else "") + where + (f"\nجدول الأعمال:\n{agenda}" if agenda else "")
     ids = [m["user_id"] for m in c.get("members") or [] if m.get("active", True) and m.get("user_id")]
     await notify_users(db, ids, f"دعوة لاجتماع {c['name']}", msg[:1500], "council",
                        {"data": {"route": f"/meetings?council={s['council_id']}&session={s['_id']}", "session_id": str(s["_id"])}})

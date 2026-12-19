@@ -3,7 +3,7 @@ import { View, Text, TouchableOpacity, ActivityIndicator, Switch } from 'react-n
 import { Ionicons } from '@expo/vector-icons';
 import api from '../../services/api';
 import { Btn, Msg, Badge, rc } from '../rc/rcUi';
-import { Session, Field, Chips, ATT, ST_COLOR, errText, mt } from './mtUi';
+import { Session, Field, Chips, ATT, ST_COLOR, errText, mt, hijri } from './mtUi';
 import { SessionAgenda } from './SessionAgenda';
 import { SessionApproval } from './SessionApproval';
 
@@ -81,7 +81,7 @@ export const SessionEditor = ({ sessionId, onBack }: { sessionId: string; onBack
         <TouchableOpacity onPress={back} testID="session-back"><Ionicons name="arrow-forward" size={22} color="#2962ff" /></TouchableOpacity>
         <View style={{ flex: 1, minWidth: 220 }}>
           <Text style={{ fontSize: 18, fontWeight: '800', color: '#1a2540', textAlign: 'right' }} testID="session-title">{s.council_name} — الجلسة {s.kind_ar} رقم ({s.number}) · {s.year}</Text>
-          <Text style={mt.sub}>{s.date}{s.place ? ` · ${s.place}` : ''}</Text>
+          <Text style={mt.sub} testID="session-date-hijri-head">{hijri(s.date) ? `${hijri(s.date)} الموافق ${s.date}م` : s.date}{s.place ? ` · ${s.place}` : ''}</Text>
         </View>
         <Badge text={s.status_ar} color={ST_COLOR[s.status]} testID="session-status" />
         {!ro && <Btn icon="save-outline" label={dirty ? 'حفظ التعديلات' : 'محفوظ'} color="#2e7d32" disabled={!dirty} onPress={save} testID="session-save" />}
@@ -104,6 +104,7 @@ export const SessionEditor = ({ sessionId, onBack }: { sessionId: string; onBack
             <Field label="وقت الانتهاء" value={s.end_time} onChange={(v) => setS({ end_time: v })} placeholder="12:00" testID="session-end" width={110} editable={!ro} />
             <Field label="مكان الاجتماع" value={s.place} onChange={(v) => setS({ place: v })} testID="session-place" editable={!ro} />
           </View>
+          {!!hijri(s.date) && <Text style={mt.sub} testID="session-date-hijri">التاريخ الهجري: {hijri(s.date)} — يُكتب تلقائياً في المحضر</Text>}
           <View style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 6 }}><Switch value={s.remote} disabled={ro} onValueChange={(v) => setS({ remote: v })} testID="session-remote" /><Text style={mt.sub}>اجتماع عن بُعد</Text></View>
           <View style={mt.row}>
             <Field label="عنوان / موضوع الجلسة (اختياري)" value={s.title} onChange={(v) => setS({ title: v })} testID="session-subject" flex={2} editable={!ro} />

@@ -57,3 +57,8 @@ export const mt = StyleSheet.create({
   sub: { fontSize: 12.5, color: '#64748b', textAlign: 'right' },
   box: { backgroundColor: '#fff', borderRadius: 14, borderWidth: 1, borderColor: '#eef1f6', padding: 14, marginBottom: 12, gap: 10 },
 });
+
+export const hijri = (d: string) => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(d || '')) return '';
+  try { return new Intl.DateTimeFormat('ar-SA-u-ca-islamic-umalqura-nu-latn', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(`${d}T00:00:00Z`)).replace(/\s*هـ$/, '') + 'هـ'; } catch { return ''; }
+};

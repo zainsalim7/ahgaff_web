@@ -12,6 +12,17 @@ ROLES = {"chair": "رئيس المجلس", "vice": "نائب الرئيس", "sec
 DAYS = ["الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت", "الأحد"]
 
 
+def hdate(d: str) -> str:
+    """التاريخ الهجري (أم القرى) مع الميلادي"""
+    from datetime import datetime
+    from .corr_placeholders import hijri_str
+    try:
+        h = hijri_str(datetime.strptime(d, "%Y-%m-%d"))
+    except (TypeError, ValueError):
+        h = ""
+    return f"{h} الموافق {d}م" if h else str(d or "")
+
+
 async def letterhead_for(db, c: dict) -> dict:
     """كليشة الجهة المالكة للمجلس إن وُجدت، وإلا الكليشة العامة للجامعة"""
     t, i, q = c["owner_type"], c.get("owner_id") or "", None
@@ -66,7 +77,7 @@ def minutes_pdf(s: dict, c: dict, q: dict, lh: dict) -> bytes:
         if s.get("title"):
             out.append(P(s["title"], "c"))
         out.append(Spacer(1, 6))
-        when = f"{day} {s['date']}" + (f" — من {s['start_time']}" if s.get("start_time") else "") + (f" إلى {s['end_time']}" if s.get("end_time") else "")
+        when = f"{day} {hdate(s['date'])}" + (f" — من {s['start_time']}" if s.get("start_time") else "") + (f" إلى {s['end_time']}" if s.get("end_time") else "")
         out.append(grid([["التاريخ والوقت", when, "المكان", (s.get("place") or "—") + (" (عن بُعد)" if s.get("remote") else "")],
                          ["رئيس الجلسة", s.get("chair_name") or "—", "أمين السر", s.get("secretary_name") or "—"]], [W * .17, W * .33, W * .15, W * .35], head=False))
         out += [Spacer(1, 4), P(f"النصاب: الأعضاء {q['members']} · الحاضرون {q['present']} · المطلوب {q['required']} — " + ("النصاب مكتمل" if q["met"] else "انعقدت دون اكتمال النصاب"), "s")]
@@ -90,10 +101,10 @@ def minutes_pdf(s: dict, c: dict, q: dict, lh: dict) -> bytes:
         for i in items:
             blk = [P(f"البند ({i['order']}): {i['title']}", "h")]
             if i.get("carried_from"):
-                blk.append(P(f"مرحَّل من الجلسة رقم ({i['carried_from']['number']}) بتاريخ {i['carried_from']['date']}.", "s"))
+                blk.append(P(f"مرحَّل من الجلسة رقم ({i['carried_from']['number']}) بتاريخ {hdate(i['carried_from']['date'])}.", "s"))
             if i.get("referred_from"):
                 rf = i["referred_from"]
-                blk.append(P(f"مُحال من {rf['council_name']} (الجلسة رقم {rf['number']} بتاريخ {rf['date']}) ونصّه:\n{rf.get('text', '')}", "s"))
+                blk.append(P(f"مُحال من {rf['council_name']} (الجلسة رقم {rf['number']} بتاريخ {hdate(rf['date'])}) ونصّه:\n{rf.get('text', '')}", "s"))
             if i["kind"] == "ratify" and rat.get("status"):
                 blk.append(P("صادق المجلس على محضر الجلسة السابقة كما هو." if rat["status"] == "as_is" else f"صادق المجلس على محضر الجلسة السابقة مع التعديلات الآتية:\n{rat.get('amendments', '')}"))
             if i.get("discussion"):
@@ -122,7 +133,7 @@ def minutes_pdf(s: dict, c: dict, q: dict, lh: dict) -> bytes:
 
         if s.get("ratified"):
             r = s["ratified"]
-            out += [Spacer(1, 4), P(f"صُودق على هذا المحضر في الجلسة رقم ({r['number']}) بتاريخ {r['date']}" + (" مع تعديلات." if r["status"] == "amended" else "."), "s")]
+            out += [Spacer(1, 4), P(f"صُودق على هذا المحضر في الجلسة رقم ({r['number']}) بتاريخ {hdate(r['date'])}" + (" مع تعديلات." if r["status"] == "amended" else "."), "s")]
 
         sg, cw = s.get("signatures") or {}, W / 2 - 12
         def cell(role, label, name):
@@ -157,7 +168,7 @@ def extract_pdf(s: dict, c: dict, i: dict, lh: dict) -> bytes:
 
     def story(W):
         P = lambda x, k="p": _para(x, S[k], W)
-        out = [P("مستخرج قرار", "t"), P(f"{c['name']} — الجلسة {KINDS.get(s['kind'], '')} رقم ({s['number']}) للعام الجامعي {s['year']} المنعقدة بتاريخ {s['date']}", "c"), Spacer(1, 10)]
+        out = [P("مستخرج قرار", "t"), P(f"{c['name']} — الجلسة {KINDS.get(s['kind'], '')} رقم ({s['number']}) للعام الجامعي {s['year']} المنعقدة بتاريخ {hdate(s['date'])}", "c"), Spacer(1, 10)]
         if i.get("assignee"):
             out += [P(f"إلى: {i['assignee']}", "h"), Spacer(1, 4)]
         out += [P(f"الموضوع: {i['title']}", "h"), Spacer(1, 4),
