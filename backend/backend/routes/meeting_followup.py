@@ -17,27 +17,79 @@ EXEC = {"pending": "لم يبدأ", "in_progress": "جارٍ التنفيذ", "d
 REF = {"pending": "بانتظار الإدراج", "added": "أُدرج في جدول أعمال", "declined": "اعتُذر عن إدراجه"}
 
 
-async def invite_members(db, s: dict, c: dict):
-    """إشعار أعضاء المجلس المرتبطين بحساب بموعد الجلسة وجدول أعمالها"""
+def invite_text(s: dict, c: dict) -> str:
+    """نص الدعوة الافتراضي: بيانات الجلسة وموعدها ومكانها وجدول أعمالها"""
+    from services.meeting_pdf import DAYS, KINDS
+    try:
+        day = DAYS[datetime.strptime(s["date"], "%Y-%m-%d").weekday()]
+    except (TypeError, ValueError):
+        day = ""
+    agenda = "\n".join(f"{n}. {i['title']}" for n, i in enumerate(s.get("items") or [], 1) if i.get("title"))
+    where = "عن بُعد" + (f" ({s['place']})" if s.get("place") else "") if s.get("remote") else (s.get("place") or "")
+    lines = [f"السادة أعضاء {c['name']} المحترمون", "السلام عليكم ورحمة الله وبركاته،",
+             f"ندعوكم لحضور الجلسة {KINDS.get(s['kind'], '')} رقم ({s['number']}) للعام الجامعي {s['year']}" + (f" — {s['title']}" if s.get("title") else "") + "، وفق الآتي:",
+             f"الموعد: يوم {day} {hdate(s['date'])}" + (f" الساعة {s['start_time']}" if s.get("start_time") else ""),
+             f"المكان: {where}" if where else "", f"جدول الأعمال:\n{agenda}" if agenda else "", "نأمل حضوركم في الموعد المحدد.",
+             f"أمين السر: {s['secretary_name']}" if s.get("secretary_name") else ""]
+    return "\n".join(x for x in lines if x)
+
+
+async def invite_members(db, s: dict, c: dict, text: str = ""):
+    """إشعار أعضاء المجلس المرتبطين بحساب بنص الدعوة"""
     from .hr_common import notify_users
-    agenda = "\n".join(f"{i['order']}. {i['title']}" for i in s.get("items") or [])
-    where = (f" — {s['place']}" if s.get("place") else "") + (" (عن بُعد)" if s.get("remote") else "")
-    msg = f"الجلسة رقم ({s['number']}) بتاريخ {hdate(s['date'])}" + (f" الساعة {s['start_time']}" if s.get("start_time") else "") + where + (f"\nجدول الأعمال:\n{agenda}" if agenda else "")
+    msg = (text or "").strip() or s.get("invite_text") or invite_text(s, c)
     ids = [m["user_id"] for m in c.get("members") or [] if m.get("active", True) and m.get("user_id")]
     await notify_users(db, ids, f"دعوة لاجتماع {c['name']}", msg[:1500], "council",
                        {"data": {"route": f"/meetings?council={s['council_id']}&session={s['_id']}", "session_id": str(s["_id"])}})
-    await db.council_sessions.update_one({"_id": s["_id"]}, {"$set": {"invited_at": now().isoformat(), "invited_count": len(set(ids))}})
+    await db.council_sessions.update_one({"_id": s["_id"]}, {"$set": {"invited_at": now().isoformat(), "invited_count": len(set(ids)), "invite_text": msg[:3000]}})
     return len(set(ids))
 
 
+@router.get("/sessions/{session_id}/invite-text")
+async def get_invite_text(session_id: str, current_user: dict = Depends(get_current_user)):
+    db = get_db()
+    s, c, _ = await ctx(db, session_id, current_user, edit=True)
+    ms = [m for m in c.get("members") or [] if m.get("active", True)]
+    return {"text": invite_text(s, c), "with_account": sum(1 for m in ms if m.get("user_id")), "without_account": [m["name"] for m in ms if not m.get("user_id")]}
+
+
 @router.post("/sessions/{session_id}/invite")
-async def resend_invite(session_id: str, current_user: dict = Depends(get_current_user)):
+async def resend_invite(session_id: str, data: dict = Body(default={}), current_user: dict = Depends(get_current_user)):
     db = get_db()
     s, c, _ = await ctx(db, session_id, current_user, edit=True)
     if s["status"] != "invited":
         raise HTTPException(status_code=400, detail="تُرسل الدعوة والجلسة في حالة «وُجّهت الدعوة»")
-    n = await invite_members(db, s, c)
+    n = await invite_members(db, s, c, str(data.get("text") or ""))
     return {"message": f"أُرسلت الدعوة إلى {n} عضو مرتبط بحساب", "count": n}
+
+
+AI_SYS = "أنت أمين سر خبير بصياغة محاضر مجالس الجامعات بالعربية الفصحى الرسمية. التزم بالمضمون المعطى فقط ولا تضف وقائع أو أسماء أو أرقاماً غير واردة. أعد النص المطلوب وحده دون مقدمات أو شروح أو تنسيق Markdown."
+AI_MODES = {"rewrite_discussion": "أعد صياغة مداولات البند الآتية بأسلوب محاضر رسمي واضح وموجز مع حفظ كل ما ورد فيها:",
+            "rewrite_decision": "أعد صياغة نص القرار الآتي بصيغة قرار مجلس رسمية دقيقة مع حفظ مضمونه:",
+            "draft_decision": "صُغ نص قرار رسمي للمجلس يستند إلى مداولات البند الآتية فقط (يبدأ بنحو «قرر المجلس…» أو «أوصى المجلس…»):"}
+
+
+@router.post("/sessions/{session_id}/ai")
+async def ai_assist(session_id: str, data: dict = Body(...), current_user: dict = Depends(get_current_user)):
+    """مساعد الصياغة: مقترح فقط — لا يُحفظ شيء حتى يعتمده المحرر"""
+    import os
+    db = get_db()
+    await ctx(db, session_id, current_user, edit=True)
+    mode = data.get("mode")
+    src = str(data.get("discussion" if mode in ("rewrite_discussion", "draft_decision") else "decision") or "").strip()
+    if mode not in AI_MODES or not src:
+        raise HTTPException(status_code=400, detail="اكتب المداولات أولاً" if mode == "draft_decision" else "لا يوجد نص لإعادة صياغته")
+    key = os.environ.get("EMERGENT_LLM_KEY")
+    if not key:
+        raise HTTPException(status_code=503, detail="مساعد الصياغة غير مهيأ على هذا الخادم")
+    from emergentintegrations.llm.chat import LlmChat, UserMessage
+    title = str(data.get("title") or "").strip()
+    try:
+        llm = LlmChat(api_key=key, session_id=f"mt-{session_id}-{uuid.uuid4().hex[:8]}", system_message=AI_SYS).with_model("anthropic", "claude-sonnet-5-5")
+        out = await llm.send_message(UserMessage(text=f"{AI_MODES[mode]}\n\nعنوان البند: {title or '—'}\n\nالنص:\n{src[:6000]}"))
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"تعذر الحصول على مقترح من المساعد: {str(e)[:150]}")
+    return {"text": str(out or "").strip()}
 
 
 def _find(s: dict, item_id: str) -> dict:

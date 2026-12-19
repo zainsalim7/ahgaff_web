@@ -3,9 +3,10 @@ import { View, Text, TouchableOpacity, ActivityIndicator, Switch } from 'react-n
 import { Ionicons } from '@expo/vector-icons';
 import api from '../../services/api';
 import { Btn, Msg, Badge, rc } from '../rc/rcUi';
-import { Session, Field, Chips, ATT, ST_COLOR, errText, mt, hijri } from './mtUi';
+import { Session, Field, Chips, ATT, ST_COLOR, errText, mt, hijri, PickField } from './mtUi';
 import { SessionAgenda } from './SessionAgenda';
 import { SessionApproval } from './SessionApproval';
+import { AgendaDraft, InviteModal } from './SessionInvite';
 
 const TABS: [string, string, any][] = [['info', 'بيانات الجلسة', 'information-circle-outline'], ['att', 'الحضور والنصاب', 'people-outline'], ['agenda', 'جدول الأعمال والمداولات', 'list-outline'], ['sign', 'المحضر والاعتماد', 'shield-checkmark-outline']];
 
@@ -58,7 +59,7 @@ const Attendance = ({ s, setS, ro, people, onRefresh }: { s: Session; setS: (p: 
 export const SessionEditor = ({ sessionId, onBack }: { sessionId: string; onBack: () => void }) => {
   const [s, setSession] = useState<Session | null>(null); const [dirty, setDirty] = useState(false);
   const [tab, setTab] = useState('info'); const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null); const [people, setPeople] = useState<any[]>([]);
-  const [err, setErr] = useState('');
+  const [err, setErr] = useState(''); const [invite, setInvite] = useState(false);
   const take = (x: Session) => { setSession(x); setDirty(false); };
   const load = useCallback(async () => {
     try { const r = (await api.get(`/meetings/sessions/${sessionId}`)).data; take(r); api.get(`/meetings/councils/${r.council_id}/people`).then((p) => setPeople(p.data.items)).catch(() => {}); }
@@ -95,13 +96,13 @@ export const SessionEditor = ({ sessionId, onBack }: { sessionId: string; onBack
           </TouchableOpacity>))}
       </View>
       {tab === 'info' && (
-        <View style={mt.box} testID="session-info">
+        <View testID="session-info-tab"><View style={mt.box} testID="session-info">
           <Chips options={[['regular', 'عادية'], ['extraordinary', 'استثنائية'], ['urgent', 'طارئة']]} value={s.kind} onChange={(v) => setS({ kind: v })} testPrefix="session-kind" disabled={ro} />
           <View style={mt.row}>
             <Field label="رقم الجلسة" value={String(s.number)} onChange={(v) => setS({ number: Number(v.replace(/[^0-9]/g, '') || 0) })} testID="session-number" width={110} editable={!ro} />
-            <Field label="التاريخ (YYYY-MM-DD)" value={s.date} onChange={(v) => setS({ date: v })} testID="session-date" width={170} editable={!ro} />
-            <Field label="وقت البدء" value={s.start_time} onChange={(v) => setS({ start_time: v })} placeholder="10:00" testID="session-start" width={110} editable={!ro} />
-            <Field label="وقت الانتهاء" value={s.end_time} onChange={(v) => setS({ end_time: v })} placeholder="12:00" testID="session-end" width={110} editable={!ro} />
+            <PickField label="التاريخ" value={s.date} onChange={(v) => setS({ date: v })} testID="session-date" editable={!ro} />
+            <PickField type="time" label="وقت البدء" value={s.start_time} onChange={(v) => setS({ start_time: v })} testID="session-start" width={130} editable={!ro} />
+            <PickField type="time" label="وقت الانتهاء" value={s.end_time} onChange={(v) => setS({ end_time: v })} testID="session-end" width={130} editable={!ro} />
             <Field label="مكان الاجتماع" value={s.place} onChange={(v) => setS({ place: v })} testID="session-place" editable={!ro} />
           </View>
           {!!hijri(s.date) && <Text style={mt.sub} testID="session-date-hijri">التاريخ الهجري: {hijri(s.date)} — يُكتب تلقائياً في المحضر</Text>}
@@ -112,7 +113,16 @@ export const SessionEditor = ({ sessionId, onBack }: { sessionId: string; onBack
             <Field label="أمين السر" value={s.secretary_name} onChange={(v) => setS({ secretary_name: v })} testID="session-secretary" editable={!ro} />
           </View>
           {!!s.prev && <Text style={mt.sub}>المحضر السابق المعتمد: الجلسة رقم ({s.prev.number}) بتاريخ {s.prev.date} — يُصادَق عليه في البند الأول من هذه الجلسة.</Text>}
+        </View>
+          <AgendaDraft s={s} setS={setS} ro={ro} />
+          {!ro && (s.status === 'draft' || s.status === 'invited') && (
+            <View style={[mt.box, { flexDirection: 'row-reverse', alignItems: 'center', flexWrap: 'wrap' }]} testID="session-invite-cta">
+              <Ionicons name="paper-plane-outline" size={18} color="#1565c0" />
+              <Text style={{ flex: 1, minWidth: 220, textAlign: 'right', color: '#334155', fontSize: 13 }}>{s.invited_at ? `وُجّهت الدعوة إلى ${s.invited_count} عضو مرتبط بحساب (${String(s.invited_at).slice(0, 10)}).` : 'بعد إكمال البنود وجّه الدعوة للأعضاء: تصل حساباتهم إشعاراً، وتشاركها خارجياً بالواتساب أو البريد.'}</Text>
+              <Btn icon="send-outline" label={s.status === 'invited' ? 'إعادة توجيه الدعوة' : 'توجيه الدعوة للأعضاء'} color="#1565c0" onPress={async () => { if (dirty && !(await save())) return; setInvite(true); }} testID="session-invite-open" />
+            </View>)}
         </View>)}
+      {invite && <InviteModal s={s} onClose={() => setInvite(false)} onSession={take} />}
       {tab === 'att' && <Attendance s={s} setS={setS} ro={ro} people={people} onRefresh={async () => { if (dirty && !(await save())) return; try { take((await api.post(`/meetings/sessions/${s.id}/refresh-members`)).data); } catch (e) { setMsg({ ok: false, text: errText(e) }); } }} />}
       {tab === 'agenda' && <SessionAgenda s={s} setS={setS} ro={ro} />}
       {tab === 'sign' && <SessionApproval s={s} dirty={dirty} onSession={take} save={save} />}

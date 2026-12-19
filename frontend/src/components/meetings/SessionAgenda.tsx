@@ -1,8 +1,9 @@
-import React from 'react';
-import { View, Text, TouchableOpacity } from 'react-native';
+import React, { useState } from 'react';
+import { View, Text, TouchableOpacity, ActivityIndicator } from 'react-native';
+import api from '../../services/api';
 import { Ionicons } from '@expo/vector-icons';
 import { Btn, Badge } from '../rc/rcUi';
-import { Session, Item, Field, Chips, OUTCOMES, emptyItem, mt } from './mtUi';
+import { Session, Item, Field, Chips, OUTCOMES, PickField, emptyItem, errText, mt } from './mtUi';
 
 const VOTES: [string, string][] = [['', 'بدون تصويت'], ['unanimous', 'بالإجماع'], ['majority', 'بالأغلبية']];
 const num = (v: string) => Number(v.replace(/[^0-9]/g, '') || 0);
@@ -27,10 +28,52 @@ const VoteBox = ({ it, set, ro, i }: { it: Item; set: (p: Partial<Item>) => void
     </View>);
 };
 
-const ItemCard = ({ it, i, n, ro, s, set, move, del, setS }: { it: Item; i: number; n: number; ro: boolean; s: Session; set: (p: Partial<Item>) => void; move: (d: number) => void; del: () => void; setS: (p: Partial<Session>) => void }) => (
-  <View style={[mt.box, { borderColor: it.kind === 'ratify' ? '#99f6e4' : '#e2e8f0' }]} testID={`item-${i}`}>
-    <View style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 8 }}>
+/** مساعد الصياغة: يعرض مقترحاً يُعتمد أو يُرفض — لا يغيّر النص قبل الاعتماد */
+const AiAssist = ({ sid, it, i, set }: { sid: string; it: Item; i: number; set: (p: Partial<Item>) => void }) => {
+  const [sug, setSug] = useState<{ field: 'discussion' | 'decision'; text: string } | null>(null); const [busy, setBusy] = useState(''); const [err, setErr] = useState('');
+  const ask = async (mode: string, field: 'discussion' | 'decision') => {
+    if (busy) return; setBusy(mode); setErr(''); setSug(null);
+    try { setSug({ field, text: (await api.post(`/meetings/sessions/${sid}/ai`, { mode, title: it.title, discussion: it.discussion, decision: it.decision }, { timeout: 90000 })).data.text }); }
+    catch (e) { setErr(errText(e, 'تعذر الحصول على مقترح')); } finally { setBusy(''); }
+  };
+  const B = ({ mode, field, label, show }: { mode: string; field: 'discussion' | 'decision'; label: string; show: boolean }) => !show ? null : (
+    <TouchableOpacity onPress={() => ask(mode, field)} disabled={!!busy} testID={`item-ai-${mode}-${i}`} style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 5, paddingVertical: 6, paddingHorizontal: 10, borderRadius: 8, backgroundColor: '#f5f3ff', borderWidth: 1, borderColor: '#ddd6fe', opacity: busy && busy !== mode ? 0.5 : 1 }}>
+      {busy === mode ? <ActivityIndicator size="small" color="#6d28d9" /> : <Ionicons name="sparkles-outline" size={14} color="#6d28d9" />}
+      <Text style={{ fontSize: 12.5, fontWeight: '700', color: '#6d28d9' }}>{label}</Text>
+    </TouchableOpacity>);
+  return (
+    <View style={{ gap: 8 }} testID={`item-ai-${i}`}>
+      <View style={{ flexDirection: 'row-reverse', gap: 6, flexWrap: 'wrap' }}>
+        <B mode="rewrite_discussion" field="discussion" label="إعادة صياغة المداولات بالذكاء" show={!!it.discussion.trim()} />
+        <B mode="draft_decision" field="decision" label="صياغة القرار من المداولات" show={it.kind !== 'ratify' && !!it.discussion.trim()} />
+        <B mode="rewrite_decision" field="decision" label="إعادة صياغة القرار" show={it.kind !== 'ratify' && !!it.decision.trim()} />
+      </View>
+      {!!err && <Text style={{ color: '#c62828', fontSize: 12.5, textAlign: 'right' }} testID={`item-ai-error-${i}`}>{err}</Text>}
+      {!!sug && (
+        <View style={{ backgroundColor: '#faf5ff', borderRadius: 10, borderWidth: 1, borderColor: '#ddd6fe', padding: 10, gap: 8 }} testID={`item-ai-suggestion-${i}`}>
+          <Text style={{ fontSize: 12.5, fontWeight: '800', color: '#6d28d9', textAlign: 'right' }}>مقترح المساعد — {sug.field === 'discussion' ? 'المداولات' : 'القرار'} (راجعه قبل الاعتماد)</Text>
+          <Field value={sug.text} onChange={(v) => setSug({ ...sug, text: v })} multiline minHeight={90} testID={`item-ai-text-${i}`} />
+          <View style={{ flexDirection: 'row-reverse', gap: 8 }}>
+            <Btn icon="checkmark-circle-outline" label="اعتماد المقترح" color="#6d28d9" onPress={() => { set({ [sug.field]: sug.text }); setSug(null); }} testID={`item-ai-accept-${i}`} />
+            <Btn icon="close-circle-outline" label="رفض" color="#64748b" outline onPress={() => setSug(null)} testID={`item-ai-reject-${i}`} />
+          </View>
+        </View>)}
+    </View>);
+};
+
+const OUT_AR: Record<string, string> = Object.fromEntries(OUTCOMES);
+const ItemCard = ({ it, i, n, ro, s, set, move, del, setS, open, toggle }: { open: boolean; toggle: () => void; it: Item; i: number; n: number; ro: boolean; s: Session; set: (p: Partial<Item>) => void; move: (d: number) => void; del: () => void; setS: (p: Partial<Session>) => void }) => (
+  <View style={[mt.box, { borderColor: open ? '#1a2540' : it.kind === 'ratify' ? '#99f6e4' : '#e2e8f0' }]} testID={`item-${i}`}>
+    <TouchableOpacity onPress={toggle} style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 8 }} testID={`item-head-${i}`}>
       <View style={{ width: 28, height: 28, borderRadius: 14, backgroundColor: '#1a2540', alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: '#fff', fontWeight: '800', fontSize: 12.5 }}>{i + 1}</Text></View>
+      <Text style={{ flex: 1, fontSize: 14, fontWeight: '800', color: it.title ? '#1a2540' : '#94a3b8', textAlign: 'right' }} numberOfLines={open ? undefined : 1}>{it.title || 'بند بلا عنوان'}</Text>
+      {!!it.outcome && <Badge text={OUT_AR[it.outcome]} color="#1565c0" />}
+      {!!it.decision && <Badge text="قرار" color="#2e7d32" />}
+      {!it.decision && !!it.discussion && <Badge text="مداولات" color="#b45309" />}
+      <Ionicons name={open ? 'chevron-up' : 'chevron-down'} size={18} color="#475569" />
+    </TouchableOpacity>
+    {open && <>
+    <View style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 8 }}>
       <Field value={it.title} onChange={(v) => set({ title: v })} placeholder="عنوان البند" testID={`item-title-${i}`} flex={3} editable={!ro && it.kind !== 'ratify'} />
       <Field value={it.presenter} onChange={(v) => set({ presenter: v })} placeholder="مقدّم البند" testID={`item-presenter-${i}`} editable={!ro} />
       {!ro && <View style={{ flexDirection: 'row', gap: 6 }}>
@@ -64,22 +107,24 @@ const ItemCard = ({ it, i, n, ro, s, set, move, del, setS }: { it: Item; i: numb
       <View style={mt.row}>
         {it.outcome === 'referred' && <Field label="أُحيل إلى" value={it.referred_to} onChange={(v) => set({ referred_to: v })} testID={`item-referred-${i}`} editable={!ro} />}
         <Field label="الجهة المكلّفة بالتنفيذ" value={it.assignee} onChange={(v) => set({ assignee: v })} testID={`item-assignee-${i}`} editable={!ro} />
-        <Field label="موعد التنفيذ (YYYY-MM-DD)" value={it.due_date} onChange={(v) => set({ due_date: v })} testID={`item-due-${i}`} width={190} editable={!ro} />
+        <PickField label="موعد التنفيذ" value={it.due_date} onChange={(v) => set({ due_date: v })} testID={`item-due-${i}`} editable={!ro} />
       </View>
       <VoteBox it={it} set={set} ro={ro} i={i} />
+    </>}
+    {!ro && <AiAssist sid={s.id} it={it} i={i} set={set} />}
     </>}
   </View>
 );
 
 /** جدول الأعمال: كل بند بمداولاته وقراره وتصويته، ثم القرارات والتوصيات العامة */
 export const SessionAgenda = ({ s, setS, ro }: { s: Session; setS: (p: Partial<Session>) => void; ro: boolean }) => {
-  const items = s.items;
+  const items = s.items; const [open, setOpen] = useState(-1);
   const setI = (i: number, p: Partial<Item>) => setS({ items: items.map((x, j) => (j === i ? { ...x, ...p } : x)) });
   const move = (i: number, d: number) => { const a = [...items]; [a[i], a[i + d]] = [a[i + d], a[i]]; setS({ items: a }); };
-  const add = () => { const at = items.findIndex((x) => x.kind === 'aob'); const a = [...items]; a.splice(at < 0 ? a.length : at, 0, emptyItem()); setS({ items: a }); };
+  const add = () => { const at = items.findIndex((x) => x.kind === 'aob'); const a = [...items]; const k = at < 0 ? a.length : at; a.splice(k, 0, emptyItem()); setS({ items: a }); setOpen(k); };
   return (
     <View testID="session-agenda">
-      {items.map((it, i) => <ItemCard key={it.id || `n${i}`} it={it} i={i} n={items.length} ro={ro} s={s} set={(p) => setI(i, p)} move={(d) => move(i, d)} del={() => setS({ items: items.filter((_, j) => j !== i) })} setS={setS} />)}
+      {items.map((it, i) => <ItemCard key={it.id || `n${i}`} it={it} i={i} n={items.length} ro={ro} s={s} set={(p) => setI(i, p)} open={open === i} toggle={() => setOpen(open === i ? -1 : i)} move={(d) => { move(i, d); setOpen(i + d); }} del={() => { setS({ items: items.filter((_, j) => j !== i) }); setOpen(-1); }} setS={setS} />)}
       {!ro && <View style={{ flexDirection: 'row-reverse', marginBottom: 12 }}><Btn icon="add-circle-outline" label="إضافة بند" color="#1565c0" outline onPress={add} testID="item-add" /></View>}
       <View style={mt.box}>
         <Text style={mt.h}>قرارات وتوصيات عامة</Text>

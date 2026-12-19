@@ -235,7 +235,7 @@ async def set_status(session_id: str, data: dict = Body(...), current_user: dict
     await db.council_sessions.update_one({"_id": s["_id"]}, {"$set": upd})
     if to == "invited" and s["status"] == "draft":
         from .meeting_followup import invite_members
-        upd.update({"invited_count": await invite_members(db, s, c), "invited_at": now().isoformat()})
+        upd.update({"invited_count": await invite_members(db, s, c, str(data.get("invite_text") or "")), "invited_at": now().isoformat()})
     await log_activity(current_user, "council_session_status", "council_sessions", session_id, f"{c['name']} — جلسة {s['number']}: {STATUS[to]}")
     return ser({**s, **upd}, c, role)
 

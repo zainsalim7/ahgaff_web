@@ -4,7 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import api from '../../services/api';
 import { ModalShell } from '../results/resultsUi';
 import { Btn, Msg, Badge, rc } from '../rc/rcUi';
-import { Council, Session, Field, Chips, ROLE_AR, ST_COLOR, errText, mt, hijri } from './mtUi';
+import { Council, Session, Field, Chips, ROLE_AR, ST_COLOR, errText, mt, hijri, PickField } from './mtUi';
 import { CouncilForm } from './CouncilForm';
 import { DecisionsRegister, IncomingReferrals } from './CouncilFollowup';
 
@@ -17,8 +17,8 @@ const NewSession = ({ council, onClose, onDone }: { council: Council; onClose: (
       <Msg m={msg} testID="session-new-msg" />
       <Chips options={[['regular', 'عادية'], ['extraordinary', 'استثنائية'], ['urgent', 'طارئة']]} value={f.kind} onChange={(v) => setF({ ...f, kind: v })} testPrefix="session-new-kind" />
       <View style={[mt.row, { marginTop: 10 }]}>
-        <Field label="التاريخ (YYYY-MM-DD)" value={f.date} onChange={(v) => setF({ ...f, date: v })} testID="session-new-date" width={170} />
-        <Field label="وقت البدء" value={f.start_time} onChange={(v) => setF({ ...f, start_time: v })} placeholder="10:00" testID="session-new-time" width={110} />
+        <PickField label="التاريخ" value={f.date} onChange={(v) => setF({ ...f, date: v })} testID="session-new-date" />
+        <PickField type="time" label="وقت البدء" value={f.start_time} onChange={(v) => setF({ ...f, start_time: v })} testID="session-new-time" width={130} />
         <Field label="المكان" value={f.place} onChange={(v) => setF({ ...f, place: v })} testID="session-new-place" />
       </View>
       {!!hijri(f.date) && <Text style={[mt.sub, { marginTop: 6 }]} testID="session-new-date-hijri">التاريخ الهجري: {hijri(f.date)}</Text>}

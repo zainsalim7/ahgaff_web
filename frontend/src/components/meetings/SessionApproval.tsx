@@ -62,17 +62,12 @@ export const SessionApproval = ({ s, dirty, onSession, save }: { s: Session; dir
           <Btn icon="print-outline" label={s.status === 'approved' ? 'تنزيل المحضر المعتمد PDF' : 'معاينة / طباعة المحضر PDF'} color="#1a3a6b" onPress={pdf} testID="session-pdf" />
         </View>
         <Text style={mt.sub}>يصدر بترويسة الجهة المالكة للمجلس (الهوية البصرية للجامعة)، وقبل الاعتماد يحمل عبارة «مسودة غير معتمدة».</Text>
-        {s.transitions.map((t) => { const fwd = ORDER.indexOf(t.to) > ORDER.indexOf(s.status); return (
+        {s.status === 'draft' && s.can_edit && <Text style={mt.sub} testID="session-invite-hint">توجيه الدعوة من تبويب «بيانات الجلسة» بعد إكمال البنود.</Text>}
+        {s.transitions.filter((t) => !(s.status === 'draft' && t.to === 'invited')).map((t) => { const fwd = ORDER.indexOf(t.to) > ORDER.indexOf(s.status); return (
           <View key={t.to} style={{ flexDirection: 'row-reverse' }}>
             <Btn icon={fwd ? 'arrow-back-circle' : 'arrow-undo-outline'} label={fwd ? FWD[t.to] : t.to === 'held' ? 'إعادة المحضر للتحرير (تُلغى التواقيع)' : `رجوع إلى «${t.label}»`} color={fwd ? '#1565c0' : '#ef6c00'} outline={!fwd} onPress={() => go(t.to, t.label)} testID={`session-go-${t.to}`} />
           </View>); })}
       </View>
-      {s.status === 'invited' && (
-        <View style={[mt.box, { flexDirection: 'row-reverse', alignItems: 'center', flexWrap: 'wrap' }]} testID="session-invite-box">
-          <Ionicons name="notifications-outline" size={18} color="#1565c0" />
-          <Text style={{ flex: 1, minWidth: 220, textAlign: 'right', color: '#334155', fontSize: 13 }} testID="session-invite-state">{s.invited_at ? `أُرسلت الدعوة بجدول الأعمال إلى ${s.invited_count} عضو مرتبط بحساب (${String(s.invited_at).slice(0, 10)}). الأعضاء بلا حساب يُبلَّغون خارج النظام.` : 'لم تُرسل دعوة بعد.'}</Text>
-          {s.transitions.length > 0 && <Btn icon="send-outline" label="إعادة إرسال الدعوة (بعد تعديل الجدول)" color="#1565c0" outline onPress={async () => { if (dirty && !(await save())) return; run(async () => { const r = await api.post(`/meetings/sessions/${s.id}/invite`); onSession((await api.get(`/meetings/sessions/${s.id}`)).data); setMsg({ ok: true, text: r.data.message }); }); }} testID="session-invite-resend" />}
-        </View>)}
       {(s.status === 'pending_sign' || s.status === 'approved') && (
         <View style={mt.box} testID="session-sign-box">
           <Text style={mt.h}>التوقيع والاعتماد</Text>

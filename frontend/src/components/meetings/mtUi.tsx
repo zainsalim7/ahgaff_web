@@ -62,3 +62,12 @@ export const hijri = (d: string) => {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(d || '')) return '';
   try { return new Intl.DateTimeFormat('ar-SA-u-ca-islamic-umalqura-nu-latn', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(`${d}T00:00:00Z`)).replace(/\s*هـ$/, '') + 'هـ'; } catch { return ''; }
 };
+
+/** منتقي تاريخ/وقت (تقويم المتصفح) بدل الكتابة النصية */
+export const PickField = ({ label, value, onChange, testID, type = 'date', width = 170, editable = true }: { label?: string; value: string; onChange: (v: string) => void; testID: string; type?: 'date' | 'time'; width?: number; editable?: boolean }) => (
+  <View style={{ gap: 4, width }}>
+    {!!label && <Text style={mt.lbl}>{label}</Text>}
+    <input type={type} value={value || ''} disabled={!editable} onChange={(e) => onChange(e.target.value)} data-testid={testID}
+      style={{ border: '1px solid #cbd5e1', borderRadius: 8, padding: '7px 10px', fontSize: 13.5, color: editable ? '#1a2540' : '#475569', backgroundColor: editable ? '#fff' : '#f4f6fb', fontFamily: 'inherit', height: 37, boxSizing: 'border-box', direction: 'ltr', width: '100%', outline: 'none' }} />
+  </View>
+);
