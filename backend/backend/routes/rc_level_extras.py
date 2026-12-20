@@ -508,12 +508,19 @@ def _pdf(title: str, sub: str, head: list, body: list, widths, groups=None, coun
 R1S_ORANGE = "F8CBAD"
 
 
-async def _round1_summary(db, user: dict, department_id: str, level: int, semester_id: str) -> dict:
-    """لكل طالب: درجات السعي والفصلي في المقررات غير الناجحة فقط، نسبة الرسوب بالساعات، وموقفه (معدله إن نجح في الكل)"""
+SUM_KINDS = {"first": ("first", "ملخص الدور الأول", ["سعي", "فصلي"]), "second": ("second", "ملخص الدور الثاني", ["سعي", "دور ثانٍ"]), "final": ("exc", "الملخص النهائي العام", ["الدرجة"])}
+POS_KEY = {"فصل": "dismiss", "إعادة": "repeat", "دور ثانٍ": "second", "تصفية": "exc", "راسب": "failed", "غير مكتمل": "pending"}
+
+
+async def _summary_sheet(db, user: dict, department_id: str, level: int, semester_id: str, kind: str = "first") -> dict:
+    """ملخص المستوى بنموذج الكلية: الدوران = درجات المقررات غير الناجحة فقط · النهائي = كل المقررات. مع نسبة الرسوب بالساعات والموقف (المعدل للناجح)"""
     from .rc_level_entry import _norm
     from .results_center import _collect, _level_sheet, _units
+    if kind not in SUM_KINDS:
+        raise HTTPException(status_code=400, detail="نوع ملخص غير معروف")
+    rnd, title, subs = SUM_KINDS[kind]
     _, sheets = await _collect(db, user, department_id, level, semester_id)
-    lv = await _level_sheet(db, user, department_id, level, semester_id, "first", all_students=True)
+    lv = await _level_sheet(db, user, department_id, level, semester_id, rnd, all_students=True)
     keys, courses = [], []
     for s in sheets:
         k = _norm(s["course"]["name"])
@@ -524,7 +531,7 @@ async def _round1_summary(db, user: dict, department_id: str, level: int, semest
     for s in sheets:
         for r in s["rows"]:
             raw[(r["student_db_id"], _norm(s["course"]["name"]))] = r
-    rule = lv.get("r1_rule") or {}
+    grace = {sid for (sid, _), r in raw.items() if any((v or 0) > 0 for v in (r.get("grace") or {}).values())}
     rows = []
     for p in lv["rows"]:
         cells, units, failed, pending = [], 0.0, 0.0, False
@@ -534,34 +541,38 @@ async def _round1_summary(db, user: dict, department_id: str, level: int, semest
                 cells.append(None)
                 continue
             units += lc["units"]
-            if lc["state"] == "pass":
-                cells.append(None)
-                continue
-            pending = pending or lc["state"] == "pending"
-            failed += lc["units"]
+            ok = lc["state"] == "pass"
             r = raw.get((p["student_db_id"], c["key"])) or {}
+            if not ok:
+                pending = pending or lc["state"] == "pending"
+                failed += lc["units"]
             code = ""
             if r and not r.get("eligible"):
-                out = r.get("att_outcome")
-                code = "م" + (" س" if r.get("coursework") is not None and not r.get("cw_ok") else "") + ("" if r.get("att_ok") else " غ" + {"repeat": " إعادة", "dismiss": " فصل"}.get(out, ""))
-            cells.append({"cw": r.get("coursework"), "exam": code or r.get("first_exam"), "state": lc["state"]})
-        pct = round(failed * 100 / units, 2) if units else 0
+                code = "م" + (" س" if r.get("coursework") is not None and not r.get("cw_ok") else "") + \
+                    ("" if r.get("att_ok") else " غ" + {"repeat": " إعادة", "dismiss": " فصل"}.get(r.get("att_outcome"), ""))
+            if kind == "final":
+                v = lc.get("prior_total") if lc.get("prior") else r.get("final")
+                cells.append({"v": [v if ok or v is not None else (code or None)], "fail": not ok, "state": lc["state"]})
+            elif ok:
+                cells.append(None)
+            else:
+                ex = (code if (kind == "first" and code) else r.get("first_exam")) if kind == "first" else (r.get("second_exam") if r.get("in_second") else (code or None))
+                cells.append({"v": [r.get("coursework"), ex], "fail": True, "state": lc["state"]})
         label = (p.get("sem") or {}).get("label")
-        if not failed:
-            pos = E.fmt((p.get("sem") or {}).get("gpa")) or ""
-        elif pending:
-            pos = "غير مكتمل"
-        else:
-            pos = label or "دور ثانٍ"
-        rows.append({"student_db_id": p["student_db_id"], "name": p["name"], "reg_no": p["reg_no"], "cells": cells, "units": round(units, 2), "pct": pct if failed else None, "position": pos})
-    return {"courses": courses, "rows": rows, "rule": rule}
+        pos = (E.fmt((p.get("sem") or {}).get("gpa")) or "") if not failed else ("غير مكتمل" if pending and label not in ("فصل", "إعادة") else (label or "دور ثانٍ"))
+        rows.append({"student_db_id": p["student_db_id"], "name": p["name"], "reg_no": p["reg_no"], "cells": cells, "units": round(units, 2),
+                     "pct": round(failed * 100 / units, 2) if failed and units else None, "position": pos, "pos_key": POS_KEY.get(pos, "pass"), "grace": p["student_db_id"] in grace})
+    counts = {k: sum(1 for r in rows if r["pos_key"] == k) for k in ("pass", *POS_KEY.values())}
+    return {"kind": kind, "title": title, "subs": subs, "courses": courses, "rows": rows, "rule": lv.get("r1_rule") or {}, "counts": counts}
 
 
-@router.get("/rc/summaries/round1")
-async def round1_summary(department_id: str, level: int, semester_id: str, fmt: str = "", current_user: dict = Depends(get_current_user)):
+@router.get("/rc/summaries/sheet")
+async def summary_sheet(department_id: str, level: int, semester_id: str, kind: str = "first", fmt: str = "", pos: str = "", current_user: dict = Depends(get_current_user)):
     _view(current_user)
     db = get_db()
-    d = await _round1_summary(db, current_user, department_id, level, semester_id)
+    d = await _summary_sheet(db, current_user, department_id, level, semester_id, kind)
+    if pos:
+        d["rows"] = [r for r in d["rows"] if r["pos_key"] in pos.split(",")]
     if fmt != "xlsx":
         return d
     import io
@@ -573,13 +584,13 @@ async def round1_summary(department_id: str, level: int, semester_id: str, fmt: 
     sem = await db.semesters.find_one({"_id": ObjectId(semester_id)}, {"name": 1, "academic_year": 1}) if ObjectId.is_valid(semester_id) else None
     wb = Workbook()
     ws = wb.active
-    ws.title, ws.sheet_view.rightToLeft = "ملخص الدور الأول", True
-    n = len(d["courses"])
-    last = 2 + n * 2 + 4
+    ws.title, ws.sheet_view.rightToLeft = d["title"], True
+    n, w = len(d["courses"]), len(d["subs"])
+    last = 2 + n * w + 4
     thin = Side(style="thin", color="000000")
     box = Border(left=thin, right=thin, top=thin, bottom=thin)
     mid = Alignment(horizontal="center", vertical="center", wrap_text=True)
-    title = f"ملخص الدور الأول — {(sem or {}).get('name', '')} — المستوى {level} — للعام الجامعي {(sem or {}).get('academic_year', '')}"
+    title = f"{d['title']} — {(sem or {}).get('name', '')} — المستوى {level} — للعام الجامعي {(sem or {}).get('academic_year', '')}"
     ws.merge_cells(start_row=1, start_column=1, end_row=1, end_column=last)
     ws.cell(1, 1, f"جامعة الأحقاف        {title}        {(fac or {}).get('name', '').strip()} — {(dep or {}).get('name', '').strip()}").font = Font(bold=True, size=15)
     ws.cell(1, 1).alignment = mid
@@ -589,12 +600,13 @@ async def round1_summary(department_id: str, level: int, semester_id: str, fmt: 
         ws.merge_cells(start_row=2, start_column=c, end_row=3, end_column=c)
         ws.cell(2, c, head[c - 1])
     for i, c in enumerate(d["courses"]):
-        col = 3 + i * 2
-        ws.merge_cells(start_row=2, start_column=col, end_row=2, end_column=col + 1)
+        col = 3 + i * w
+        if w > 1:
+            ws.merge_cells(start_row=2, start_column=col, end_row=2, end_column=col + w - 1)
         ws.cell(2, col, f"{c['name']} ({E.fmt(c['units'])})")
-        ws.cell(3, col, "سعي")
-        ws.cell(3, col + 1, "فصلي")
-    tail = 3 + n * 2
+        for k, sb in enumerate(d["subs"]):
+            ws.cell(3, col + k, sb)
+    tail = 3 + n * w
     total_units = E.fmt(round(sum(c["units"] for c in d["courses"]), 2))
     for j, (a, b) in enumerate(((f"الساعات ({total_units})", "ساعات الطالب"), ("نسبة الرسوب", "%"), ("موقف الطالب", ""), ("توصية مجلس الكلية لمجلس الجامعة", ""))):
         if b:
@@ -611,9 +623,10 @@ async def round1_summary(department_id: str, level: int, semester_id: str, fmt: 
         for i, c in enumerate(r["cells"]):
             if not c:
                 continue
-            for k, v in ((0, c["cw"]), (1, c["exam"])):
-                x = ws.cell(row, 3 + i * 2 + k, "" if v is None else v)
-                x.fill = fill
+            for k, v in enumerate(c["v"]):
+                x = ws.cell(row, 3 + i * w + k, "" if v is None else v)
+                if c["fail"]:
+                    x.fill = fill
         ws.cell(row, tail, r["units"])
         ws.cell(row, tail + 1, r["pct"] if r["pct"] is not None else "-")
         ws.cell(row, tail + 2, r["position"])
@@ -626,7 +639,7 @@ async def round1_summary(department_id: str, level: int, semester_id: str, fmt: 
     ws.column_dimensions["A"].width = 5
     ws.column_dimensions["B"].width = 34
     for c in range(3, tail):
-        ws.column_dimensions[L(c)].width = 9
+        ws.column_dimensions[L(c)].width = 9 if w > 1 else 14
     for c, w in ((tail, 9), (tail + 1, 10), (tail + 2, 11), (tail + 3, 44)):
         ws.column_dimensions[L(c)].width = w
     ws.row_dimensions[2].height = 34
@@ -637,4 +650,4 @@ async def round1_summary(department_id: str, level: int, semester_id: str, fmt: 
     buf = io.BytesIO()
     wb.save(buf)
     buf.seek(0)
-    return StreamingResponse(buf, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", headers={"Content-Disposition": "attachment; filename=rc_round1_summary.xlsx"})
+    return StreamingResponse(buf, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", headers={"Content-Disposition": f"attachment; filename=rc_summary_{kind}.xlsx"})

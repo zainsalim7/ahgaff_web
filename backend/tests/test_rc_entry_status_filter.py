@@ -27,21 +27,30 @@ def test_entry_r1_matches_rule():
         SD.cleanup(st)
 
 
-def test_round1_summary_sheet():
-    """ملخص الدور الأول: درجات المقررات غير الناجحة فقط + نسبة الرسوب + الموقف (أو المعدل للناجح)"""
+def test_summary_sheets():
+    """ملخصات المستوى بنموذج الكلية: الدور الأول/الثاني (المقررات غير الناجحة فقط) والنهائي (كل المقررات)"""
     st = SD.seed()
     try:
         h = SD.login()
         p = {"department_id": st["dep"], "level": 1, "semester_id": st["sem"]}
-        d = requests.get(f"{SD.API}/rc/summaries/round1", params=p, headers=h, timeout=60).json()
+        get = lambda **k: requests.get(f"{SD.API}/rc/summaries/sheet", params={**p, **k}, headers=h, timeout=60)
+        d = get(kind="first").json()
         rows = {x["student_db_id"]: x for x in d["rows"]}
         s = st["studs"]
         a, dd, e, g = rows[s["A"]], rows[s["D"]], rows[s["E"]], rows[s["G"]]
-        assert a["pct"] == 80 and a["position"] == "فصل" and a["cells"][3] is None and a["cells"][0] == {"cw": 30, "exam": 5, "state": "second"}
-        assert dd["pct"] is None and all(c is None for c in dd["cells"]) and float(dd["position"]) > 0
-        assert e["cells"][0]["exam"] == "م غ" and g["cells"][1]["exam"] == "م غ فصل"
-        assert rows[s["F"]]["position"] == "غير مكتمل"
-        x = requests.get(f"{SD.API}/rc/summaries/round1", params={**p, "fmt": "xlsx"}, headers=h, timeout=60)
-        assert x.status_code == 200 and x.content[:2] == b"PK"
+        assert a["pct"] == 80 and a["position"] == "فصل" and a["pos_key"] == "dismiss" and a["cells"][3] is None and a["cells"][0]["v"] == [30, 5]
+        assert dd["pct"] is None and all(c is None for c in dd["cells"]) and float(dd["position"]) > 0 and dd["pos_key"] == "pass"
+        assert e["cells"][0]["v"][1] == "م غ" and g["cells"][1]["v"][1] == "م غ فصل"
+        assert rows[s["F"]]["position"] == "غير مكتمل" and d["counts"]["dismiss"] >= 1 and d["subs"] == ["سعي", "فصلي"]
+        assert [x["student_db_id"] for x in get(kind="first", pos="dismiss").json()["rows"]] and all(x["pos_key"] == "dismiss" for x in get(kind="first", pos="dismiss").json()["rows"])
+        f = get(kind="final").json()
+        fr = {x["student_db_id"]: x for x in f["rows"]}
+        assert f["subs"] == ["الدرجة"] and all(c and c["v"][0] == 70 and not c["fail"] for c in fr[s["D"]]["cells"])
+        assert fr[s["A"]]["cells"][0]["fail"] is True and fr[s["A"]]["cells"][3]["fail"] is False
+        assert get(kind="second").json()["subs"] == ["سعي", "دور ثانٍ"]
+        for k in ("first", "second", "final"):
+            x = get(kind=k, fmt="xlsx")
+            assert x.status_code == 200 and x.content[:2] == b"PK"
+        assert get(kind="zzz").status_code == 400
     finally:
         SD.cleanup(st)

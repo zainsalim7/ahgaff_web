@@ -107,6 +107,9 @@ export const RcStepper = ({ departmentId, level, semesterId, tab, onOpen, tick =
       <TouchableOpacity onPress={() => onOpen('sum')} style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 5, paddingVertical: 8, paddingHorizontal: 10, borderRadius: 10, backgroundColor: tab === 'sum' ? '#1a2540' : '#eef2ff' }} testID="rc-step-sum">
         <Ionicons name="stats-chart-outline" size={15} color={tab === 'sum' ? '#fff' : '#3730a3'} /><Text style={{ fontSize: 12.5, fontWeight: '800', color: tab === 'sum' ? '#fff' : '#3730a3' }}>الملخصات</Text>
       </TouchableOpacity>
+      <TouchableOpacity onPress={() => onOpen('grace')} style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 5, paddingVertical: 8, paddingHorizontal: 10, borderRadius: 10, backgroundColor: tab === 'grace' ? '#1a2540' : '#f5f3ff' }} testID="rc-step-grace">
+        <Ionicons name="sparkles-outline" size={15} color={tab === 'grace' ? '#fff' : '#6d28d9'} /><Text style={{ fontSize: 12.5, fontWeight: '800', color: tab === 'grace' ? '#fff' : '#6d28d9' }}>الرأفة</Text>
+      </TouchableOpacity>
       <View style={{ flex: 1 }} />
       {nx ? (nx.k !== tab ? <Btn icon="arrow-back-circle" label={`الخطوة التالية: ${nx.next}`} color="#1565c0" onPress={() => onOpen(nx.k)} testID="rc-next-step-btn" />
         : <Badge text={`أنت في الخطوة التالية: ${nx.next}`} color="#1565c0" testID="rc-next-step-here" />)

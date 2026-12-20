@@ -16,6 +16,7 @@ import { RcEntrySheet } from '../src/components/rc/RcEntrySheet';
 import { RcStepper, RcApprovalBar } from '../src/components/rc/RcWorkflow';
 import { RcEligibility } from '../src/components/rc/RcEligibility';
 import { RcSummaries } from '../src/components/rc/RcSummaries';
+import { RcSummarySheets } from '../src/components/rc/RcSummarySheets';
 import { Badge } from '../src/components/rc/rcUi';
 import { RcStudentLookup } from '../src/components/rc/RcStudentLookup';
 
@@ -59,7 +60,7 @@ export default function ResultsCenterPage() {
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState('');
   const open = qp.view === 'course' && qp.course ? String(qp.course) : null;
-  const TABS = ['elig', 'entry', 'first', 'second', 'exc', 'publish', 'final', 'sum'];
+  const TABS = ['elig', 'entry', 'first', 'second', 'exc', 'publish', 'final', 'sum', 'grace'];
   const tab = qp.view === 'level' ? 'first' : TABS.includes(String(qp.view)) ? String(qp.view) : '';
   const ready = !!(f.department_id && f.level && f.semester_id);
   const levelView = !!tab && ready;
@@ -143,7 +144,8 @@ export default function ResultsCenterPage() {
           </View>
         )}
         {!open && ready && <RcStepper departmentId={f.department_id} level={f.level} semesterId={f.semester_id} tab={levelView ? tab : ''} onOpen={setTab} tick={wfTick} />}
-        {levelView && tab === 'sum' ? <RcSummaries departmentId={f.department_id} level={f.level} semesterId={f.semester_id} onChanged={bump} />
+        {levelView && tab === 'sum' ? <RcSummarySheets departmentId={f.department_id} level={f.level} semesterId={f.semester_id} />
+        : levelView && tab === 'grace' ? <RcSummaries departmentId={f.department_id} level={f.level} semesterId={f.semester_id} onChanged={bump} />
         : levelView && tab === 'elig' ? <RcEligibility departmentId={f.department_id} level={f.level} semesterId={f.semester_id} onChanged={bump} onOpenFull={openAbsence} />
         : levelView && tab === 'entry' ? <RcEntrySheet departmentId={f.department_id} departmentName={departments.find((d) => d.id === f.department_id)?.name || ''} level={f.level}
           semesterId={f.semester_id} perms={perms} canPrior={hasPermission('rc_approve')} onBack={toList} onAbsence={() => setTab('elig')} onWorkflow={bump} />

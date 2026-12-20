@@ -1099,7 +1099,7 @@ async def _level_sheet(db, user: dict, department_id: str, level: int, semester_
     rows = []
     for sid, p in per.items():
         c1, in1 = p.pop("_c1"), p.pop("_in1")
-        p["r1"] = _r1(c1, cfg1) if in1 else None
+        p["r1"] = _r1(c1, cfg1)  # تُطبَّق أيضاً على من حُرم بالسعي في كل مقرراته (ساعاته كلها راسبة)
         sev = {"إعادة": 1, "فصل": 2}
         if p["r1"] and p["r1"]["decision"] and sev.get(_llabel([c for c in c1 if c["state"] == "blocked"]) or "", 0) >= sev[p["r1"]["label"]]:
             p["r1"] = {**p["r1"], "decision": None, "label": None}  # قرار الغياب أشد أو مساوٍ — لا لافتة مكررة
