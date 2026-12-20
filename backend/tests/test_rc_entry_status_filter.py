@@ -25,3 +25,23 @@ def test_entry_r1_matches_rule():
         assert set(res("D")) == {"ناجح"} and "بانتظار الدور الثاني" in res("C") and "بانتظار الدور الأول" in res("F")
     finally:
         SD.cleanup(st)
+
+
+def test_round1_summary_sheet():
+    """ملخص الدور الأول: درجات المقررات غير الناجحة فقط + نسبة الرسوب + الموقف (أو المعدل للناجح)"""
+    st = SD.seed()
+    try:
+        h = SD.login()
+        p = {"department_id": st["dep"], "level": 1, "semester_id": st["sem"]}
+        d = requests.get(f"{SD.API}/rc/summaries/round1", params=p, headers=h, timeout=60).json()
+        rows = {x["student_db_id"]: x for x in d["rows"]}
+        s = st["studs"]
+        a, dd, e, g = rows[s["A"]], rows[s["D"]], rows[s["E"]], rows[s["G"]]
+        assert a["pct"] == 80 and a["position"] == "فصل" and a["cells"][3] is None and a["cells"][0] == {"cw": 30, "exam": 5, "state": "second"}
+        assert dd["pct"] is None and all(c is None for c in dd["cells"]) and float(dd["position"]) > 0
+        assert e["cells"][0]["exam"] == "م غ" and g["cells"][1]["exam"] == "م غ فصل"
+        assert rows[s["F"]]["position"] == "غير مكتمل"
+        x = requests.get(f"{SD.API}/rc/summaries/round1", params={**p, "fmt": "xlsx"}, headers=h, timeout=60)
+        assert x.status_code == 200 and x.content[:2] == b"PK"
+    finally:
+        SD.cleanup(st)

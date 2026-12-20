@@ -74,6 +74,7 @@ export const RcSummaries = ({ departmentId, level, semesterId, onChanged }: { de
         <Btn icon="document-outline" label="PDF" color="#b91c1c" outline onPress={() => exportX('pdf')} testID="rc-sum-export-pdf" />
         <Btn icon="layers-outline" label="حسب المقرر Excel" color="#1e3a8a" outline onPress={() => exportX('xlsx', 'course')} testID="rc-sum-export-course-xlsx" />
         <Btn icon="layers-outline" label="حسب المقرر PDF" color="#1e3a8a" outline onPress={() => exportX('pdf', 'course')} testID="rc-sum-export-course-pdf" />
+        <Btn icon="grid-outline" label="ملخص الدور الأول Excel" color="#9a3412" onPress={async () => { try { downloadBlob((await api.get('/rc/summaries/round1', { params: { department_id: departmentId, level, semester_id: semesterId, fmt: 'xlsx' }, responseType: 'blob' })).data, `ملخص الدور الأول - م${level}.xlsx`); } catch { setErr('فشل التصدير'); } }} testID="rc-sum-export-round1" />
         <Btn icon="print-outline" label="تقرير المجلس" color="#7c2d12" onPress={() => exportX('pdf', 'council')} testID="rc-sum-export-council" />
       </View>
       <View style={rc.card}>

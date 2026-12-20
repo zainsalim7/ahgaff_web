@@ -502,3 +502,139 @@ def _pdf(title: str, sub: str, head: list, body: list, widths, groups=None, coun
     SimpleDocTemplate(buf, pagesize=page, leftMargin=cm, rightMargin=cm, topMargin=1.2 * cm, bottomMargin=cm, title=title).build(story)
     buf.seek(0)
     return buf
+
+
+# ==================== 📋 ملخص الدور الأول (نموذج الكلية الورقي) ====================
+R1S_ORANGE = "F8CBAD"
+
+
+async def _round1_summary(db, user: dict, department_id: str, level: int, semester_id: str) -> dict:
+    """لكل طالب: درجات السعي والفصلي في المقررات غير الناجحة فقط، نسبة الرسوب بالساعات، وموقفه (معدله إن نجح في الكل)"""
+    from .rc_level_entry import _norm
+    from .results_center import _collect, _level_sheet, _units
+    _, sheets = await _collect(db, user, department_id, level, semester_id)
+    lv = await _level_sheet(db, user, department_id, level, semester_id, "first", all_students=True)
+    keys, courses = [], []
+    for s in sheets:
+        k = _norm(s["course"]["name"])
+        if k not in keys:
+            keys.append(k)
+            courses.append({"key": k, "name": s["course"]["name"].strip(), "units": _units(s["credits"])})
+    raw: dict = {}
+    for s in sheets:
+        for r in s["rows"]:
+            raw[(r["student_db_id"], _norm(s["course"]["name"]))] = r
+    rule = lv.get("r1_rule") or {}
+    rows = []
+    for p in lv["rows"]:
+        cells, units, failed, pending = [], 0.0, 0.0, False
+        for c in courses:
+            lc = next((x for i, x in enumerate(p["cells"]) if x and _norm(lv["courses"][i]["name"]) == c["key"]), None)
+            if not lc:
+                cells.append(None)
+                continue
+            units += lc["units"]
+            if lc["state"] == "pass":
+                cells.append(None)
+                continue
+            pending = pending or lc["state"] == "pending"
+            failed += lc["units"]
+            r = raw.get((p["student_db_id"], c["key"])) or {}
+            code = ""
+            if r and not r.get("eligible"):
+                out = r.get("att_outcome")
+                code = "م" + (" س" if r.get("coursework") is not None and not r.get("cw_ok") else "") + ("" if r.get("att_ok") else " غ" + {"repeat": " إعادة", "dismiss": " فصل"}.get(out, ""))
+            cells.append({"cw": r.get("coursework"), "exam": code or r.get("first_exam"), "state": lc["state"]})
+        pct = round(failed * 100 / units, 2) if units else 0
+        label = (p.get("sem") or {}).get("label")
+        if not failed:
+            pos = E.fmt((p.get("sem") or {}).get("gpa")) or ""
+        elif pending:
+            pos = "غير مكتمل"
+        else:
+            pos = label or "دور ثانٍ"
+        rows.append({"student_db_id": p["student_db_id"], "name": p["name"], "reg_no": p["reg_no"], "cells": cells, "units": round(units, 2), "pct": pct if failed else None, "position": pos})
+    return {"courses": courses, "rows": rows, "rule": rule}
+
+
+@router.get("/rc/summaries/round1")
+async def round1_summary(department_id: str, level: int, semester_id: str, fmt: str = "", current_user: dict = Depends(get_current_user)):
+    _view(current_user)
+    db = get_db()
+    d = await _round1_summary(db, current_user, department_id, level, semester_id)
+    if fmt != "xlsx":
+        return d
+    import io
+    from openpyxl import Workbook
+    from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+    from openpyxl.utils import get_column_letter as L
+    dep = await db.departments.find_one({"_id": ObjectId(department_id)}, {"name": 1, "faculty_id": 1}) if ObjectId.is_valid(department_id) else None
+    fac = await db.faculties.find_one({"_id": ObjectId(dep["faculty_id"])}, {"name": 1}) if dep and ObjectId.is_valid(str(dep.get("faculty_id"))) else None
+    sem = await db.semesters.find_one({"_id": ObjectId(semester_id)}, {"name": 1, "academic_year": 1}) if ObjectId.is_valid(semester_id) else None
+    wb = Workbook()
+    ws = wb.active
+    ws.title, ws.sheet_view.rightToLeft = "ملخص الدور الأول", True
+    n = len(d["courses"])
+    last = 2 + n * 2 + 4
+    thin = Side(style="thin", color="000000")
+    box = Border(left=thin, right=thin, top=thin, bottom=thin)
+    mid = Alignment(horizontal="center", vertical="center", wrap_text=True)
+    title = f"ملخص الدور الأول — {(sem or {}).get('name', '')} — المستوى {level} — للعام الجامعي {(sem or {}).get('academic_year', '')}"
+    ws.merge_cells(start_row=1, start_column=1, end_row=1, end_column=last)
+    ws.cell(1, 1, f"جامعة الأحقاف        {title}        {(fac or {}).get('name', '').strip()} — {(dep or {}).get('name', '').strip()}").font = Font(bold=True, size=15)
+    ws.cell(1, 1).alignment = mid
+    ws.row_dimensions[1].height = 42
+    head = ["م", "الاسم"]
+    for c in (1, 2):
+        ws.merge_cells(start_row=2, start_column=c, end_row=3, end_column=c)
+        ws.cell(2, c, head[c - 1])
+    for i, c in enumerate(d["courses"]):
+        col = 3 + i * 2
+        ws.merge_cells(start_row=2, start_column=col, end_row=2, end_column=col + 1)
+        ws.cell(2, col, f"{c['name']} ({E.fmt(c['units'])})")
+        ws.cell(3, col, "سعي")
+        ws.cell(3, col + 1, "فصلي")
+    tail = 3 + n * 2
+    total_units = E.fmt(round(sum(c["units"] for c in d["courses"]), 2))
+    for j, (a, b) in enumerate(((f"الساعات ({total_units})", "ساعات الطالب"), ("نسبة الرسوب", "%"), ("موقف الطالب", ""), ("توصية مجلس الكلية لمجلس الجامعة", ""))):
+        if b:
+            ws.cell(2, tail + j, a)
+            ws.cell(3, tail + j, b)
+        else:
+            ws.merge_cells(start_row=2, start_column=tail + j, end_row=3, end_column=tail + j)
+            ws.cell(2, tail + j, a)
+    fill = PatternFill("solid", fgColor=R1S_ORANGE)
+    for ri, r in enumerate(d["rows"]):
+        row = 4 + ri
+        ws.cell(row, 1, ri + 1)
+        ws.cell(row, 2, r["name"]).alignment = Alignment(horizontal="right", vertical="center")
+        for i, c in enumerate(r["cells"]):
+            if not c:
+                continue
+            for k, v in ((0, c["cw"]), (1, c["exam"])):
+                x = ws.cell(row, 3 + i * 2 + k, "" if v is None else v)
+                x.fill = fill
+        ws.cell(row, tail, r["units"])
+        ws.cell(row, tail + 1, r["pct"] if r["pct"] is not None else "-")
+        ws.cell(row, tail + 2, r["position"])
+    for row in ws.iter_rows(min_row=2, max_row=3 + len(d["rows"]), min_col=1, max_col=last):
+        for x in row:
+            x.border = box
+            x.font = Font(bold=True, size=11 if x.row > 3 else 10)
+            if x.column != 2 or x.row < 4:
+                x.alignment = mid
+    ws.column_dimensions["A"].width = 5
+    ws.column_dimensions["B"].width = 34
+    for c in range(3, tail):
+        ws.column_dimensions[L(c)].width = 9
+    for c, w in ((tail, 9), (tail + 1, 10), (tail + 2, 11), (tail + 3, 44)):
+        ws.column_dimensions[L(c)].width = w
+    ws.row_dimensions[2].height = 34
+    ws.freeze_panes = "C4"
+    ws.print_title_rows = "1:3"
+    ws.page_setup.orientation, ws.page_setup.paperSize, ws.page_setup.fitToWidth, ws.page_setup.fitToHeight = "landscape", 9, 1, 0
+    ws.sheet_properties.pageSetUpPr.fitToPage = True
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    return StreamingResponse(buf, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", headers={"Content-Disposition": "attachment; filename=rc_round1_summary.xlsx"})
