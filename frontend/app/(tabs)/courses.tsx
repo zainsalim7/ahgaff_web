@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { exportName } from '../../src/utils/exportName';
 import {
   View,
@@ -209,6 +209,7 @@ export default function AddCourseScreen() {
   const SECTION_LABELS = ['أ', 'ب', 'ج', 'د', 'ه', 'و', 'ز', 'ح', 'ط', 'ي'];
 
   const [coursesLoading, setCoursesLoading] = useState(false);
+  const [baseReady, setBaseReady] = useState(false);
   const [coursesUnauthorized, setCoursesUnauthorized] = useState(false);
 
   const fetchBaseData = useCallback(async () => {
@@ -231,11 +232,15 @@ export default function AddCourseScreen() {
     } catch (error) {
       console.error('Error fetching data:', error);
     } finally {
+      setBaseReady(true);
       setLoading(false);
     }
   }, []);
 
+  const coursesReq = useRef(0);
   const fetchCourses = useCallback(async (deptId?: string) => {
+    if (!baseReady) return; // ننتظر معرفة الفصل النشط حتى لا يُجلب «كل الفصول» ثم يغلب على النتيجة الصحيحة
+    const req = ++coursesReq.current;
     setCoursesLoading(true);
     setCoursesUnauthorized(false);
     try {
@@ -254,16 +259,18 @@ export default function AddCourseScreen() {
         params.all_semesters = true;
       }
       const res = await coursesAPI.getAll(params);
+      if (req !== coursesReq.current) return; // رد قديم وصل متأخراً
       setCourses(res.data);
     } catch (error: any) {
+      if (req !== coursesReq.current) return;
       console.error('Error fetching courses:', error);
       setCourses([]);
       // 🆕 رسالة واضحة عند 403 بدل عرض "لا توجد نتائج" بصمت
       setCoursesUnauthorized(error?.response?.status === 403);
     } finally {
-      setCoursesLoading(false);
+      if (req === coursesReq.current) setCoursesLoading(false);
     }
-  }, [activeSemester, filterSemester]);
+  }, [activeSemester, filterSemester, baseReady]);
 
   // 🔧 حساب العبء الأسبوعي الحالي لكل معلم من المقررات المعروضة (تقدير)
   const teacherLoadMap = useMemo<Record<string, number>>(() => {
