@@ -1,3 +1,4 @@
+import logging
 """🏛️ متابعة المجالس: سجل القرارات وحالة التنفيذ · مستخرج القرار · الإحالة لمجلس أعلى · دعوة الأعضاء"""
 import uuid
 from datetime import datetime, timezone
@@ -72,23 +73,25 @@ AI_MODES = {"rewrite_discussion": "أعد صياغة مداولات البند �
 @router.post("/sessions/{session_id}/ai")
 async def ai_assist(session_id: str, data: dict = Body(...), current_user: dict = Depends(get_current_user)):
     """مساعد الصياغة: مقترح فقط — لا يُحفظ شيء حتى يعتمده المحرر"""
-    import os
     db = get_db()
     await ctx(db, session_id, current_user, edit=True)
     mode = data.get("mode")
     src = str(data.get("discussion" if mode in ("rewrite_discussion", "draft_decision") else "decision") or "").strip()
     if mode not in AI_MODES or not src:
         raise HTTPException(status_code=400, detail="اكتب المداولات أولاً" if mode == "draft_decision" else "لا يوجد نص لإعادة صياغته")
-    key = os.environ.get("EMERGENT_LLM_KEY")
+    from .assistant import _classify, _llm_module, get_settings, resolve_key
+    st = await get_settings(db)  # نفس مزوّد ومفتاح «مرشد الأحقاف» المضبوطين في إعداداته
+    key, _ = resolve_key(st, st["provider"])
     if not key:
-        raise HTTPException(status_code=503, detail="مساعد الصياغة غير مهيأ على هذا الخادم")
-    from emergentintegrations.llm.chat import LlmChat, UserMessage
+        raise HTTPException(status_code=503, detail="مساعد الصياغة يحتاج مفتاح الذكاء الاصطناعي: يضيفه مدير النظام من «إعدادات مرشد الأحقاف» ← مفتاح المزوّد")
+    L = _llm_module()
     title = str(data.get("title") or "").strip()
     try:
-        llm = LlmChat(api_key=key, session_id=f"mt-{session_id}-{uuid.uuid4().hex[:8]}", system_message=AI_SYS).with_model("anthropic", "claude-sonnet-5-5")
-        out = await llm.send_message(UserMessage(text=f"{AI_MODES[mode]}\n\nعنوان البند: {title or '—'}\n\nالنص:\n{src[:6000]}"))
+        llm = L.LlmChat(api_key=key, session_id=f"mt-{session_id}-{uuid.uuid4().hex[:8]}", system_message=AI_SYS).with_model(st["provider"], st["model"])
+        out = await llm.send_message(L.UserMessage(text=f"{AI_MODES[mode]}\n\nعنوان البند: {title or '—'}\n\nالنص:\n{src[:6000]}"))
     except Exception as e:
-        raise HTTPException(status_code=502, detail=f"تعذر الحصول على مقترح من المساعد: {str(e)[:150]}")
+        logging.error(f"meeting ai failed: {e}")
+        raise HTTPException(status_code=502, detail=f"تعذر الحصول على مقترح: {_classify(str(e))}")
     return {"text": str(out or "").strip()}
 
 

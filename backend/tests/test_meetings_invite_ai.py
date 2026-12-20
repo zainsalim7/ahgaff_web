@@ -134,3 +134,9 @@ def test_resend_invite_only_when_invited(env):
     r = requests.post(f"{M}/sessions/{env['sid']}/invite", headers=env["h"], json={"text": "نص اختبار معاد"}, timeout=30)
     assert r.status_code == 200, r.text
     assert r.json()["count"] >= 1
+
+
+def test_ai_real_suggestion(env):
+    r = requests.post(f"{M}/sessions/{env['sid']}/ai", headers=env["h"], timeout=90,
+                      json={"mode": "draft_decision", "title": "التقرير المؤسسي", "discussion": "نظر المجلس في التقرير السنوي وأوصى بزيادة الجهد في تنفيذ الخطة."})
+    assert r.status_code == 200 and len(r.json()["text"]) > 15
