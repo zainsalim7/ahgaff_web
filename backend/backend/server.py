@@ -208,6 +208,8 @@ try:
         appname='ahgaff-attendance',
     )
     db = client[os.environ.get('DB_NAME', 'ahgaff_attendance')]
+    from services import schedule_scope
+    schedule_scope.install(db)  # 🗓️ الجدول الأسبوعي تابع للفصل (النشط افتراضياً)
 except Exception as e:
     print(f"Warning: MongoDB connection failed: {e}")
     client = None
@@ -350,6 +352,34 @@ class SecurityHeadersMiddleware:
         await self.app(scope, receive, send_with_headers)
 
 app.add_middleware(SecurityHeadersMiddleware)
+
+
+class ScheduleSemesterMiddleware:
+    """🗓️ يحدد فصل الجدول الأسبوعي لكل طلب (ترويسة X-Schedule-Semester وإلا الفصل النشط)، وجدول الفصل غير النشط للقراءة فقط"""
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or db is None or not scope.get("path", "").startswith("/api"):
+            return await self.app(scope, receive, send)
+        from services import schedule_scope as ss
+        try:
+            active = await ss.refresh_active(db)
+        except Exception:
+            active = ss.current()
+        hdr = dict(scope.get("headers") or []).get(ss.HEADER.encode(), b"").decode().strip()
+        sid = hdr if hdr and ObjectId.is_valid(hdr) else None
+        if sid and sid != active and scope.get("method") not in ("GET", "HEAD", "OPTIONS") and "/weekly-schedule" in scope["path"]:
+            from starlette.responses import JSONResponse
+            return await JSONResponse({"detail": "جدول هذا الفصل للعرض فقط لأنه ليس الفصل النشط — اختر الفصل النشط للتعديل"}, status_code=400)(scope, receive, send)
+        token = ss.set_context(sid)
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            ss.reset_context(token)
+
+
+app.add_middleware(ScheduleSemesterMiddleware)
 
 # 🔒 حارس القراءة فقط (رئيس الجامعة): يرفض أي طلب غير GET من الأدوار القرائية
 from routes.readonly_guard import ReadOnlyRoleMiddleware
@@ -20222,6 +20252,8 @@ async def _startup_db_tasks():
         ("review_indexes", lambda: _ensure_review_indexes(db)),
         ("migrate_vp_pipeline_v2", lambda: migrate_vp_pipeline_v2(db)),
         ("migrate_vp_pipeline_v3", lambda: migrate_vp_pipeline_v3(db)),
+        ("schedule_semester_backfill", lambda: schedule_scope.backfill(db)),
+        ("schedule_semester_active", lambda: schedule_scope.refresh_active(db, True)),
     ]
     t0 = asyncio.get_event_loop().time()
     for name, fn in steps:

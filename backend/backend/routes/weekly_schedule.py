@@ -14,6 +14,7 @@ from .deps import get_db, get_current_user, has_permission, log_activity, ACTION
 from .schedule_notify import notify_time_shifts, notify_slot_teachers
 from models.permissions import Permission
 
+from services import schedule_scope as _ss
 router = APIRouter(tags=["الجدول الأسبوعي"])
 
 SCHEDULE_ROLES = {"admin", "dean", "department_head", "registrar"}
@@ -886,7 +887,7 @@ async def get_schedule_sections(
     if level:
         own_match["level"] = level
     async for c in db.courses.find(
-        {"is_active": True, "$or": [own_match, {"shared_links": {"$elemMatch": link_match}}]},
+        _ss.courses_q({"is_active": True, "$or": [own_match, {"shared_links": {"$elemMatch": link_match}}]}),
         {"section": 1, "level": 1, "department_id": 1, "shared_links": 1},
     ):
         if c.get("department_id") == department_id and (not level or c.get("level") == level):
@@ -1283,9 +1284,11 @@ async def _assert_slot_matches_course(db, course_id: str, department_id: str, le
     """🛡️ يرفض وضع مقرر في خانة لا تطابق قسمه/مستواه/شعبته (الشُعب المشتركة تُستثنى من فحص الشعبة)"""
     if not course_id or not ObjectId.is_valid(course_id):
         raise HTTPException(status_code=400, detail="المقرر غير صالح")
-    c = await db.courses.find_one({"_id": ObjectId(course_id)}, {"name": 1, "department_id": 1, "level": 1, "section": 1})
+    c = await db.courses.find_one({"_id": ObjectId(course_id)}, {"name": 1, "department_id": 1, "level": 1, "section": 1, "semester_id": 1})
     if not c:
         raise HTTPException(status_code=404, detail="المقرر غير موجود")
+    if c.get("semester_id") and _ss.current() and str(c["semester_id"]) != _ss.current():
+        raise HTTPException(status_code=400, detail=f"المقرر «{c.get('name', '')}» يتبع فصلاً آخر غير فصل الجدول الحالي — اختر مقرراً من مقررات الفصل النشط")
     problems = []
     if c.get("department_id") and department_id and c["department_id"] != department_id:
         dep = await db.departments.find_one({"_id": ObjectId(c["department_id"])}, {"name": 1}) if ObjectId.is_valid(c["department_id"]) else None
@@ -2429,9 +2432,9 @@ async def auto_generate_schedule(
         dept_id = str(dept["_id"])
 
         # Get courses for this department
-        courses = await db.courses.find({
+        courses = await db.courses.find(_ss.courses_q({
             "department_id": dept_id, "is_active": True, "teacher_id": {"$ne": None}
-        }).to_list(500)
+        })).to_list(500)
 
         # Group by (level, section)
         groups = {}
@@ -2609,13 +2612,13 @@ async def save_draft(req: SaveDraftRequest, current_user: dict = Depends(get_cur
     if not can_manage_schedule(current_user):
         raise HTTPException(status_code=403, detail="غير مصرح لك")
     db = get_db()
+    if not req.semester_id:  # 🗓️ النسخة تُنسب لفصل الجدول المعروض فلا تزاحم نسخ الفصول الأخرى عند حذف الأقدم
+        req.semester_id = _ss.current()
     query = {}
     if req.faculty_id:
         query["faculty_id"] = req.faculty_id
     if req.department_id:
         query["department_id"] = req.department_id
-    if req.semester_id:
-        query["semester_id"] = req.semester_id
 
     slots = await db.weekly_schedule.find(query).to_list(5000)
     clean_slots = []
@@ -2684,6 +2687,17 @@ async def restore_draft(
     draft = await db.weekly_schedule_drafts.find_one({"_id": ObjectId(draft_id)})
     if not draft:
         raise HTTPException(status_code=404, detail="النسخة غير موجودة")
+
+    # 🗓️ النسخة تُستعاد في فصلها فقط — وإلا لحُذف جدول الفصل النشط وأُدخلت خانات فصل آخر
+    _cur = _ss.current()
+    if _cur:
+        _cids = list({str(s.get("course_id")) for s in draft.get("slots", []) if s.get("course_id") and ObjectId.is_valid(str(s.get("course_id")))})
+        _sems = {str(c.get("semester_id")) async for c in db.courses.find({"_id": {"$in": [ObjectId(i) for i in _cids]}}, {"semester_id": 1}) if c.get("semester_id")}
+        _sems |= {str(s["semester_id"]) for s in draft.get("slots", []) if s.get("semester_id")}
+        if draft.get("semester_id"):
+            _sems.add(str(draft["semester_id"]))
+        if _sems - {_cur}:
+            raise HTTPException(status_code=400, detail="هذه النسخة تخص جدول فصل آخر غير الفصل النشط، ولا تُستعاد فوق جدول الفصل الحالي")
 
     query = {}
     if draft.get("faculty_id"):
@@ -5349,9 +5363,9 @@ async def _build_master_data(db, faculty_id: str, department_id: Optional[str] =
 
     slots = await db.weekly_schedule.find({"department_id": {"$in": dept_ids}}).to_list(5000)
 
-    courses = await db.courses.find({
+    courses = await db.courses.find(_ss.courses_q({
         "department_id": {"$in": dept_ids}, "is_active": True, "teacher_id": {"$ne": None}
-    }).to_list(2000)
+    })).to_list(2000)
 
     course_ids = list({s["course_id"] for s in slots if s.get("course_id")} | {str(c["_id"]) for c in courses})
     room_ids = list({s["room_id"] for s in slots if s.get("room_id")})

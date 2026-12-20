@@ -80,7 +80,12 @@ const api = axios.create({
 });
 
 // Add auth token to requests
+// 🗓️ فصل الجدول الأسبوعي المعروض (فارغ = الفصل النشط) — يُرسل ترويسةً ليحصر الخادم الجدول فيه
+let scheduleSemester = '';
+export const setScheduleSemester = (id: string) => { scheduleSemester = id || ''; };
+
 api.interceptors.request.use(async (config) => {
+  if (scheduleSemester) config.headers['X-Schedule-Semester'] = scheduleSemester;
   const token = await AsyncStorage.getItem('token');
   if (token) {
     config.headers.Authorization = `Bearer ${token}`;
@@ -148,7 +153,7 @@ const memCacheKey = (config: any): string | null => {
     return null;
   }
   const params = config.params ? JSON.stringify(config.params) : '';
-  return `${url}|${params}`;
+  return `${url}|${params}|${scheduleSemester}`;
 };
 
 const invalidateMemCache = (urlPrefix: string) => {

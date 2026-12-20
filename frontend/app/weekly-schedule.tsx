@@ -6,7 +6,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { Picker } from '@react-native-picker/picker';
 import { scheduleAPI, departmentsAPI, teachersAPI, coursesAPI } from '../src/services/api';
-import api, { courseGroupsAPI } from '../src/services/api';
+import api, { courseGroupsAPI, setScheduleSemester } from '../src/services/api';
 import { MasterScheduleView } from '../src/components/MasterScheduleView';
 import { useAuth } from '../src/contexts/AuthContext';
 import { getMyScope } from '../src/utils/scopeDefaults';
@@ -65,10 +65,43 @@ function TeacherSearchBox({ teachers, selectedId, onSelect, placeholder }: { tea
   );
 }
 
+/** 🗓️ الجدول تابع للفصل: النشط افتراضياً، والفصول الأخرى للعرض فقط */
 export default function WeeklySchedulePage() {
+  const [sems, setSems] = useState<any[]>([]);
+  const [activeId, setActiveId] = useState('');
+  const [sel, setSel] = useState('');
+  useEffect(() => {
+    setScheduleSemester('');
+    Promise.all([api.get('/semesters/current').catch(() => ({ data: null })), api.get('/semesters').catch(() => ({ data: [] }))]).then(([c, l]) => {
+      setActiveId(c.data?.id || '');
+      setSems(Array.isArray(l.data) ? l.data : (l.data?.items || []));
+    });
+    return () => setScheduleSemester('');
+  }, []);
+  const pick = (id: string) => { const v = id === activeId ? '' : id; setScheduleSemester(v); setSel(v); };
+  const readOnly = !!sel;
+  const name = (s: any) => `${s.name || ''}${s.academic_year ? ` — ${s.academic_year}` : ''}`;
+  return (
+    <View style={{ flex: 1 }}>
+      {sems.length > 1 && (
+        <View style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingVertical: 6, backgroundColor: readOnly ? '#fff7ed' : '#eef4ff', borderBottomWidth: 1, borderBottomColor: readOnly ? '#fed7aa' : '#d6e4ff', flexWrap: 'wrap' }} data-testid="schedule-semester-bar">
+          <Ionicons name="calendar-outline" size={15} color={readOnly ? '#c2410c' : '#1565c0'} />
+          <Text style={{ fontSize: 12.5, fontWeight: '700', color: '#334155' }}>جدول الفصل:</Text>
+          <select value={sel || activeId} onChange={(e) => pick(e.target.value)} data-testid="schedule-semester-select"
+            style={{ border: '1px solid #cbd5e1', borderRadius: 6, padding: '4px 8px', fontSize: 12.5, fontFamily: 'inherit', background: '#fff' }}>
+            {sems.map((s) => <option key={s.id} value={s.id}>{name(s)}{s.id === activeId ? ' (النشط)' : ''}</option>)}
+          </select>
+          {readOnly && <Text style={{ fontSize: 12, color: '#c2410c', fontWeight: '700' }} data-testid="schedule-semester-readonly">جدول فصل غير نشط — للعرض والتصدير فقط</Text>}
+        </View>)}
+      <WeeklyScheduleInner key={sel || 'active'} readOnly={readOnly} />
+    </View>
+  );
+}
+
+function WeeklyScheduleInner({ readOnly }: { readOnly: boolean }) {
   const { user, hasAnyPermission } = useAuth();
   const canViewSchedule = hasAnyPermission(['view_schedule', 'manage_schedule']);
-  const canManageSchedule = hasAnyPermission(['manage_schedule']);
+  const canManageSchedule = hasAnyPermission(['manage_schedule']) && !readOnly;
   useEffect(() => {
     if (user && !canViewSchedule) router.replace({ pathname: '/no-permission', params: { reason: 'ليس لديك صلاحية عرض الجدول الأسبوعي' } } as any);
   }, [user, canViewSchedule]);
