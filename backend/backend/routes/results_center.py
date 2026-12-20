@@ -1084,7 +1084,9 @@ async def _level_sheet(db, user: dict, department_id: str, level: int, semester_
     idx = {s["course"]["id"]: i for i, s in enumerate(sheets)}
     from .rc_level_entry import _norm
     nm = [_norm(s["course"]["name"]) for s in sheets]
+    had_prior = set()
     async for pr in db.rc_prior_results.find({"department_id": department_id, "level": level, "semester_id": semester_id}):
+        had_prior.add(pr["student_db_id"])
         i, p = idx.get(pr["course_id"]), per.get(pr["student_db_id"])
         if pr.get("ok") is False or i is None or not p or any(p["cells"][j] is not None for j in range(len(sheets)) if nm[j] == nm[i]):
             continue  # مقرر مستثنى/محذوف أو الطالب صار مسجّلاً فيه — تُتجاهل النتيجة السابقة
@@ -1096,6 +1098,9 @@ async def _level_sheet(db, user: dict, department_id: str, level: int, semester_
     sids = list(per)
     base = {b["student_db_id"]: b async for b in db.rc_prev_totals.find({"semester_id": semester_id, "student_db_id": {"$in": sids}})}
     sysprev = await _prev_from_system(db, [x for x in sids if x not in base], level, term)
+    # 🔁 المعيد: حالته «إعادة» في بياناته، أو له نتيجة سابقة مرحّلة في هذا المستوى — إعادته الثانية المتوالية فصل
+    repeaters = {str(s["_id"]) async for s in db.students.find({"_id": {"$in": [ObjectId(x) for x in sids if ObjectId.is_valid(x)]}, "status": "repeat"}, {"_id": 1})}
+    repeaters |= had_prior
     rows = []
     for sid, p in per.items():
         c1, in1 = p.pop("_c1"), p.pop("_in1")
@@ -1103,6 +1108,11 @@ async def _level_sheet(db, user: dict, department_id: str, level: int, semester_
         sev = {"إعادة": 1, "فصل": 2}
         if p["r1"] and p["r1"]["decision"] and sev.get(_llabel([c for c in c1 if c["state"] == "blocked"]) or "", 0) >= sev[p["r1"]["label"]]:
             p["r1"] = {**p["r1"], "decision": None, "label": None}  # قرار الغياب أشد أو مساوٍ — لا لافتة مكررة
+        if sid in repeaters and ((p["r1"] or {}).get("decision") == "repeat" or (not (p["r1"] or {}).get("decision") and _llabel([c for c in p["cells"] if c]) == "إعادة")):
+            _u = sum(c["units"] for c in c1)
+            _f = sum(c["units"] for c in c1 if c["state"] != "pass")
+            p["r1"] = {"failed_units": round(_f, 2), "units": round(_u, 2), "pct": round(_f * 100 / _u, 1) if _u else 0, "repeat_pct": cfg1["r1_repeat_pct"], "dismiss_pct": cfg1["r1_dismiss_pct"],
+                       **(p["r1"] or {}), "decision": "dismiss", "label": "فصل", "second_repeat": True, "reason": "إعادة للمرة الثانية على التوالي"}
         cells = [c for c in p["cells"] if c]
         units = round(sum(c["units"] for c in cells), 2)
         label = _llabel(cells)

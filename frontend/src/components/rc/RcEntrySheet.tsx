@@ -172,7 +172,7 @@ export const RcEntrySheet = ({ departmentId, departmentName, level, semesterId, 
   const [course, setCourse] = useState('');
   const [q, setQ] = useState('');
   const [stf, setStf] = useState(''); const [r1f, setR1f] = useState('');
-  const [r1, setR1] = useState<{ rule?: any; items: Record<string, { decision: string; label: string; pct: number }> }>({ items: {} });
+  const [r1, setR1] = useState<{ rule?: any; items: Record<string, { decision: string; label: string; pct: number; reason?: string }> }>({ items: {} });
   const [imp, setImp] = useState(false);
   const [wipe, setWipe] = useState(false);
   const [showGuests, setShowGuests] = useState(false);
@@ -305,7 +305,7 @@ export const RcEntrySheet = ({ departmentId, departmentName, level, semesterId, 
                       {(() => { const k = rowSt(r, keys); const s = ST.find((x) => x[0] === k); const x = r1.items[r.student_db_id]; return (
                         <td style={{ ...T.c, whiteSpace: 'nowrap', padding: '2px 6px', borderLeft: '2px solid #7c8aa0' }} data-testid={`rc-es-status-${r.student_db_id}`}>
                           {!!s && <span style={{ color: s[2], background: `${s[2]}18`, borderRadius: 999, padding: '2px 8px', fontSize: 11.5, fontWeight: 800 }}>{s[1]}</span>}
-                          {!!x && <span title={`نسبة الساعات الراسبة ${x.pct}% من مقررات المستوى`} style={{ color: R1_COLOR[x.decision], background: `${R1_COLOR[x.decision]}18`, borderRadius: 999, padding: '2px 8px', fontSize: 11.5, fontWeight: 800, marginRight: 4 }}>{x.label} · {x.pct}%</span>}
+                          {!!x && <span title={`${x.reason ? `${x.reason} — ` : ''}نسبة الساعات الراسبة ${x.pct}% من مقررات المستوى`} style={{ color: R1_COLOR[x.decision], background: `${R1_COLOR[x.decision]}18`, borderRadius: 999, padding: '2px 8px', fontSize: 11.5, fontWeight: 800, marginRight: 4 }}>{x.label} · {x.reason ? 'إعادة ثانية' : `${x.pct}%`}</span>}
                         </td>); })()}
                       {courses.map((c, ci) => {
                         const cell = r.cells[c.key];

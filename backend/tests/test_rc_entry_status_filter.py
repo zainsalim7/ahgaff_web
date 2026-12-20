@@ -54,3 +54,23 @@ def test_summary_sheets():
         assert get(kind="zzz").status_code == 400
     finally:
         SD.cleanup(st)
+
+
+def test_second_consecutive_repeat_is_dismissal():
+    """المعيد (له نتيجة سابقة مرحّلة في المستوى) إذا خرجت نتيجته «إعادة» مجدداً يصير «فصل»؛ والمستجد بالنسبة نفسها يبقى «إعادة»"""
+    st = SD.seed()
+    try:
+        h = SD.login()
+        s = st["studs"]
+        p = {"department_id": st["dep"], "level": 1, "semester_id": st["sem"]}
+        cid = SD.db.courses.find_one({"department_id": st["dep"], "name": "TEST_R1_C4"})["_id"]
+        for k in ("B", "C"):  # C معيد دون حد الإعادة: لا يتأثر
+            SD.db.rc_prior_results.insert_one({"department_id": st["dep"], "level": 1, "semester_id": st["sem"], "course_id": str(cid), "student_db_id": s[k], "total": 70, "note": "TEST"})
+        it = requests.get(f"{SD.API}/rc/entry-sheet/r1", params=p, headers=h, timeout=60).json()["items"]
+        assert it[s["B"]]["decision"] == "dismiss" and "الثانية" in it[s["B"]]["reason"] and it[s["B"]]["pct"] == 60
+        assert s["C"] not in it and it[s["E"]]["decision"] == "repeat" and not it[s["E"]].get("reason")  # E مستجد بالنسبة نفسها — يبقى إعادة
+        rows = {x["student_db_id"]: x for x in requests.get(f"{SD.API}/rc/summaries/sheet", params={**p, "kind": "first"}, headers=h, timeout=60).json()["rows"]}
+        assert rows[s["B"]]["position"] == "فصل" and rows[s["B"]]["reason"] and rows[s["C"]]["position"] == "دور ثانٍ" and rows[s["E"]]["position"] == "إعادة"
+    finally:
+        SD.db.rc_prior_results.delete_many({"semester_id": st["sem"]})
+        SD.cleanup(st)

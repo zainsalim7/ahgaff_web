@@ -127,7 +127,7 @@ async def entry_sheet_r1(department_id: str, level: int, semester_id: str, curre
     _view(current_user)
     from .results_center import _level_sheet
     d = await _level_sheet(get_db(), current_user, department_id, level, semester_id)
-    return {"rule": d.get("r1_rule"), "items": {r["student_db_id"]: {k: r["r1"][k] for k in ("decision", "label", "pct")} for r in d["rows"] if (r.get("r1") or {}).get("decision")}}
+    return {"rule": d.get("r1_rule"), "items": {r["student_db_id"]: {k: r["r1"].get(k) for k in ("decision", "label", "pct", "reason")} for r in d["rows"] if (r.get("r1") or {}).get("decision")}}
 
 
 @router.get("/rc/entry-sheet/course/{course_id}")

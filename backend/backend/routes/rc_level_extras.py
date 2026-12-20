@@ -561,7 +561,8 @@ async def _summary_sheet(db, user: dict, department_id: str, level: int, semeste
         label = (p.get("sem") or {}).get("label")
         pos = (E.fmt((p.get("sem") or {}).get("gpa")) or "") if not failed else ("غير مكتمل" if pending and label not in ("فصل", "إعادة") else (label or "دور ثانٍ"))
         rows.append({"student_db_id": p["student_db_id"], "name": p["name"], "reg_no": p["reg_no"], "cells": cells, "units": round(units, 2),
-                     "pct": round(failed * 100 / units, 2) if failed and units else None, "position": pos, "pos_key": POS_KEY.get(pos, "pass"), "grace": p["student_db_id"] in grace})
+                     "pct": round(failed * 100 / units, 2) if failed and units else None, "position": pos, "pos_key": POS_KEY.get(pos, "pass"), "grace": p["student_db_id"] in grace,
+                     "reason": (p.get("r1") or {}).get("reason") if pos == "فصل" else None})
     counts = {k: sum(1 for r in rows if r["pos_key"] == k) for k in ("pass", *POS_KEY.values())}
     return {"kind": kind, "title": title, "subs": subs, "courses": courses, "rows": rows, "rule": lv.get("r1_rule") or {}, "counts": counts}
 

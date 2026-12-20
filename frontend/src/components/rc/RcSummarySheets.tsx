@@ -65,7 +65,7 @@ export const RcSummarySheets = ({ departmentId, level, semesterId }: { departmen
                       : <td key={ci} colSpan={w} style={S.td} />))}
                     <td style={S.td}>{r.units}</td>
                     <td style={S.td}>{r.pct ?? '-'}</td>
-                    <td style={{ ...S.td, color: COLOR[r.pos_key], fontWeight: 800 }} data-testid={`rc-ss-pos-cell-${r.student_db_id}`}>{r.position}</td>
+                    <td style={{ ...S.td, color: COLOR[r.pos_key], fontWeight: 800 }} data-testid={`rc-ss-pos-cell-${r.student_db_id}`}>{r.position}{r.reason ? <div style={{ fontSize: 10.5, fontWeight: 700 }}>{r.reason}</div> : null}</td>
                   </tr>))}
                 {!rows.length && <tr><td colSpan={5 + d.courses.length * w} style={{ ...S.td, color: '#94a3b8', padding: 18 }} data-testid="rc-ss-empty">لا يوجد طلاب في هذا النطاق</td></tr>}
               </tbody>
