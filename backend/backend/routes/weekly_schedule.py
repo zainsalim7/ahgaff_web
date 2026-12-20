@@ -654,6 +654,8 @@ async def update_schedule_settings(
         update["practical_hour_weight"] = practical_hour_weight
     if update:
         await db.schedule_settings.update_one({"_id": "global"}, {"$set": update}, upsert=True)
+        if time_slots is not None:
+            await _ss.refresh_display(db)
     return {"message": "تم تحديث الإعدادات"}
 
 
@@ -697,7 +699,8 @@ async def save_time_slots(
             {"_id": settings_id},
             {"$set": {"working_days": DEFAULT_WORKING_DAYS}}
         )
-    return {"message": "تم حفظ الفترات الزمنية"}
+    await _ss.refresh_display(db, faculty_id or "")
+    return {"message": "تم حفظ الفترات الزمنية — أوقات المحاضرات القائمة لم تتغير؛ القالب يُستخدم لما يُضاف لاحقاً"}
 
 
 class WorkingDaysUpdate(BaseModel):
@@ -1434,6 +1437,8 @@ async def create_schedule_slot(
             inserted_id = str(single.inserted_id)
         else:
             inserted_id = str(result.inserted_ids[0])
+    except _ss.TimeOverlap as e:
+        raise HTTPException(status_code=409, detail={"message": str(e), "conflicts": e.conflicts})
     except DuplicateKeyError as e:
         # 🔒 خط الدفاع الأخير: MongoDB رفض الحفظ لتعارض فريد.
         # هذا يحدث فقط إن أفلت التعارض من الفحوصات السابقة (race condition نادر أو بيانات قديمة).
@@ -1581,6 +1586,23 @@ async def update_schedule_slot(
     cascade_msg = ""
     if teacher_changed:
         cascade_msg = await _cascade_slot_teacher_to_course(db, existing, slot_id, update["teacher_id"], current_user)
+
+    _pos = any(k in update and update[k] != existing.get(k) for k in ("day", "slot_number", "teacher_id", "room_id"))
+    if "duration_minutes" in update or clear_duration or "pinned_start_time" in update or clear_pin or _pos:
+        _grp = await db.weekly_schedule.find({"merge_group_id": _mg}).to_list(50) if _mg else [existing]
+        _tpl = await _faculty_slot_times(db, existing.get("faculty_id", ""))
+        _ch = tuple(k for k, on in (("duration_minutes", "duration_minutes" in update or clear_duration), ("pinned_start_time", "pinned_start_time" in update or clear_pin or clear_duration),
+                                    ("slot_number", "slot_number" in update and update["slot_number"] != existing.get("slot_number"))) if on)
+        _new = []
+        for g in _grp:
+            c = {**g, **{k: update[k] for k in ("duration_minutes", "pinned_start_time", "day", "slot_number", "teacher_id", "room_id") if k in update}}
+            if clear_duration:
+                c.pop("duration_minutes", None)
+            if clear_pin or clear_duration:
+                c.pop("pinned_start_time", None)
+            c.update({k: v for k, v in _ss.retime(c, _tpl, prev=g, changed=_ch).items() if v is not None})
+            _new.append(c)
+        await _assert_time_free(db, _new, {str(g["_id"]) for g in _grp})
 
     try:
         if update:
@@ -2408,7 +2430,7 @@ async def auto_generate_schedule(
     # Load existing schedule to avoid conflicts.
     # 🔒 المعلم قد يُدرِّس في كليات متعددة → نحمّل الجدول عالمياً لتعارض المعلم.
     # القاعات والشعب محلية بالكلية فقط.
-    existing_global = await db.weekly_schedule.find({}).to_list(20000)
+    existing_global = _cover(await db.weekly_schedule.find({}).to_list(20000), time_slots)
     for e in existing_global:
         key = (e["day"], e["slot_number"])
         # tracking عالمي للمعلم (يشمل كل الكليات)
@@ -2740,7 +2762,7 @@ async def restore_draft(
     deleted = await db.weekly_schedule.delete_many(query)
     inserted = 0
     for slot in draft.get("slots", []):
-        slot_copy = {k: v for k, v in slot.items() if k != "_orig_id"}
+        slot_copy = {**{k: v for k, v in slot.items() if k != "_orig_id"}, "_nocheck": True}
         await db.weekly_schedule.insert_one(slot_copy)
         inserted += 1
 
@@ -4039,11 +4061,8 @@ async def _resolve_day_times(db, faculty_id: str, day: str, changes_out: list = 
     (بدون نقل أو حذف — فقط تعديل الأوقات). يخزن computed_start_time/computed_end_time
     عند اختلافها عن أوقات الفترة الافتراضية، ويرجع قائمة المحاضرات المزاحة حالياً.
     changes_out: قائمة اختيارية تُملأ بالخانات التي تغيّر وقت بدايتها فعلياً (للإشعارات)."""
-    if not faculty_id or not day:
-        return []
+    return []  # ⏱ أُلغيت الإزاحة التلقائية: وقت كل محاضرة محفوظ عليها، والتداخل يُرفض بدل أن يُزاح
     slot_times = await _faculty_slot_times(db, faculty_id)
-    if not slot_times:
-        return []
     slots = await db.weekly_schedule.find({"faculty_id": faculty_id, "day": day}).to_list(2000)
     processed: list = []
     shifted: list = []
@@ -4127,28 +4146,65 @@ class PreviewImpactRequest(BaseModel):
 
 
 def _simulate_day_times_mem(slots: list, slot_times: dict) -> list:
-    """نفس خوارزمية _resolve_day_times لكن في الذاكرة فقط، مع تتبّع «مَن أزاح مَن»"""
-    processed, results = [], []
+    """أوقات اليوم بعد التغيير المقترح — بلا إزاحة: كل محاضرة بوقتها المحفوظ"""
+    results = []
     for s in sorted(slots, key=lambda x: (x.get("slot_number") or 0, str(x.get("_id")))):
         st_def, en_def = slot_times.get(s.get("slot_number"), ("", ""))
-        base_start, base_end = _t2m(st_def), _t2m(en_def)
-        if base_start is None or base_end is None:
+        st, en, _ = _effective_times(s, st_def, en_def)
+        a, b = _t2m(st), _t2m(en)
+        if a is None or b is None:
             continue
-        try:
-            dur = int(s["duration_minutes"]) if s.get("duration_minutes") else max(base_end - base_start, 0)
-        except (TypeError, ValueError):
-            dur = max(base_end - base_start, 0)
-        pin = _t2m(s.get("pinned_start_time") or "")
-        eff_start = pin if pin is not None else base_start
-        pusher = None
-        for p in processed:
-            if p["_end_m"] > eff_start and _slots_conflict(s, p["slot"]):
-                eff_start = p["_end_m"]
-                pusher = p
-        eff_end = eff_start + dur
-        processed.append({"slot": s, "_end_m": eff_end})
-        results.append({"slot": s, "start_m": eff_start, "end_m": eff_end, "pusher": pusher})
+        results.append({"slot": s, "start_m": a, "end_m": b, "pusher": None})
     return results
+
+
+def _cover(cells: list, time_slots: list) -> list:
+    """⏱ الانشغال بالوقت الحقيقي: الخانة التي يمتد وقتها فوق أعمدة أخرى في القالب تُحسب شاغلةً لها أيضاً (نسخ افتراضية للفحص فقط)"""
+    cols = [(ts.get("slot_number"), _t2m(ts.get("start_time")), _t2m(ts.get("end_time"))) for ts in time_slots or []]
+    out = []
+    for s in cells:
+        out.append(s)
+        a, b = _t2m(s.get("actual_start_time")), _t2m(s.get("actual_end_time"))
+        if a is None or b is None:
+            continue
+        out += [{**s, "slot_number": n} for n, c0, c1 in cols if n != s.get("slot_number") and c0 is not None and c1 is not None and a < c1 and c0 < b]
+    return out
+
+
+async def _time_conflicts(db, cells: list, ignore_ids: set) -> List[str]:
+    """تداخل زمني (بالدقيقة) لمدرس أو قاعة أو شعبة بين الخانات المقترحة والقائمة في نفس اليوم"""
+    out: List[str] = []
+    names: dict = {}
+
+    async def _nm(cid):
+        if cid not in names:
+            c = await db.courses.find_one({"_id": ObjectId(cid)}, {"name": 1}) if ObjectId.is_valid(str(cid)) else None
+            names[cid] = (c or {}).get("name", "؟")
+        return names[cid]
+
+    for i, c in enumerate(cells):
+        if not (c.get("actual_start_time") and c.get("actual_end_time")):
+            continue
+        a0, a1 = _t2m(c["actual_start_time"]), _t2m(c["actual_end_time"])
+        others = [o for o in cells[i + 1:] if o.get("day") == c.get("day")]
+        others += [o async for o in db.weekly_schedule.find({"day": c.get("day")}) if str(o["_id"]) not in ignore_ids]
+        for o in others:
+            if not (o.get("actual_start_time") and o.get("actual_end_time")):
+                continue
+            b0, b1 = _t2m(o["actual_start_time"]), _t2m(o["actual_end_time"])
+            if None in (a0, a1, b0, b1) or not (a0 < b1 and b0 < a1) or not _slots_conflict(c, o):
+                continue
+            why = "الشعبة" if (c.get("department_id"), c.get("level"), c.get("section") or "") == (o.get("department_id"), o.get("level"), o.get("section") or "") else \
+                ("المدرس" if c.get("teacher_id") and c.get("teacher_id") == o.get("teacher_id") else "القاعة")
+            out.append(f"تداخل في الوقت ({why}): «{await _nm(c.get('course_id'))}» {c['actual_start_time']}–{c['actual_end_time']} يتداخل مع «{await _nm(o.get('course_id'))}» {o['actual_start_time']}–{o['actual_end_time']} يوم {c.get('day')}")
+    return list(dict.fromkeys(out))
+
+
+async def _assert_time_free(db, cells: list, ignore_ids: set):
+    """⛔ لا تداخل زمنياً لمدرس أو قاعة أو شعبة — يُرفض التغيير ولا يُزاح شيء"""
+    c = await _time_conflicts(db, cells, ignore_ids)
+    if c:
+        raise HTTPException(status_code=409, detail=c[0] + " — عدّل الوقت أو المدة")
 
 
 @router.post("/weekly-schedule/preview-impact")
@@ -4224,6 +4280,8 @@ async def preview_schedule_impact(
                     if data.target_day != day:
                         continue  # تغادر هذا اليوم
                     c["slot_number"] = data.target_slot_number
+                    c.pop("pinned_start_time", None)
+                c.update({k: v for k, v in _ss.retime(c, slot_times, prev=s, changed={"duration": ("duration_minutes",), "start": ("pinned_start_time",), "move": ("slot_number",)}[data.action]).items() if v is not None})
             modified.append(c)
         # عناصر منقولة قادمة من يوم آخر
         if data.action == "move" and day == data.target_day and slot.get("day") != data.target_day:
@@ -4231,6 +4289,8 @@ async def preview_schedule_impact(
                 c = dict(g)
                 c["day"] = data.target_day
                 c["slot_number"] = data.target_slot_number
+                c.pop("pinned_start_time", None)
+                c.update({k: v for k, v in _ss.retime(c, slot_times, prev=g, changed=("slot_number",)).items() if v is not None})
                 modified.append(c)
 
         for r in _simulate_day_times_mem(modified, slot_times):
@@ -4653,7 +4713,7 @@ async def _sync_future_lectures(db, slot: dict, action: str, new_day=None, new_s
     if old_wd is None:
         return res
     times = await _faculty_slot_times(db, slot.get("faculty_id", ""))
-    old_start, _ = times.get(slot.get("slot_number"), ("", ""))
+    old_start = slot.get("actual_start_time") or times.get(slot.get("slot_number"), ("", ""))[0]
     if not old_start:
         return res
 
@@ -4696,7 +4756,8 @@ async def _sync_future_lectures(db, slot: dict, action: str, new_day=None, new_s
     # action == "move" (يوم/فترة/قاعة)
     tgt_day = new_day or slot.get("day", "")
     tgt_slot = new_slot_number if new_slot_number is not None else slot.get("slot_number")
-    new_start, new_end = times.get(tgt_slot, ("", ""))
+    _nt = _ss.retime({**slot, "slot_number": tgt_slot, "pinned_start_time": None}, times, prev=slot, changed=("slot_number",) if tgt_slot != slot.get("slot_number") else ())
+    new_start, new_end = (_nt["actual_start_time"], _nt["actual_end_time"]) if _nt else times.get(tgt_slot, ("", ""))
     day_offset = _SAT_OFFSET.get(tgt_day)
     if not new_start or day_offset is None:
         return res
@@ -5533,7 +5594,11 @@ async def _build_master_data(db, faculty_id: str, department_id: Optional[str] =
 
 async def _check_slot_placement(db, slot: dict, target_day: str, target_slot: int, exclude_ids: set) -> List[str]:
     """فحص إمكانية وضع محاضرة في (يوم، فترة) — يُرجع قائمة التعارضات"""
-    conflicts = []
+    # ⏱ التعارض بالوقت الحقيقي: المحاضرة بمدتها في وقت العمود الهدف مقابل كل ما يتداخل معها بالدقيقة
+    _tpl = await _faculty_slot_times(db, slot.get("faculty_id", ""))
+    _moved = {**slot, "day": target_day, "slot_number": target_slot, "pinned_start_time": None}
+    _moved.update({k: v for k, v in _ss.retime(_moved, _tpl, prev=slot, changed=("slot_number",) if target_slot != slot.get("slot_number") else ()).items() if v is not None})
+    conflicts = await _time_conflicts(db, [_moved], set(exclude_ids))
     exclude = {"$nin": [ObjectId(x) for x in exclude_ids]}
     # 🆕 محاضرة مشتركة: تجاهل أعضاء نفس المجموعة في فحوصات المعلم/القاعة
     _mg = slot.get("merge_group_id")
@@ -5714,14 +5779,14 @@ async def swap_schedule_slots(
     # حذف الوثائق ثم إعادة إدراجها بالمواقع المتبادلة (نفس الـ _id) لتفادي تعارض الفهارس الفريدة المؤقت
     all_ids = [g["_id"] for g in group_a + group_b]
     await db.weekly_schedule.delete_many({"_id": {"$in": all_ids}})
-    new_docs = [{**{k: v for k, v in g.items() if k != "pinned_start_time"}, **pos_b} for g in group_a] + \
-               [{**{k: v for k, v in g.items() if k != "pinned_start_time"}, **pos_a} for g in group_b]
+    new_docs = [{**{k: v for k, v in g.items() if k != "pinned_start_time"}, **pos_b, "_retime": True} for g in group_a] + \
+               [{**{k: v for k, v in g.items() if k != "pinned_start_time"}, **pos_a, "_retime": True} for g in group_b]
     try:
         await db.weekly_schedule.insert_many(new_docs)
     except DuplicateKeyError:
         # استرجاع الوضع الأصلي
         await db.weekly_schedule.delete_many({"_id": {"$in": all_ids}})
-        await db.weekly_schedule.insert_many(group_a + group_b)
+        await db.weekly_schedule.insert_many([{**g, "_nocheck": True} for g in group_a + group_b])
         raise HTTPException(status_code=409, detail={"message": "تعارض في الجدول (مرفوض من قاعدة البيانات)", "conflicts": ["تعارض فريد في قاعدة البيانات"]})
 
     _sw_a = _sw_b = ""
@@ -6230,9 +6295,9 @@ async def get_valid_slots(
     exclude_oid = ObjectId(exclude_slot_id) if exclude_slot_id else None
 
     # انشغال الشعبة (نفس القسم/المستوى/الشعبة)
-    section_slots = await db.weekly_schedule.find({
+    section_slots = _cover(await db.weekly_schedule.find({
         "department_id": department_id, "level": level, "section": section,
-    }).to_list(500)
+    }).to_list(500), time_slots)
     section_busy = {(s["day"], s["slot_number"]) for s in section_slots if s["_id"] != exclude_oid}
 
     # انشغال المعلم (عالمي عبر كل الكليات)
@@ -6240,7 +6305,7 @@ async def get_valid_slots(
     teacher_day_counts: dict = {}
     pref = None
     if teacher_id:
-        t_slots = await db.weekly_schedule.find({"teacher_id": teacher_id}).to_list(1000)
+        t_slots = _cover(await db.weekly_schedule.find({"teacher_id": teacher_id}).to_list(1000), time_slots)
         for s in t_slots:
             if s["_id"] == exclude_oid:
                 continue
@@ -6251,7 +6316,7 @@ async def get_valid_slots(
     # انشغال القاعة (عالمي)
     room_busy = set()
     if room_id:
-        r_slots = await db.weekly_schedule.find({"room_id": room_id}).to_list(1000)
+        r_slots = _cover(await db.weekly_schedule.find({"room_id": room_id}).to_list(1000), time_slots)
         room_busy = {(s["day"], s["slot_number"]) for s in r_slots if s["_id"] != exclude_oid}
 
     max_daily = (pref or {}).get("max_daily_lectures", 3)
@@ -6301,7 +6366,7 @@ async def auto_place_unscheduled(
     slot_numbers = [ts.get("slot_number") for ts in time_slots]
 
     # بناء خرائط الانشغال الحالية (عالمية)
-    all_slots = await db.weekly_schedule.find({}).to_list(20000)
+    all_slots = _cover(await db.weekly_schedule.find({}).to_list(20000), time_slots)
     section_busy = set()
     teacher_busy = set()
     teacher_day_counts: dict = {}

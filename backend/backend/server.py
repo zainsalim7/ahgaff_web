@@ -9894,7 +9894,7 @@ async def _reflect_recurring_to_weekly(course: dict, data: "GenerateSemesterRequ
             custom = not bool(ts)
             # 🔢 خانة مستقلة: رقم فترة سالب فريد مشتق من الوقت (لا يتصادم مع أرقام الفترات القياسية 1..n ولا مع خانة مستقلة بوقت مختلف)
             sn = ts.get("slot_number") if ts else -(_hhmm_minutes(slot.start_time) + 1)
-            real_start, real_end = (ts.get("start_time"), ts.get("end_time")) if ts else (slot.start_time, slot.end_time)
+            real_start, real_end = slot.start_time, slot.end_time  # ⏱ الوقت المُدخل هو وقت المحاضرة (الفترة لتحديد العمود فقط)
             if working_days and ar_day not in working_days:
                 notes.append(f"{loc} اليوم ليس من أيام عمل الكلية — لم يُدرج في الجدول الأسبوعي")
                 continue
@@ -9950,10 +9950,10 @@ async def _reflect_recurring_to_weekly(course: dict, data: "GenerateSemesterRequ
                     "created_at": datetime.now(timezone.utc), "created_by": current_user.get("id", ""),
                     "created_from_lectures": True,
                 }
+                doc["actual_start_time"] = slot.start_time
+                doc["actual_end_time"] = slot.end_time
                 if custom:
                     doc["custom_slot"] = True
-                    doc["actual_start_time"] = slot.start_time
-                    doc["actual_end_time"] = slot.end_time
                     notes.append(f"{loc} ℹ️ خانة مستقلة بوقتها الدقيق {slot.start_time}–{slot.end_time} (لا تطابق فترة قياسية) — أُدرجت كما هي بلا إزاحة")
                 if teacher_id:
                     doc["teacher_id"] = teacher_id
@@ -20254,6 +20254,7 @@ async def _startup_db_tasks():
         ("migrate_vp_pipeline_v3", lambda: migrate_vp_pipeline_v3(db)),
         ("schedule_semester_backfill", lambda: schedule_scope.backfill(db)),
         ("schedule_semester_active", lambda: schedule_scope.refresh_active(db, True)),
+        ("schedule_times_backfill", lambda: schedule_scope.backfill_times(db)),
     ]
     t0 = asyncio.get_event_loop().time()
     for name, fn in steps:

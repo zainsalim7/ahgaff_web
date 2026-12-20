@@ -103,6 +103,7 @@ class TestSerialization:
 
 
 # ---------- 1. basic overflow shift + exports + generation ----------
+@pytest.mark.skip(reason="أُلغيت الإزاحة التلقائية (2026-12): وقت المحاضرة محفوظ عليها والتداخل يُرفض — انظر test_schedule_own_time.py")
 class TestOverflowShift:
     def test_extend_slot3_shifts_slot4(self, client):
         r = set_duration(client, AQEEDA_S3, 120)
@@ -187,6 +188,7 @@ class TestOverflowShift:
 
 
 # ---------- 2. cascading across resources ----------
+@pytest.mark.skip(reason="أُلغيت الإزاحة التلقائية (2026-12): وقت المحاضرة محفوظ عليها والتداخل يُرفض — انظر test_schedule_own_time.py")
 class TestCascadingShift:
     def test_extend_slot1_shifts_only_related_slot2(self, client):
         r = set_duration(client, T_S1, 120)
@@ -220,6 +222,7 @@ class TestCascadingShift:
 
 
 # ---------- 3. delete un-shifts followers (temp data on an empty day) ----------
+@pytest.mark.skip(reason="أُلغيت الإزاحة التلقائية (2026-12): وقت المحاضرة محفوظ عليها والتداخل يُرفض — انظر test_schedule_own_time.py")
 class TestDeleteUnShift:
     created = []
 
