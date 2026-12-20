@@ -24,6 +24,13 @@ const T: Record<string, any> = {
   inp: { width: 46, padding: '5px 2px', textAlign: 'center', fontSize: 12.5, fontWeight: 700, borderRadius: 6, border: '1px solid #dbe2ea', outline: 'none', fontFamily: 'inherit' },
 };
 const PRIOR_BG = '#ccfbf1';
+// حالة الطالب في المقرر، وعند «كل المقررات» أشد حالاته (نفس ترتيب كشوف الأدوار)
+const ST: [string, string, string][] = [['pending', 'غير مكتمل', '#64748b'], ['second', 'دور ثانٍ', '#ef6c00'], ['exc', 'تصفية', '#7c3aed'], ['failed', 'راسب', '#c62828'], ['pass', 'ناجح', '#2e7d32']];
+const cellSt = (c?: Cell): string => !c ? '' : c.result === 'ناجح' ? 'pass' : c.result === 'راسب' ? 'failed' : c.result === 'بانتظار الدور الثاني' ? 'second' : c.result === 'بانتظار الدور الاستثنائي' ? 'exc' : 'pending';
+const rowSt = (r: Row, keys: string[]) => { const s = new Set(keys.map((k) => cellSt(r.cells[k])).filter(Boolean)); return ST.find(([k]) => s.has(k))?.[0] || ''; };
+const R1_COLOR: Record<string, string> = { repeat: '#b45309', dismiss: '#991b1b' };
+const Chip = ({ on, label, n, color, onClick, id }: { on: boolean; label: string; n: number; color: string; onClick: () => void; id: string }) => (
+  <button onClick={onClick} data-testid={id} style={{ padding: '4px 10px', borderRadius: 999, border: `1px solid ${on ? color : '#dbe2ea'}`, background: on ? color : '#fff', color: on ? '#fff' : color, fontFamily: 'inherit', fontSize: 12.5, fontWeight: 800, cursor: 'pointer' }}>{label} {n}</button>);
 const show = (v: any) => (v === null || v === undefined ? '' : String(v));
 
 const MarkInput = ({ cell, sid, f, can, id, onSave, tint = '#fff' }: { cell: Cell; sid: string; f: F; can: boolean; id: string; tint?: string; onSave: (cid: string, sid: string, f: F, v: string) => Promise<string | null> }) => {
@@ -164,6 +171,8 @@ export const RcEntrySheet = ({ departmentId, departmentName, level, semesterId, 
   const [section, setSection] = useState('');
   const [course, setCourse] = useState('');
   const [q, setQ] = useState('');
+  const [stf, setStf] = useState(''); const [r1f, setR1f] = useState('');
+  const [r1, setR1] = useState<{ rule?: any; items: Record<string, { decision: string; label: string; pct: number }> }>({ items: {} });
   const [imp, setImp] = useState(false);
   const [wipe, setWipe] = useState(false);
   const [showGuests, setShowGuests] = useState(false);
@@ -174,6 +183,7 @@ export const RcEntrySheet = ({ departmentId, departmentName, level, semesterId, 
     try { setD((await api.get('/rc/entry-sheet', { params })).data); } catch (e: any) { setErr(e?.response?.data?.detail || 'تعذر جلب الكشف'); }
   }, [departmentId, level, semesterId]);
   useEffect(() => { load(); }, [load]);
+  useEffect(() => { api.get('/rc/entry-sheet/r1', { params }).then((x) => setR1(x.data)).catch(() => {}); }, [departmentId, level, semesterId, tick]); // eslint-disable-line react-hooks/exhaustive-deps
   const [priors, setPriors] = useState<any[]>([]); const [pimp, setPimp] = useState(false);
   const loadPriors = useCallback(() => api.get('/rc/prior-results', { params }).then((x) => setPriors(x.data.items)).catch(() => {}), [departmentId, level, semesterId]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { loadPriors(); }, [loadPriors]);
@@ -199,12 +209,17 @@ export const RcEntrySheet = ({ departmentId, departmentName, level, semesterId, 
   };
   const courses = d ? d.courses.filter((c) => !course || c.key === course) : [];
   const t = q.trim();
-  const all = d ? d.rows.filter((r) => (!section || r.section === section) && courses.some((c) => r.cells[c.key]) && (!t || r.name.includes(t) || r.reg_no.startsWith(t))) : [];
+  const keys = courses.map((c) => c.key);
+  const base = d ? d.rows.filter((r) => (!section || r.section === section) && courses.some((c) => r.cells[c.key]) && (!t || r.name.includes(t) || r.reg_no.startsWith(t))) : [];
+  const visible = base.filter((r) => !r.guest || !!course || showGuests);
+  const stCount = (k: string) => visible.filter((r) => rowSt(r, keys) === k).length;
+  const r1Count = (k: string) => visible.filter((r) => r1.items[r.student_db_id]?.decision === k).length;
+  const all = base.filter((r) => (!stf || rowSt(r, keys) === stf) && (!r1f || r1.items[r.student_db_id]?.decision === r1f));
   const home = all.filter((r) => !r.guest);
   const guests = all.filter((r) => r.guest);
   const withGuests = !!course || showGuests;
   const rows = [...home, ...(withGuests && (course || guestsOpen) ? guests : [])];
-  const guestHeader = (<tr><td colSpan={3 + courses.length * 5} style={{ background: '#fff7ed', padding: 0, borderBottom: '1px solid #fed7aa' }}>
+  const guestHeader = (<tr><td colSpan={4 + courses.length * 5} style={{ background: '#fff7ed', padding: 0, borderBottom: '1px solid #fed7aa' }}>
     <div onClick={() => setGuestsOpen(!guestsOpen)} style={{ position: 'sticky', right: 0, display: 'inline-block', padding: '8px 10px', fontWeight: 800, color: '#9a3412', cursor: 'pointer', fontSize: 12.5 }} data-testid="rc-es-guests-header">
       {guestsOpen ? '▼' : '◀'} طلاب من أقسام/مستويات أخرى — مقررات مشتركة ({guests.length})</div></td></tr>);
   const canF = (f: F) => (f === 'coursework' ? perms.cw : perms.exams);
@@ -243,6 +258,18 @@ export const RcEntrySheet = ({ departmentId, departmentName, level, semesterId, 
           <Text style={{ color: '#64748b', fontSize: 11.5, textAlign: 'right' }}>تُحفظ الخانة عند الخروج منها (Enter/↓ للطالب التالي) · الرمادي = غير متاح (مرّر الفأرة لمعرفة السبب) · «غ» = غائب عن الامتحان · الأخضر = درجات سابقة لطالب غير مسجّل في المقرر هذا الفصل</Text>
         </View>
       )}
+      {!!d && (
+        <View style={[rc.card, { padding: 10, flexDirection: 'row-reverse', alignItems: 'center', gap: 8, flexWrap: 'wrap' }]} testID="rc-es-status-bar">
+          <Text style={{ fontSize: 12.5, fontWeight: '800', color: '#334155' }}>الحالة{course ? ' في المقرر' : ''}:</Text>
+          <Chip on={!stf} label="الكل" n={visible.length} color="#1a2540" onClick={() => setStf('')} id="rc-es-st-all" />
+          {[...ST].reverse().map(([k, l, col]) => <Chip key={k} on={stf === k} label={l} n={stCount(k)} color={col} onClick={() => setStf(stf === k ? '' : k)} id={`rc-es-st-${k}`} />)}
+          <View style={{ width: 1, height: 22, backgroundColor: '#dbe2ea', marginHorizontal: 4 }} />
+          <Text style={{ fontSize: 12.5, fontWeight: '800', color: '#334155' }} testID="rc-es-r1-rule">نسبة الرسوب{r1.rule ? ` (إعادة فوق ${r1.rule.repeat_pct}% · فصل فوق ${r1.rule.dismiss_pct}%)` : ''}:</Text>
+          <Chip on={r1f === 'repeat'} label="إعادة" n={r1Count('repeat')} color={R1_COLOR.repeat} onClick={() => setR1f(r1f === 'repeat' ? '' : 'repeat')} id="rc-es-r1-repeat" />
+          <Chip on={r1f === 'dismiss'} label="فصل" n={r1Count('dismiss')} color={R1_COLOR.dismiss} onClick={() => setR1f(r1f === 'dismiss' ? '' : 'dismiss')} id="rc-es-r1-dismiss" />
+          {(!!stf || !!r1f) && <Text style={{ color: '#64748b', fontSize: 12 }} testID="rc-es-filtered-count">المعروض: {all.length}</Text>}
+        </View>
+      )}
       {!!err && <Text style={{ color: '#c62828', textAlign: 'right', marginBottom: 8 }} testID="rc-es-error">{err}</Text>}
       {!d ? <ActivityIndicator style={{ marginTop: 20 }} /> : (
         <View style={[rc.card, { overflow: 'hidden' }]}>
@@ -251,13 +278,14 @@ export const RcEntrySheet = ({ departmentId, departmentName, level, semesterId, 
               <style>{`tr.rcz:hover > td { background: #fff6d6 !important; }`}</style>
               <thead>
                 <tr>
-                  <th style={{ ...T.g, background: '#fff', right: 0, zIndex: 4 }} colSpan={3}></th>
+                  <th style={{ ...T.g, background: '#fff', right: 0, zIndex: 4 }} colSpan={4}></th>
                   {courses.map((c) => <th key={c.key} colSpan={5} style={T.g} data-testid={`rc-es-course-${c.key}`}>{c.name}{c.locked ? ' 🔒' : ''}{c.stages?.first ? ' · أول✓' : ''}{c.stages?.second ? ' · ثانٍ✓' : ''}{c.stages?.exc ? ' · تصفية✓' : ''}</th>)}
                 </tr>
                 <tr>
                   <th style={{ ...T.h, width: 30 }}>#</th>
                   <th style={{ ...T.h, minWidth: 70 }}>رقم القيد</th>
                   <th style={{ ...T.h, minWidth: 190, right: 0, zIndex: 4, borderLeft: '2px solid #7c8aa0' }}>الاسم</th>
+                  <th style={{ ...T.h, minWidth: 90, borderLeft: '2px solid #7c8aa0' }}>الحالة</th>
                   {courses.map((c) => <React.Fragment key={c.key}>{FIELDS.map((f) => <th key={f} style={T.h}>{SUB[f]}<div style={{ fontWeight: 600, color: '#94a3b8' }}>/{c.max[f]}</div></th>)}<th style={{ ...T.h, borderLeft: '2px solid #7c8aa0' }}>مجموع</th></React.Fragment>)}
                 </tr>
               </thead>
@@ -274,6 +302,11 @@ export const RcEntrySheet = ({ departmentId, departmentName, level, semesterId, 
                       <td style={{ ...T.c, textAlign: 'right', fontWeight: 700, whiteSpace: 'nowrap', position: 'sticky', right: 0, background: bg, zIndex: 1, padding: '4px 6px', borderLeft: '2px solid #7c8aa0' }}>
                         {r.name}{r.section ? <span style={{ color: '#94a3b8', fontWeight: 600 }}> · {r.section}</span> : null}{r.guest ? <span style={{ color: '#c2410c', fontSize: 10.5, fontWeight: 700 }} data-testid={`rc-es-home-${r.student_db_id}`}> ({r.home})</span> : null}
                       </td>
+                      {(() => { const k = rowSt(r, keys); const s = ST.find((x) => x[0] === k); const x = r1.items[r.student_db_id]; return (
+                        <td style={{ ...T.c, whiteSpace: 'nowrap', padding: '2px 6px', borderLeft: '2px solid #7c8aa0' }} data-testid={`rc-es-status-${r.student_db_id}`}>
+                          {!!s && <span style={{ color: s[2], background: `${s[2]}18`, borderRadius: 999, padding: '2px 8px', fontSize: 11.5, fontWeight: 800 }}>{s[1]}</span>}
+                          {!!x && <span title={`نسبة الساعات الراسبة ${x.pct}% من مقررات المستوى`} style={{ color: R1_COLOR[x.decision], background: `${R1_COLOR[x.decision]}18`, borderRadius: 999, padding: '2px 8px', fontSize: 11.5, fontWeight: 800, marginRight: 4 }}>{x.label} · {x.pct}%</span>}
+                        </td>); })()}
                       {courses.map((c, ci) => {
                         const cell = r.cells[c.key];
                         if (!cell) {
