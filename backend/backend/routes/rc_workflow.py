@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, Body, Depends, HTTPException
 
 from .deps import get_current_user, get_db, has_permission, log_activity
-from .results_center import _collect, _need, _view, merge_by_name
+from .results_center import _collect, _in_view, _need, _view, is_shared, merge_by_name
 from services.absence_engine import course_profiles
 from services.absence_freeze import freeze_key
 
@@ -93,6 +93,10 @@ async def absence(data: dict = Body(...), current_user: dict = Depends(get_curre
             snap = {}
             for c in courses:
                 sids = [e["student_id"] async for e in db.enrollments.find({"course_id": str(c["_id"])}, {"student_id": 1}) if e.get("student_id")]
+                if is_shared(c):  # مقرر مشترك: محصلة طلاب هذا الموقع فقط
+                    from bson import ObjectId
+                    keep = {str(s["_id"]) async for s in db.students.find({"_id": {"$in": [ObjectId(x) for x in sids if ObjectId.is_valid(x)]}}, {"department_id": 1, "level": 1}) if _in_view(c, s)}
+                    sids = [x for x in sids if x in keep]
                 snap[str(c["_id"])] = await course_profiles(db, c, sids) if sids else {}
             await db.rc_absence_freeze.update_one({"_id": k}, {"$set": {"frozen": True, "profiles": snap, "frozen_at": _now().isoformat(), "frozen_by": _who(current_user),
                                                                          "department_id": dep, "level": level, "semester_id": sem}}, upsert=True)

@@ -460,7 +460,7 @@ async def wipe_info(department_id: str, level: int, semester_id: str, current_us
 async def wipe_level(data: dict = Body(...), current_user: dict = Depends(get_current_user)):
     """يفرّغ السعي وكل الأدوار لكل مقررات المستوى — كل درجة تُسجَّل في السجل ويمكن التراجع عن العملية كاملة"""
     from datetime import datetime, timezone
-    from .results_center import REVERSE, _course_scoped
+    from .results_center import REVERSE, _build, _course_scoped, is_shared
     db = get_db()
     _wipe_guard(current_user)
     if str(data.get("confirm") or "").strip() != WIPE_WORD:
@@ -471,8 +471,11 @@ async def wipe_level(data: dict = Body(...), current_user: dict = Depends(get_cu
     op, total, errors = str(ObjectId()), 0, []
     for cid in cids:
         course = await _course_scoped(db, current_user, cid)
+        mine = {r["student_db_id"] for r in (await _build(db, course))["rows"]} if is_shared(course) else None  # مقرر مشترك: طلاب هذا الموقع فقط
         for fld in REVERSE:
-            sids = [m["student_db_id"] async for m in db.rc_marks.find({"course_id": cid, fld: {"$ne": None}}, {"student_db_id": 1})]
+            sids = [m["student_db_id"] async for m in db.rc_marks.find({"course_id": str(course["_id"]), fld: {"$ne": None}}, {"student_db_id": 1})]
+            if mine is not None:
+                sids = [x for x in sids if x in mine]
             if not sids:
                 continue
             res = await _save(db, current_user, course, fld, [{"student_db_id": x, "value": None} for x in sids], "reset", op)

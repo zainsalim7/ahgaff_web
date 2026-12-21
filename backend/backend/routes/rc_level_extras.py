@@ -8,7 +8,7 @@ from fastapi.responses import StreamingResponse
 
 from .deps import get_current_user, get_db, log_activity
 from .prep_leave import _user_scope
-from .results_center import _course_settings, _decisions, _level_sheet, _need, _view, prior_total, excluded_ids
+from .results_center import _course_settings, _decisions, _level_sheet, _need, _view, prior_total, excluded_ids, rid, scope_courses, vid, view_course
 from services import rc_engine as E
 
 router = APIRouter()
@@ -46,9 +46,9 @@ async def _groups(db, dep: str, level: int, sem: str) -> list:
     """مقررات المستوى مجمّعة بالاسم: المقرر متعدد الشُعب سطر واحد"""
     from .rc_level_entry import _norm
     out: dict = {}
-    async for c in db.courses.find({"department_id": dep, "level": level, "semester_id": sem}, {"name": 1, "code": 1, "section": 1}).sort([("name", 1), ("section", 1)]):
-        g = out.setdefault(_norm(c.get("name", "")), {"id": str(c["_id"]), "ids": [], "name": (c.get("name") or "").strip(), "code": c.get("code", ""), "sections": []})
-        g["ids"].append(str(c["_id"]))
+    for c in sorted(await scope_courses(db, dep, level, sem), key=lambda c: (c.get("name") or "", str(c.get("section") or ""))):
+        g = out.setdefault(_norm(c.get("name", "")), {"id": vid(c), "ids": [], "name": (c.get("name") or "").strip(), "code": c.get("code", ""), "sections": []})
+        g["ids"].append(vid(c))
         if c.get("section"):
             g["sections"].append(c["section"])
     return list(out.values())
@@ -89,7 +89,7 @@ async def _ctx(db, u, dep, level, sem):
 
 
 async def _check(db, course_id: str, cw, ex):
-    c = await db.courses.find_one({"_id": ObjectId(course_id)}) if ObjectId.is_valid(course_id) else None
+    c = await view_course(db, course_id)
     if not c:
         raise HTTPException(status_code=404, detail="المقرر غير موجود")
     cfg = await _course_settings(db, c)
@@ -217,7 +217,8 @@ async def import_prior(file: UploadFile = File(...), department_id: str = Form(.
     await _guard(db, current_user, department_id, level, semester_id)
     d, studs = await _ctx(db, current_user, department_id, level, semester_id)
     by_reg = {r["reg_no"]: r for r in studs.values()}
-    cdocs = {str(c["_id"]): c async for c in db.courses.find({"_id": {"$in": [ObjectId(c["id"]) for c in d["courses"]]}}, {"code": 1, "name": 1})}
+    _cd = {str(c["_id"]): c async for c in db.courses.find({"_id": {"$in": [ObjectId(rid(c["id"])) for c in d["courses"]]}}, {"code": 1, "name": 1})}
+    cdocs = {c["id"]: _cd[rid(c["id"])] for c in d["courses"] if rid(c["id"]) in _cd}
     find = {}
     for i, c in enumerate(d["courses"]):
         for k in (cdocs.get(c["id"], {}).get("code"), c["name"]):
@@ -276,7 +277,8 @@ async def auto_prior(data: dict = Body(...), current_user: dict = Depends(get_cu
     dep, level, sem = _base(data)
     await _guard(db, current_user, dep, level, sem)
     d, studs = await _ctx(db, current_user, dep, level, sem)
-    cur = {str(c["_id"]): c async for c in db.courses.find({"_id": {"$in": [ObjectId(c["id"]) for c in d["courses"]]}})}
+    _cd = {str(c["_id"]): c async for c in db.courses.find({"_id": {"$in": [ObjectId(rid(c["id"])) for c in d["courses"]]}})}
+    cur = {c["id"]: _cd[rid(c["id"])] for c in d["courses"] if rid(c["id"]) in _cd}
     want: dict = {}
     for sid, row in studs.items():
         for i, c in enumerate(d["courses"]):
@@ -289,7 +291,7 @@ async def auto_prior(data: dict = Body(...), current_user: dict = Depends(get_cu
     async for i in db.grade_imports.find({"source": "results_center", "_id": {"$in": [ObjectId(x) for x in pub if ObjectId.is_valid(x)]}, "semester_id": {"$ne": sem}}, {"course_ids": 1}):
         pcids |= set(i.get("course_ids") or [])
     from ._active_semester import normalize_sem_date
-    olds = [c async for c in db.courses.find({"_id": {"$in": [ObjectId(x) for x in pcids if ObjectId.is_valid(x)]}})]
+    olds = [c for c in [await view_course(db, x) for x in pcids] if c]
     sdocs = {str(x["_id"]): x async for x in db.semesters.find({"_id": {"$in": [ObjectId(o["semester_id"]) for o in olds if ObjectId.is_valid(str(o.get("semester_id") or ""))]
                                                                                  + ([ObjectId(sem)] if ObjectId.is_valid(sem) else [])}}, {"name": 1, "start_date": 1})}
     sems = {k: v.get("name", "") for k, v in sdocs.items()}
@@ -346,7 +348,8 @@ async def prior_export(department_id: str, level: int, semester_id: str, fmt: st
     await _guard(db, current_user, department_id, level, semester_id, edit=False)
     items = [p async for p in db.rc_prior_results.find({"department_id": department_id, "level": level, "semester_id": semester_id, "empty": {"$ne": True}})]
     st = {str(x["_id"]): x async for x in db.students.find({"_id": {"$in": [ObjectId(p["student_db_id"]) for p in items if ObjectId.is_valid(p["student_db_id"])]}}, {"full_name": 1, "student_id": 1})}
-    cs = {str(x["_id"]): x.get("name", "") async for x in db.courses.find({"_id": {"$in": [ObjectId(p["course_id"]) for p in items if ObjectId.is_valid(p["course_id"])]}}, {"name": 1})}
+    _cn = {str(x["_id"]): x.get("name", "") async for x in db.courses.find({"_id": {"$in": [ObjectId(rid(p["course_id"])) for p in items if ObjectId.is_valid(rid(p["course_id"]))]}}, {"name": 1})}
+    cs = {p["course_id"]: _cn[rid(p["course_id"])] for p in items if rid(p["course_id"]) in _cn}
     items.sort(key=lambda p: ((st.get(p["student_db_id"]) or {}).get("full_name", ""), cs.get(p["course_id"], "")))
     head = ["#", "الاسم", "رقم القيد", "المقرر", "السعي", "الامتحان", "المجموع", "ملاحظة", "أدخلها", "التاريخ"]
     body = [[i + 1, (st.get(p["student_db_id"]) or {}).get("full_name", ""), str((st.get(p["student_db_id"]) or {}).get("student_id") or ""), cs.get(p["course_id"], "—"),

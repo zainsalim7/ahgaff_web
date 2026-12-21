@@ -1,3 +1,4 @@
+# ruff: noqa: F811
 # ⏱ الوقت ملك المحاضرة: لا إزاحة تلقائية، التداخل يُرفض، وتعديل قالب الفترات لا يمس القائم
 # (بيانات المعاينة لهذه الخانات تتبع «الفصل الثاني»؛ يُشغَّل وهو الفصل النشط)
 import os
@@ -6,8 +7,16 @@ import sys
 import pytest
 
 sys.path.insert(0, os.path.dirname(__file__))
-import rc_r1_seed as SD  # noqa: E402
-from test_schedule_time_shifting import AQEEDA_S3, AQEEDA_S4, BASE_URL, FACULTY_ID, client, set_duration, slots_by_id  # noqa: E402,F401
+import rc_r1_seed as SD
+from test_schedule_time_shifting import (  # noqa: F401
+    AQEEDA_S3,
+    AQEEDA_S4,
+    BASE_URL,
+    FACULTY_ID,
+    client,
+    set_duration,
+    slots_by_id,
+)
 
 db = SD.db
 

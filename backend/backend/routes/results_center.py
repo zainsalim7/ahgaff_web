@@ -158,7 +158,7 @@ async def get_settings(faculty_id: str, department_id: str = "", level: Optional
     dep_v, lvl_v = await _scoped(db, department_id, level)
     parent = {**fac, **dep_v} if level is not None else fac
     own = lvl_v if level is not None else dep_v
-    names = sorted({(c.get("name") or "").strip() async for c in db.courses.find({"department_id": department_id, "level": level, "is_active": {"$ne": False}}, {"name": 1})} - {""}) if level is not None else []
+    names = sorted({(c.get("name") or "").strip() for c in await scope_courses(db, department_id, level) if c.get("is_active") is not False} - {""}) if level is not None else []
     if course and level is not None:
         parent, own = {**parent, **lvl_v}, await _course_custom(db, department_id, level, course)
     cfg = {**parent, **own}
@@ -167,10 +167,15 @@ async def get_settings(faculty_id: str, department_id: str = "", level: Optional
             "inherited_from": "لائحة المستوى" if course and level is not None else ("تخصيص القسم" if level is not None and dep_v else "لائحة الكلية")}
 
 
-async def _marks_fit(db, cids: list, cfg: dict):
+async def _marks_fit(db, courses: list, cfg: dict):
     """تغيير درجة السعي مسموح ما لم تتجاوز درجات مرصودة الحدود الجديدة"""
     fmax = 100 - cfg["coursework_max"]
-    if await db.rc_marks.find_one({"course_id": {"$in": cids}, "$or": [{"coursework": {"$gt": cfg["coursework_max"]}}, {"first_exam": {"$gt": fmax}}]}):
+    over = {"$or": [{"coursework": {"$gt": cfg["coursework_max"]}}, {"first_exam": {"$gt": fmax}}]}
+    bad = bool(await db.rc_marks.find_one({"course_id": {"$in": [str(c["_id"]) for c in courses if not is_shared(c)]}, **over}))
+    for c in [] if bad else [c for c in courses if is_shared(c)]:  # مقرر مشترك: درجات طلاب هذا الموقع فقط
+        sids = [ObjectId(m["student_db_id"]) async for m in db.rc_marks.find({"course_id": str(c["_id"]), **over}, {"student_db_id": 1}) if ObjectId.is_valid(m.get("student_db_id") or "")]
+        bad = bad or any([_in_view(c, s) async for s in db.students.find({"_id": {"$in": sids}}, {"department_id": 1, "level": 1})])
+    if bad:
         raise HTTPException(status_code=400, detail=f"توجد درجات مرصودة تتجاوز الحد الجديد (السعي {cfg['coursework_max']} · النهائي {fmax}) — عدّلها أولاً")
 
 
@@ -209,16 +214,14 @@ async def _put_scoped(db, u: dict, fid: str, dep: str, data: dict) -> dict:
     parent = {**fac, **dep_v, **_lv} if cname else ({**fac, **dep_v} if level is not None else fac)
     cfg = _validate({k: data.get(k) for k in keys}, parent)
     values = {k: cfg[k] for k in keys}
-    cq = {"department_id": dep, **({"level": level} if level is not None else {})}
+    cs = await scope_courses(db, dep, level)
     if cname:
         from .rc_level_entry import _norm
-        cids = [str(c["_id"]) async for c in db.courses.find(cq, {"name": 1}) if _norm(c.get("name")) == _norm(cname)]
-        if not cids:
+        cs = [c for c in cs if _norm(c.get("name")) == _norm(cname)]
+        if not cs:
             raise HTTPException(status_code=404, detail="المقرر غير موجود في هذا المستوى")
-    else:
-        cids = [str(c["_id"]) async for c in db.courses.find(cq, {"_id": 1})]
     if "coursework_max" in values:
-        await _marks_fit(db, cids, cfg)
+        await _marks_fit(db, cs, cfg)
     sid = _course_scope_id(dep, level, cname) if cname else _scope_id(dep, level)
     old = await db.rc_settings_scoped.find_one({"_id": sid}) or {}
     await db.rc_settings_scoped.update_one({"_id": sid}, {"$set": {"faculty_id": fid, "department_id": dep, "level": level, "course_name": cname, "values": values, "updated_at": _now(),
@@ -230,8 +233,70 @@ async def _put_scoped(db, u: dict, fid: str, dep: str, data: dict) -> dict:
 
 
 # ==================== 📚 المقررات ====================
+# ==================== 🔗 المقرر المشترك: لكل قسم/مستوى مشارك كشفه الخاص بطلابه ولائحته واعتماده ====================
+def _lv(x) -> str:
+    try:
+        return str(int(x))
+    except (TypeError, ValueError):
+        return str(x or "")
+
+
+def vid(course: dict) -> str:
+    """معرّف الكشف: معرّف المقرر في موقعه الأصلي، و«المقرر~القسم~المستوى» في الموقع المشارك"""
+    return course.get("_vid") or str(course["_id"])
+
+
+def rid(x) -> str:
+    """معرّف المقرر الحقيقي من معرّف الكشف"""
+    return str(x or "").split("~")[0]
+
+
+def _guest_scopes(course: dict) -> set:
+    home = (str(course.get("_home_dep", course.get("department_id")) or ""), _lv(course.get("_home_level", course.get("level"))))
+    return {(str(l.get("department_id") or ""), _lv(l.get("level"))) for l in course.get("shared_links") or []
+            if l.get("department_id") and l.get("level") not in (None, "")} - {home}
+
+
+def is_shared(course: dict) -> bool:
+    return bool(course.get("_vid") or _guest_scopes(course))
+
+
+def _as_guest(course: dict, dep: str, level) -> dict:
+    return {**course, "_home_dep": course.get("department_id"), "_home_level": course.get("level"), "department_id": dep, "level": int(level), "section": "",
+            "faculty_id": None, "_vid": f"{course['_id']}~{dep}~{_lv(level)}"}
+
+
+def _in_view(course: dict, st: dict) -> bool:
+    """هل الطالب من طلاب هذا الكشف؟ الموقع المشارك: طلابه فقط · الأصلي: كل المسجلين عدا طلاب المواقع المشاركة"""
+    k = (str(st.get("department_id") or ""), _lv(st.get("level")))
+    if course.get("_vid"):
+        return k == (str(course.get("department_id") or ""), _lv(course.get("level")))
+    return k not in _guest_scopes(course)
+
+
+async def scope_courses(db, dep: str, level=None, sem=None) -> list:
+    """مقررات القسم/المستوى في المركز: مقرراته الأصلية + المقررات المشتركة معه من موقع آخر"""
+    sq = {"semester_id": sem} if sem else {}
+    out = await db.courses.find({"department_id": dep, **({"level": level} if level is not None else {}), **sq}).to_list(1000)
+    lm = {"department_id": dep, **({"level": {"$in": [level, str(level)]}} if level is not None else {})}
+    async for c in db.courses.find({"shared_links": {"$elemMatch": lm}, **sq}):
+        for d, lv in sorted(_guest_scopes(c)):
+            if d == dep and (level is None or lv == _lv(level)):
+                out.append(_as_guest(c, d, lv))
+    return out
+
+
+async def view_course(db, sheet_id: str) -> Optional[dict]:
+    """المقرر من معرّف كشفه (أصلياً أو في موقع مشارك)"""
+    parts = str(sheet_id or "").split("~")
+    c = await db.courses.find_one({"_id": ObjectId(parts[0])}) if ObjectId.is_valid(parts[0]) else None
+    if c and len(parts) == 3:
+        return _as_guest(c, parts[1], parts[2]) if (parts[1], _lv(parts[2])) in _guest_scopes(c) else None
+    return c if len(parts) == 1 else None
+
+
 async def _course_scoped(db, user: dict, course_id: str) -> dict:
-    c = await db.courses.find_one({"_id": ObjectId(course_id)}) if ObjectId.is_valid(course_id) else None
+    c = await view_course(db, course_id)
     if not c:
         raise HTTPException(status_code=404, detail="المقرر غير موجود")
     sc = await _user_scope(db, user)
@@ -256,11 +321,20 @@ async def list_courses(faculty_id: str = "", department_id: str = "", level: int
         q["department_id"] = {"$in": [str(d["_id"]) async for d in db.departments.find({"faculty_id": faculty_id}, {"_id": 1})]}
     if level:
         q["level"] = level
+    dq = q.get("department_id")
     if sc is not None:
         q = {"$and": [q, {"department_id": {"$in": list(sc["deps"])}}]}
-    courses = await db.courses.find(q, {"name": 1, "code": 1, "level": 1, "section": 1, "department_id": 1, "semester_id": 1}).sort([("level", 1), ("name", 1), ("section", 1)]).to_list(500)
+    courses = await db.courses.find(q).sort([("level", 1), ("name", 1), ("section", 1)]).to_list(500)
+    # 🔗 المقررات المشتركة مع هذا النطاق من موقع آخر: كشف مستقل لطلاب القسم/المستوى المشارك
+    lm = {**({"department_id": dq} if dq else {}), **({"level": {"$in": [level, str(level)]}} if level else {})}
+    okd = (lambda d: d == dq) if isinstance(dq, str) else ((lambda d: d in dq["$in"]) if dq else (lambda d: True))
+    async for c in db.courses.find({"shared_links": {"$elemMatch": lm} if lm else {"$exists": True, "$ne": []}, **({"semester_id": semester_id} if semester_id else {})}):
+        for d, lv in sorted(_guest_scopes(c)):
+            if okd(d) and (not level or lv == _lv(level)) and (sc is None or d in sc["deps"]):
+                courses.append(_as_guest(c, d, lv))
+    courses.sort(key=lambda c: (c.get("level") or 0, c.get("name") or "", str(c.get("section") or "")))
     ids = [str(c["_id"]) for c in courses]
-    sheets = {s["course_id"]: s async for s in db.rc_sheets.find({"course_id": {"$in": ids}})}
+    sheets = {s["course_id"]: s async for s in db.rc_sheets.find({"course_id": {"$in": [vid(c) for c in courses]}})}
     enr: dict = {}
     async for e in db.enrollments.aggregate([{"$match": {"course_id": {"$in": ids}}},
                                              {"$addFields": {"sid": {"$convert": {"input": "$student_id", "to": "objectId", "onError": None, "onNull": None}}}},
@@ -276,14 +350,20 @@ async def list_courses(faculty_id: str = "", department_id: str = "", level: int
     for c in courses:
         cid = str(c["_id"])
         g = groups.setdefault((c.get("department_id"), c.get("level"), str(c.get("semester_id") or ""), _norm(c.get("name", ""))), {
-            "id": cid, "ids": [], "sections": [], "name": (c.get("name") or "").strip(), "code": c.get("code", ""), "level": c.get("level"), "section": "",
+            "id": vid(c), "ids": [], "sections": [], "name": (c.get("name") or "").strip(), "code": c.get("code", ""), "level": c.get("level"), "section": "",
             "department_id": c.get("department_id"), "department_name": deps.get(c.get("department_id"), ""), "students": 0, "coursework_entered": 0, "locked": True})
-        g["ids"].append(cid)
+        g["ids"].append(vid(c))
         if c.get("section"):
             g["sections"].append(c["section"])
-        g["students"] += enr.get(cid, 0)
-        g["coursework_entered"] += cw.get(cid, 0)
-        g["locked"] = g["locked"] and bool((sheets.get(cid) or {}).get("coursework_locked"))
+        if is_shared(c):  # الأعداد لطلاب هذا الموقع فقط
+            rws = (await _build(db, c))["rows"]
+            g["shared"] = True
+            g["students"] += len(rws)
+            g["coursework_entered"] += sum(1 for r in rws if r.get("coursework") is not None)
+        else:
+            g["students"] += enr.get(cid, 0)
+            g["coursework_entered"] += cw.get(cid, 0)
+        g["locked"] = g["locked"] and bool((sheets.get(vid(c)) or {}).get("coursework_locked"))
     return {"semester_id": semester_id, "items": list(groups.values()), "sheet_count": len(courses)}
 
 
@@ -317,6 +397,8 @@ async def student_lookup(q: str = "", student_db_id: str = "", semester_id: str 
         cq["semester_id"] = semester_id
     rows = []
     for c in await db.courses.find(cq).sort([("level", 1), ("name", 1)]).to_list(100):
+        if (str(st.get("department_id") or ""), _lv(st.get("level"))) in _guest_scopes(c):
+            c = _as_guest(c, str(st["department_id"]), st["level"])  # مقرر مشترك: بلائحة قسم الطالب ومستواه
         if sc is not None and c.get("department_id") not in sc["deps"]:
             continue
         cid = str(c["_id"])
@@ -324,7 +406,7 @@ async def student_lookup(q: str = "", student_db_id: str = "", semester_id: str 
         att = (await course_profiles(db, c, [student_db_id])).get(student_db_id) or {}
         m = await db.rc_marks.find_one({"course_id": cid, "student_db_id": student_db_id}) or {}
         r = E.compute(m, cfg, att, (await _decisions(db, cid)).get(student_db_id) or {})
-        rows.append({"course_id": cid, "name": c.get("name", ""), "code": c.get("code", ""), "level": c.get("level"), "section": c.get("section", ""),
+        rows.append({"course_id": vid(c), "name": c.get("name", ""), "code": c.get("code", ""), "level": c.get("level"), "section": c.get("section", ""),
                      **{k: m.get(k) for k in E.FIELDS}, "att_pct": att.get("pct_total"), "att_outcome_ar": att.get("outcome_ar"),
                      "eligibility": r.get("eligibility"), "final": r.get("final"), "result": r.get("result"), "stage_label": STAGE_AR.get(r.get("stage"), ""),
                      "letter": r.get("letter")})
@@ -351,6 +433,9 @@ async def _build(db, course: dict) -> dict:
     # الطلاب المسجلون «إعادة» في النظام لا يدخلون كشوف المركز (السعي/الأدوار/المستوى/الاعتماد)
     studs = {str(s["_id"]): s async for s in db.students.find({"_id": {"$in": [ObjectId(x) for x in sids if ObjectId.is_valid(x)]}, "status": {"$ne": "repeat"}},
                                                                 {"full_name": 1, "student_id": 1, "section": 1, "user_id": 1, "department_id": 1, "level": 1})}
+    if is_shared(course):  # مقرر مشترك: كل موقع يرى طلابه فقط
+        studs = {k: s for k, s in studs.items() if _in_view(course, s)}
+    sheet_id = vid(course)
     profiles = await course_profiles(db, course, list(studs)) if studs else {}
     from services.absence_freeze import apply_frozen
     profiles = await apply_frozen(db, course, profiles)
@@ -363,7 +448,7 @@ async def _build(db, course: dict) -> dict:
         r = E.compute(m, cfg, att, decs.get(sid) or {})
         rows.append({
             "student_db_id": sid, "name": st.get("full_name", ""), "reg_no": str(st.get("student_id") or ""), "section": st.get("section", ""),
-            "course_id": cid, "course_section": course.get("section") or "",
+            "course_id": sheet_id, "course_section": course.get("section") or "",
             "st_level": st.get("level"), "st_department_id": str(st.get("department_id") or ""),
             **{k: m.get(k) for k in E.FIELDS},
             "att": {k: att.get(k) for k in ("pct_unexcused", "pct_excused", "pct_total", "status", "status_ar", "exceeded_unexcused", "exceeded_excused", "exceeded_total", "outcome", "outcome_ar")},
@@ -371,12 +456,13 @@ async def _build(db, course: dict) -> dict:
             "decisions": decs.get(sid) or {}, **r, "stage_label": STAGE_AR.get(r["stage"], ""),
         })
     rows.sort(key=lambda x: x["name"])
-    sheet = await db.rc_sheets.find_one({"course_id": cid}) or {}
+    sheet = await db.rc_sheets.find_one({"course_id": sheet_id}) or {}
     counts = {"students": len(rows), "eligible": sum(r["eligible"] for r in rows), "not_eligible": sum(1 for r in rows if r["eligibility"] == "غير مؤهل"),
               "pass1": sum(1 for r in rows if r["pass1"]), "in_second": sum(r["in_second"] for r in rows),
               "pass2": sum(1 for r in rows if r["pass2"]), "in_exc": sum(r["in_exc"] for r in rows), "passed": sum(1 for r in rows if r["result"] == "ناجح"),
               "failed": sum(1 for r in rows if r["result"] == "راسب"), "pending": sum(1 for r in rows if r["stage"] == "pending")}
-    return {"course": {"id": cid, "name": course.get("name", ""), "code": course.get("code", ""), "section": course.get("section") or "", "level": course.get("level"), "department_id": course.get("department_id"),
+    return {"course": {"id": sheet_id, "name": course.get("name", ""), "code": course.get("code", ""), "section": course.get("section") or "", "level": course.get("level"), "department_id": course.get("department_id"),
+                       "shared": is_shared(course), "guest": bool(course.get("_vid")),
                        "semester_id": str(course.get("semester_id") or ""), "faculty_id": fid}, "settings": {**cfg, "final_max": 100 - cfg["coursework_max"]}, "rows": rows, "counts": counts,
             "sheet": {"coursework_locked": bool(sheet.get("coursework_locked")), "locked_by_name": sheet.get("locked_by_name", ""),
                       "locked_at": sheet["locked_at"].isoformat() if isinstance(sheet.get("locked_at"), datetime) else None,
@@ -388,9 +474,8 @@ async def _siblings(db, course: dict) -> list:
     """شُعب المقرر نفسه: نفس القسم والمستوى والفصل والاسم (المقرر نفسه إن لم تكن له شُعب)"""
     from .rc_level_entry import _norm
     k = _norm(course.get("name", ""))
-    sibs = [c async for c in db.courses.find({"department_id": course.get("department_id"), "level": course.get("level"), "semester_id": course.get("semester_id")})
-            if _norm(c.get("name", "")) == k]
-    return sorted(sibs, key=lambda c: str(c.get("section") or "")) if len(sibs) > 1 else [course]
+    sibs = [c for c in await scope_courses(db, course.get("department_id"), course.get("level"), course.get("semester_id")) if _norm(c.get("name", "")) == k]
+    return sorted(sibs, key=lambda c: (str(c.get("section") or ""), vid(c))) if len(sibs) > 1 else [course]
 
 
 def merge_sheets(parts: list) -> dict:
@@ -458,7 +543,7 @@ async def zero_first_ids(db, course: dict, cfg: dict) -> set:
     """عند تفعيل «غير المرصود صفراً»: طلاب رُصد لهم دور أول في أي مقرر من مقررات المستوى"""
     if not cfg.get("blank_as_zero"):
         return set()
-    cids = [str(c["_id"]) async for c in db.courses.find({"department_id": course.get("department_id"), "level": course.get("level"), "semester_id": course.get("semester_id")}, {"_id": 1})]
+    cids = [str(c["_id"]) for c in await scope_courses(db, course.get("department_id"), course.get("level"), course.get("semester_id"))]
     return set(await db.rc_marks.distinct("student_db_id", {"course_id": {"$in": cids}, "first_exam": {"$ne": None}}))
 
 
@@ -527,6 +612,7 @@ async def _save(db, user: dict, course: dict, field: str, items: list, via: str,
 async def put_marks(course_id: str, data: dict = Body(...), current_user: dict = Depends(get_current_user)):
     db = get_db()
     course = await _course_scoped(db, current_user, course_id)
+    course_id = str(course["_id"])
     return await _save(db, current_user, course, data.get("field", ""), data.get("marks") or [], "manual")
 
 
@@ -537,6 +623,7 @@ async def import_marks(course_id: str, file: UploadFile = File(...), field: str 
     from .student_results import _rows, _text
     db = get_db()
     course = await _course_scoped(db, current_user, course_id)
+    course_id = str(course["_id"])
     if field not in E.FIELDS:
         raise HTTPException(status_code=400, detail="حقل غير معروف")
     _need(current_user, FIELD_PERM[field], "رصد السعي" if field == "coursework" else "رصد درجات الأدوار")
@@ -602,6 +689,7 @@ def _xlsx(title: str, head: list, body: list, fname: str) -> StreamingResponse:
 async def template(course_id: str, field: str, current_user: dict = Depends(get_current_user)):
     db = get_db()
     course = await _course_scoped(db, current_user, course_id)
+    course_id = str(course["_id"])
     if field not in E.FIELDS:
         raise HTTPException(status_code=400, detail="حقل غير معروف")
     _need(current_user, FIELD_PERM[field], "رصد الدرجات")
@@ -630,6 +718,7 @@ async def export_sheet(course_id: str, current_user: dict = Depends(get_current_
 async def lock(course_id: str, data: dict = Body(...), current_user: dict = Depends(get_current_user)):
     db = get_db()
     course = await _course_scoped(db, current_user, course_id)
+    course_id = str(course["_id"])
     locked = bool(data.get("locked"))
     st = (await _build(db, course))["sheet"]
     if st["final_locked"]:
@@ -646,9 +735,9 @@ async def lock(course_id: str, data: dict = Body(...), current_user: dict = Depe
     elif not has_permission(current_user, "rc_reopen_stages"):
         _need(current_user, "rc_unlock_coursework", "فتح السعي بعد إقفاله")
     now = _now()
-    await db.rc_sheets.update_one({"course_id": course_id}, {"$set": {"coursework_locked": locked, "locked_at": now if locked else None,
+    await db.rc_sheets.update_one({"course_id": vid(course)}, {"$set": {"coursework_locked": locked, "locked_at": now if locked else None,
                                                                       "locked_by_name": current_user.get("full_name", "") if locked else ""}}, upsert=True)
-    await db.rc_log.insert_one({"course_id": course_id, "field": "lock", "new": locked, "by_name": current_user.get("full_name", ""), "by": current_user.get("id"), "at": now})
+    await db.rc_log.insert_one({"course_id": vid(course), "field": "lock", "new": locked, "by_name": current_user.get("full_name", ""), "by": current_user.get("id"), "at": now})
     await log_activity(current_user, "rc_lock_coursework" if locked else "rc_unlock_coursework", "rc_sheets", course_id, course.get("name", ""))
     return {"locked": locked, "message": "تم إقفال السعي واعتماد كشف الأهلية" if locked else "تم فتح السعي للتعديل"}
 
@@ -657,9 +746,14 @@ async def lock(course_id: str, data: dict = Body(...), current_user: dict = Depe
 async def course_log(course_id: str, current_user: dict = Depends(get_current_user)):
     _view(current_user)
     db = get_db()
-    ids = [str(c["_id"]) for c in await _siblings(db, await _course_scoped(db, current_user, course_id))]
+    sibs = await _siblings(db, await _course_scoped(db, current_user, course_id))
+    ids = list({str(c["_id"]) for c in sibs} | {vid(c) for c in sibs})
+    q: dict = {"course_id": {"$in": ids}}
+    if any(is_shared(c) for c in sibs):  # مقرر مشترك: سجل طلاب هذا الموقع فقط
+        mine = [r["student_db_id"] for c in sibs for r in (await _build(db, c))["rows"]]
+        q = {"$or": [{"course_id": {"$in": [vid(c) for c in sibs]}, "field": "lock"}, {"course_id": {"$in": ids}, "student_db_id": {"$in": mine}}]}
     items = []
-    async for x in db.rc_log.find({"course_id": {"$in": ids}}).sort("at", -1).limit(300):
+    async for x in db.rc_log.find(q).sort("at", -1).limit(300):
         items.append({"id": str(x["_id"]), "op_id": x.get("op_id") or str(x["_id"]), "undone": bool(x.get("undone")), "field": x.get("field"), "field_name": E.FIELDS.get(x.get("field"), {"lock": "إقفال/فتح السعي", "decision": "قرار مجلس"}.get(x.get("field"), "")),
                       "name": x.get("name", ""), "reg_no": x.get("reg_no", ""), "old": x.get("old"), "new": x.get("new"), "via": x.get("via", ""),
                       "note": x.get("note", ""), "by_name": x.get("by_name", ""), "at": x["at"].isoformat() if isinstance(x.get("at"), datetime) else x.get("at")})
@@ -671,6 +765,7 @@ async def undo_mark(course_id: str, log_id: str, current_user: dict = Depends(ge
     """↩️ التراجع عن رصد درجة: تعود القيمة السابقة (ضمن نفس قواعد الرصد والصلاحيات)"""
     db = get_db()
     course = await _course_scoped(db, current_user, course_id)
+    course_id = str(course["_id"])
     x = await db.rc_log.find_one({"_id": ObjectId(log_id), "course_id": course_id}) if ObjectId.is_valid(log_id) else None
     if not x or x.get("field") not in E.FIELDS:
         raise HTTPException(status_code=404, detail="السجل غير موجود")
@@ -694,6 +789,7 @@ async def undo_bulk(course_id: str, data: dict = Body(...), current_user: dict =
     """↩️ تراجع جماعي: عملية كاملة (op_id) أو مجموعة سجلات (log_ids) — الأحدث أولاً، وتُتخطّى الدرجة التي تغيّرت بعدها"""
     db = get_db()
     course = await _course_scoped(db, current_user, course_id)
+    course_id = str(course["_id"])
     q: dict = {"course_id": course_id, "field": {"$in": list(E.FIELDS)}, "undone": {"$ne": True}, "via": {"$ne": "undo"}}
     if data.get("op_id"):
         q["op_id"] = data["op_id"]
@@ -738,12 +834,16 @@ async def reset_marks(course_id: str, data: dict = Body(...), current_user: dict
     """🧹 تفريغ الدرجات (تعود بلا إدخال) — مسجّل ويمكن التراجع عنه كعملية واحدة"""
     db = get_db()
     course = await _course_scoped(db, current_user, course_id)
+    course_id = str(course["_id"])
     fields = [f for f in REVERSE if f in (data.get("fields") or [])]
     if not fields:
         raise HTTPException(status_code=400, detail="اختر الدرجات المراد تفريغها")
     op, total, errors = str(ObjectId()), 0, []
     for fld in fields:
         sids = [m["student_db_id"] async for m in db.rc_marks.find({"course_id": course_id, fld: {"$ne": None}}, {"student_db_id": 1})]
+        if is_shared(course):
+            mine = {r["student_db_id"] for r in (await _build(db, course))["rows"]}
+            sids = [x for x in sids if x in mine]
         if not sids:
             continue
         res = await _save(db, current_user, course, fld, [{"student_db_id": x, "value": None} for x in sids], "reset", op)
@@ -767,6 +867,7 @@ async def add_decision(course_id: str, data: dict = Body(...), current_user: dic
     _need(current_user, "rc_board_decisions", "قرارات المجلس في الدرجات")
     db = get_db()
     course = await _course_scoped(db, current_user, course_id)
+    course_id = str(course["_id"])
     await _no_final_lock(db, course)
     kind, sid, reason = data.get("kind"), data.get("student_db_id") or "", (data.get("reason") or "").strip()
     if kind not in ("second_uncapped", "exceptional"):
@@ -804,7 +905,9 @@ async def add_decision(course_id: str, data: dict = Body(...), current_user: dic
 async def delete_decision(course_id: str, student_db_id: str, kind: str, current_user: dict = Depends(get_current_user)):
     _need(current_user, "rc_board_decisions", "قرارات المجلس في الدرجات")
     db = get_db()
-    await _no_final_lock(db, await _course_scoped(db, current_user, course_id))
+    course = await _course_scoped(db, current_user, course_id)
+    course_id = str(course["_id"])
+    await _no_final_lock(db, course)
     if kind == "exceptional" and await db.rc_marks.find_one({"course_id": course_id, "student_db_id": student_db_id, "exceptional_exam": {"$ne": None}}):
         raise HTTPException(status_code=400, detail="احذف درجة الدور الاستثنائي أولاً")
     r = await db.rc_decisions.delete_one({"course_id": course_id, "student_db_id": student_db_id, "kind": kind})
@@ -824,19 +927,19 @@ async def excluded_ids(db, department_id: str, level: int, semester_id: str, cou
     if not ex:
         return ex
     if courses is None:
-        courses = await db.courses.find({"department_id": department_id, "level": level, "semester_id": semester_id}, {"name": 1}).to_list(500)
-    names = {_norm(c.get("name", "")) for c in courses if str(c["_id"]) in ex}
-    return ex | {str(c["_id"]) for c in courses if _norm(c.get("name", "")) in names}
+        courses = await scope_courses(db, department_id, level, semester_id)
+    names = {_norm(c.get("name", "")) for c in courses if vid(c) in ex}
+    return ex | {vid(c) for c in courses if _norm(c.get("name", "")) in names}
 
 
 async def _collect(db, user: dict, department_id: str, level: int, semester_id: str, with_excluded: bool = False):
     sc = await _user_scope(db, user)
     if sc is not None and department_id not in sc["deps"]:
         raise HTTPException(status_code=403, detail="هذا القسم خارج نطاقك")
-    courses = await db.courses.find({"department_id": department_id, "level": level, "semester_id": semester_id}).sort("name", 1).to_list(200)
+    courses = sorted(await scope_courses(db, department_id, level, semester_id), key=lambda c: c.get("name") or "")
     excl = await excluded_ids(db, department_id, level, semester_id, courses)
     if not with_excluded:
-        courses = [c for c in courses if str(c["_id"]) not in excl]  # المقررات المستثناة من النتيجة كلياً
+        courses = [c for c in courses if vid(c) not in excl]  # المقررات المستثناة من النتيجة كلياً
     if not courses:
         raise HTTPException(status_code=400, detail="لا توجد مقررات لهذا القسم والمستوى في الفصل المختار")
     cc = {c.get("curriculum_course_id"): c for c in courses if c.get("curriculum_course_id")}
@@ -1076,7 +1179,7 @@ async def _level_sheet(db, user: dict, department_id: str, level: int, semester_
         raise HTTPException(status_code=400, detail="دور غير معروف")
     _, sheets = await _collect(db, user, department_id, level, semester_id)
     exd = {"course_ids": await excluded_ids(db, department_id, level, semester_id)}
-    excl_names = sorted({(c.get("name") or "").strip() async for c in db.courses.find({"_id": {"$in": [ObjectId(x) for x in exd.get("course_ids") or [] if ObjectId.is_valid(x)]}}, {"name": 1})})
+    excl_names = sorted({(c.get("name") or "").strip() async for c in db.courses.find({"_id": {"$in": [ObjectId(rid(x)) for x in exd.get("course_ids") or [] if ObjectId.is_valid(rid(x))]}}, {"name": 1})})
     sem = await db.semesters.find_one({"_id": ObjectId(semester_id)}, {"term": 1}) if ObjectId.is_valid(semester_id) else None
     term = (sem or {}).get("term")
     courses = [{"id": s["course"]["id"], "name": s["course"]["name"], "credits": s["credits"]} for s in sheets]
@@ -1133,7 +1236,8 @@ async def _level_sheet(db, user: dict, department_id: str, level: int, semester_
     repeaters |= had_prior
     rows = []
     for sid, p in per.items():
-        c1, in1 = p.pop("_c1"), p.pop("_in1")
+        c1 = p.pop("_c1")
+        p.pop("_in1")
         p["r1"] = _r1(c1, cfg1)  # تُطبَّق أيضاً على من حُرم بالسعي في كل مقرراته (ساعاته كلها راسبة)
         sev = {"إعادة": 1, "فصل": 2}
         if p["r1"] and p["r1"]["decision"] and sev.get(_llabel([c for c in c1 if c["state"] == "blocked"]) or "", 0) >= sev[p["r1"]["label"]]:

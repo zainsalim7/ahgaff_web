@@ -24,8 +24,9 @@ async def _frozen_keys(db, o: dict) -> list:
     if o["scope"] == "level":
         keys = [freeze_key(o["department_id"], o["level"], o["semester_id"])]
     elif o["scope"] == "course":
-        c = await db.courses.find_one({"_id": ObjectId(o["course_id"])}, {"department_id": 1, "level": 1, "semester_id": 1})
-        keys = [freeze_key(c.get("department_id"), c.get("level"), str(c.get("semester_id") or ""))]
+        from .results_center import _guest_scopes
+        c = await db.courses.find_one({"_id": ObjectId(o["course_id"])}, {"department_id": 1, "level": 1, "semester_id": 1, "shared_links": 1})
+        keys = [freeze_key(c.get("department_id"), c.get("level"), str(c.get("semester_id") or ""))] + [freeze_key(d, int(lv), str(c.get("semester_id") or "")) for d, lv in _guest_scopes(c)]
     else:
         cids = [ObjectId(e["course_id"]) async for e in db.enrollments.find({"student_id": o["student_id"]}, {"course_id": 1}) if ObjectId.is_valid(e.get("course_id") or "")]
         keys = list({freeze_key(c.get("department_id"), c.get("level"), str(c.get("semester_id") or ""))
@@ -55,7 +56,8 @@ async def list_overrides(department_id: str, level: int, semester_id: str, curre
     _view(current_user)
     db = get_db()
     await _guard_dep(db, current_user, department_id)
-    courses = {str(c["_id"]): c.get("name", "") async for c in db.courses.find({"department_id": department_id, "level": level, "semester_id": semester_id}, {"name": 1})}
+    from .results_center import scope_courses
+    courses = {str(c["_id"]): c.get("name", "") for c in await scope_courses(db, department_id, level, semester_id)}
     sids = list({e["student_id"] async for e in db.enrollments.find({"course_id": {"$in": list(courses)}}, {"student_id": 1}) if e.get("student_id")})
     q = {"active": True, "semester_id": semester_id, "$or": [{"scope": "level", "department_id": department_id, "level": level},
                                                               {"scope": "course", "course_id": {"$in": list(courses)}}, {"scope": "student", "student_id": {"$in": sids}}]}
@@ -93,7 +95,7 @@ async def create_override(data: dict = Body(...), current_user: dict = Depends(g
         o.update(department_id=dep, level=level)
         match = {"scope": "level", "department_id": dep, "level": level}
     elif scope == "course":
-        cid = str(data.get("course_id") or "")
+        cid = str(data.get("course_id") or "").split("~")[0]  # المقرر المشترك: الاستثناء على المقرر نفسه بكل مواقعه
         c = await db.courses.find_one({"_id": ObjectId(cid)}, {"department_id": 1, "level": 1, "semester_id": 1}) if ObjectId.is_valid(cid) else None
         if not c or str(c.get("semester_id") or "") != sem:
             raise HTTPException(status_code=400, detail="اختر مقرراً من هذا الفصل")

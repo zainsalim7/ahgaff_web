@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, Body, Depends, HTTPException
 
 from .deps import get_current_user, get_db, has_permission, log_activity
-from .results_center import _collect, _need, _view
+from .results_center import _collect, _need, _view, rid
 from services import rc_engine as E
 
 router = APIRouter()
@@ -181,8 +181,8 @@ async def apply_grace(data: dict = Body(...), current_user: dict = Depends(get_c
     items = []
     for x in sim:
         for it in x["items"]:
-            await db.rc_marks.update_one({"course_id": it["course_id"], "student_db_id": x["student_db_id"]},
-                                         {"$inc": {f"grace.{it['field']}": it["amount"]}, "$setOnInsert": {"course_id": it["course_id"], "student_db_id": x["student_db_id"]}}, upsert=True)
+            await db.rc_marks.update_one({"course_id": rid(it["course_id"]), "student_db_id": x["student_db_id"]},
+                                         {"$inc": {f"grace.{it['field']}": it["amount"]}, "$setOnInsert": {"course_id": rid(it["course_id"]), "student_db_id": x["student_db_id"]}}, upsert=True)
             items.append({"course_id": it["course_id"], "course_name": it["name"], "student_db_id": x["student_db_id"], "student_name": x["name"],
                           "field": it["field"], "amount": it["amount"], "before": x["before"], "after": x["after"]})
     await db.rc_grace.insert_one({"_id": bid, "department_id": dep, "level": level, "semester_id": sem, "items": items, "note": (data.get("note") or "").strip(),
@@ -214,7 +214,7 @@ async def undo_grace(batch_id: str, current_user: dict = Depends(get_current_use
     if await _locked(db, b["department_id"], b["level"], b["semester_id"]):
         raise HTTPException(status_code=400, detail="كشوف المستوى مقفلة نهائياً — فك الإقفال أولاً")
     for it in b["items"]:
-        await db.rc_marks.update_one({"course_id": it["course_id"], "student_db_id": it["student_db_id"]}, {"$inc": {f"grace.{it['field']}": -it["amount"]}})
+        await db.rc_marks.update_one({"course_id": rid(it["course_id"]), "student_db_id": it["student_db_id"]}, {"$inc": {f"grace.{it['field']}": -it["amount"]}})
     await db.rc_grace.update_one({"_id": batch_id}, {"$set": {"undone": True, "undone_at": datetime.now(timezone.utc),
                                                               "undone_by_name": current_user.get("full_name") or current_user.get("username", "")}})
     await log_activity(current_user, "rc_grace_undo", "rc_grace", batch_id, f"م{b['level']}")
