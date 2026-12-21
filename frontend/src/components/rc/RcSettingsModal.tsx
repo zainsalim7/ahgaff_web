@@ -28,16 +28,18 @@ export const RcSettingsModal = ({ facultyId, facultyName, canEdit, onClose, onSa
   { facultyId: string; facultyName: string; canEdit: boolean; onClose: () => void; onSaved: () => void; departments?: Dep[]; levelsCount?: number; initialDep?: string; initialLevel?: string }) => {
   const [dep, setDep] = useState(initialDep && departments.some((d) => d.id === initialDep) ? initialDep : '');
   const [level, setLevel] = useState(dep ? String(initialLevel || '') : '');
+  const [course, setCourse] = useState('');
   const [v, setV] = useState<any>(null); const [keys, setKeys] = useState<string[]>([]);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const scoped = !!dep;
-  const offL = v?.inherited_from === 'تخصيص القسم' ? 'كما في القسم' : 'كما في الكلية';
+  const offL = course ? 'كما في المستوى' : v?.inherited_from === 'تخصيص القسم' ? 'كما في القسم' : 'كما في الكلية';
+  const allowed = (k: string) => !course || (v?.course_keys || []).includes(k);
   const load = useCallback(() => {
     setV(null);
-    api.get('/rc/settings', { params: { faculty_id: facultyId, ...(dep ? { department_id: dep } : {}), ...(dep && level ? { level } : {}) } })
+    api.get('/rc/settings', { params: { faculty_id: facultyId, ...(dep ? { department_id: dep } : {}), ...(dep && level ? { level } : {}), ...(dep && level && course ? { course } : {}) } })
       .then((r) => { setV(norm(r.data)); setKeys(r.data.custom_keys || []); })
       .catch((e) => setMsg({ ok: false, text: e?.response?.data?.detail || 'تعذر الجلب' }));
-  }, [facultyId, dep, level]);
+  }, [facultyId, dep, level, course]);
   useEffect(() => { load(); }, [load]);
   const isOn = (k: string) => !scoped || keys.includes(k);
   const flip = (k: string) => {
@@ -47,7 +49,7 @@ export const RcSettingsModal = ({ facultyId, facultyName, canEdit, onClose, onSa
   const save = async () => {
     setMsg(null);
     try {
-      const r = await api.put('/rc/settings', { ...v, faculty_id: facultyId, ...(scoped ? { department_id: dep, level: level || null, custom_keys: keys } : {}) });
+      const r = await api.put('/rc/settings', { ...v, faculty_id: facultyId, ...(scoped ? { department_id: dep, level: level || null, course: level ? course : '', custom_keys: keys } : {}) });
       setMsg({ ok: true, text: r.data.message }); onSaved(); if (scoped) load();
     } catch (e: any) { setMsg({ ok: false, text: e?.response?.data?.detail || 'فشل الحفظ' }); }
   };
@@ -57,15 +59,20 @@ export const RcSettingsModal = ({ facultyId, facultyName, canEdit, onClose, onSa
     <ModalShell title={`إعدادات لائحة الدرجات · ${facultyName}`} icon="settings-outline" onClose={onClose} testID="rc-settings-modal">
       <View style={{ flexDirection: 'row-reverse', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginBottom: 10, padding: 10, backgroundColor: '#f8fafc', borderRadius: 10 }}>
         <Text style={rc.th}>تُطبَّق على:</Text>
-        <select value={dep} onChange={(e) => { setDep(e.target.value); setLevel(''); setMsg(null); }} style={sel} data-testid="rc-set-scope-dep">
+        <select value={dep} onChange={(e) => { setDep(e.target.value); setLevel(''); setCourse(''); setMsg(null); }} style={sel} data-testid="rc-set-scope-dep">
           <option value="">الكلية كلها (الأساس)</option>
           {departments.map((d) => <option key={d.id} value={d.id}>قسم: {d.name}</option>)}
         </select>
-        {scoped && <select value={level} onChange={(e) => { setLevel(e.target.value); setMsg(null); }} style={sel} data-testid="rc-set-scope-level">
+        {scoped && <select value={level} onChange={(e) => { setLevel(e.target.value); setCourse(''); setMsg(null); }} style={sel} data-testid="rc-set-scope-level">
           <option value="">كل مستويات القسم</option>
           {Array.from({ length: levelsCount || 6 }, (_, i) => <option key={i + 1} value={String(i + 1)}>المستوى {i + 1} فقط</option>)}
         </select>}
+        {scoped && !!level && <select value={course} onChange={(e) => { setCourse(e.target.value); setMsg(null); }} style={sel} data-testid="rc-set-scope-course">
+          <option value="">كل مقررات المستوى</option>
+          {(v?.courses || (course ? [course] : [])).map((n: string) => <option key={n} value={n}>مقرر: {n}</option>)}
+        </select>}
       </View>
+      {!!course && <Text style={{ fontSize: 12, color: '#6d28d9', textAlign: 'right', marginBottom: 6, fontWeight: '700' }} testID="rc-set-course-hint">تخصيص لمقرر «{course}» وحده (بكل شعبه): درجة السعي ونسب النجاح والسقوف فقط. بقية البنود تتبع لائحة المستوى.</Text>}
       {scoped && v && <Text style={{ fontSize: 12, color: '#475569', textAlign: 'right', marginBottom: 8 }} testID="rc-set-scope-hint">
         كل بند يأخذ قيمته من {v.inherited_from} تلقائياً ويتغير بتغيرها. اضغط الزر بجوار البند ليصبح «خاص بهذا النطاق» إن أردت له قيمة مختلفة هنا فقط. الأخص يغلب: المستوى ثم القسم ثم الكلية. يُعاد حساب النتائج فوراً.</Text>}
       <Msg m={msg} testID="rc-settings-msg" />
@@ -77,7 +84,7 @@ export const RcSettingsModal = ({ facultyId, facultyName, canEdit, onClose, onSa
                 <Text style={[rc.td, { fontWeight: '700' }]}>{n.l}</Text>
                 <Text style={{ fontSize: 11.5, color: '#64748b', textAlign: 'right' }}>{n.h}</Text>
               </View>
-              {scoped && canEdit && <Toggle on={keys.includes(n.k)} onPress={() => flip(n.k)} testID={`rc-set-custom-${n.k}`} off={offL} />}
+              {scoped && canEdit && allowed(n.k) && <Toggle on={keys.includes(n.k)} onPress={() => flip(n.k)} testID={`rc-set-custom-${n.k}`} off={offL} />}
               <TextInput style={rc.input} value={String(v[n.k])} editable={canEdit && isOn(n.k)} onChangeText={(x) => setV({ ...v, [n.k]: x })} testID={`rc-set-${n.k}`} />
             </View>
           ))}
@@ -86,7 +93,7 @@ export const RcSettingsModal = ({ facultyId, facultyName, canEdit, onClose, onSa
               <Text style={[rc.td, { fontWeight: '700' }]}>احتساب غير المرصود صفراً في كشف المستوى</Text>
               <Text style={{ fontSize: 11.5, color: '#64748b', textAlign: 'right' }}>الطالب الذي رُصدت له درجة امتحان في مقرر واحد على الأقل: مقرراته الأخرى غير المرصودة تُحسب صفراً بعلامة «ص» وتصدر حالته. الطالب الذي لم تُرصد له أي درجة يبقى «غير مكتمل». وفي كشف الرصد تُفتح له خانة الدور الثاني، وعند رصدها يُسجَّل دوره الأول صفراً. لا يغيّر البيان المعتمد.</Text>
             </View>
-            {scoped && canEdit && <Toggle on={keys.includes('blank_as_zero')} onPress={() => flip('blank_as_zero')} testID="rc-set-custom-blank_as_zero" off={offL} />}
+            {scoped && canEdit && !course && <Toggle on={keys.includes('blank_as_zero')} onPress={() => flip('blank_as_zero')} testID="rc-set-custom-blank_as_zero" off={offL} />}
             <TouchableOpacity disabled={!(canEdit && isOn('blank_as_zero'))} onPress={() => setV({ ...v, blank_as_zero: !v.blank_as_zero })} testID="rc-set-blank_as_zero"
               style={{ paddingHorizontal: 14, paddingVertical: 6, borderRadius: 8, backgroundColor: v.blank_as_zero ? '#2e7d32' : '#e2e8f0' }}>
               <Text style={{ fontWeight: '800', fontSize: 12.5, color: v.blank_as_zero ? '#fff' : '#475569' }}>{v.blank_as_zero ? 'مفعّل' : 'مطفأ'}</Text>
@@ -95,7 +102,7 @@ export const RcSettingsModal = ({ facultyId, facultyName, canEdit, onClose, onSa
           <Text style={[rc.td, { marginVertical: 8, color: '#1565c0', fontWeight: '700' }]} testID="rc-set-final-max">الامتحان النهائي: {100 - Number(v.coursework_max || 0)} · المجموع 100</Text>
           <View style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 8, marginTop: 8, marginBottom: 4 }}>
             <Text style={rc.th}>سلّم التقديرات (الحد الأدنى من 100)</Text>
-            {scoped && canEdit && <Toggle on={keys.includes('grade_scale')} onPress={() => flip('grade_scale')} testID="rc-set-custom-grade_scale" off={offL} />}
+            {scoped && canEdit && !course && <Toggle on={keys.includes('grade_scale')} onPress={() => flip('grade_scale')} testID="rc-set-custom-grade_scale" off={offL} />}
           </View>
           {v.grade_scale.map((g: any, i: number) => (
             <View key={i} style={[rc.tr, { paddingVertical: 4, opacity: isOn('grade_scale') ? 1 : 0.6 }]}>
@@ -108,9 +115,9 @@ export const RcSettingsModal = ({ facultyId, facultyName, canEdit, onClose, onSa
           {!!v.customs?.length && <View style={{ marginTop: 16, borderTopWidth: 1, borderColor: '#eef1f6', paddingTop: 10 }} testID="rc-set-customs">
             <Text style={[rc.th, { marginBottom: 6 }]}>التخصيصات القائمة في الكلية</Text>
             {v.customs.map((c: any) => (
-              <TouchableOpacity key={`${c.department_id}-${c.level ?? '*'}`} onPress={() => { setDep(c.department_id); setLevel(c.level == null ? '' : String(c.level)); }}
+              <TouchableOpacity key={`${c.department_id}-${c.level ?? '*'}-${c.course || ''}`} onPress={() => { setDep(c.department_id); setLevel(c.level == null ? '' : String(c.level)); setCourse(c.course || ''); }}
                 style={[rc.tr, { paddingVertical: 5 }]} testID={`rc-set-custom-row-${c.department_id}-${c.level ?? 'all'}`}>
-                <Text style={[rc.td, { fontWeight: '700' }]}>{c.department_name || depName(c.department_id)} · {c.level == null ? 'كل المستويات' : `المستوى ${c.level}`}</Text>
+                <Text style={[rc.td, { fontWeight: '700' }]}>{c.department_name || depName(c.department_id)} · {c.level == null ? 'كل المستويات' : `المستوى ${c.level}`}{c.course ? ` · مقرر ${c.course}` : ''}</Text>
                 <Text style={{ fontSize: 11.5, color: '#64748b', flex: 1, textAlign: 'right' }}>{c.keys.length} بند مخصّص · {c.updated_by_name}</Text>
               </TouchableOpacity>
             ))}
