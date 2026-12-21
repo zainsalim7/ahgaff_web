@@ -533,7 +533,7 @@ def _allowed(field: str, row: dict, locked: bool) -> Optional[str]:
     if row.get("coursework") is None and not (field == "second_exam" and row["in_second"]):
         return "ارصد سعي الطالب أولاً لتحديد أهليته"
     if field == "first_exam":
-        return None if row["eligible"] else "الطالب غير مؤهل للدور الأول"
+        return None if row["eligible"] else "الطالب غير مؤهل للدور الأول" + (f" — {'، '.join(row['reasons'])}" if row.get("reasons") else "")
     if field == "second_exam":
         return None if row["in_second"] else "الطالب ليس من طلاب الدور الثاني"
     return None if row["in_exc"] else "لا يوجد قرار مجلس بدخول الطالب الدور الاستثنائي (أو لم يرسب في الثاني)"
