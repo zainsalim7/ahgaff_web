@@ -301,7 +301,8 @@ export default function AddCourseScreen() {
 
     setSaving(true);
     try {
-      const _ch = parseInt(formData.credit_hours) || 3;
+      const _chp = parseInt(formData.credit_hours);
+      const _ch = Number.isNaN(_chp) ? 3 : _chp;  // الصفر مسموح (مقرر بلا ساعات معتمدة)
       const _ph = parseInt(formData.practical_hours) || 0;
       if (_ph > _ch) {
         if (Platform.OS === 'web') window.alert('الساعات العملية لا يمكن أن تتجاوز الساعات المعتمدة');
@@ -553,7 +554,7 @@ export default function AddCourseScreen() {
       teacher_id: course.teacher_id || '',
       level: String(course.level),
       section: course.section || '',
-      credit_hours: String(course.credit_hours || 3),
+      credit_hours: String((course as any).credit_hours ?? 3),
       practical_hours: String((course as any).practical_hours || 0),
       excluded_from_load: !!(course as any).excluded_from_load,
     });

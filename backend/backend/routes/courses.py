@@ -116,7 +116,7 @@ async def create_course(course: CourseCreate, current_user: dict = Depends(get_c
         "code": course.code,
         "department_id": course.department_id,
         "teacher_id": course.teacher_id,
-        "credit_hours": course.credit_hours or 3,
+        "credit_hours": 3 if course.credit_hours is None else course.credit_hours,
         "description": course.description,
         "is_active": True,
         "created_at": datetime.utcnow()

@@ -947,7 +947,8 @@ async def _collect(db, user: dict, department_id: str, level: int, semester_id: 
     sheets = []
     for c in courses:
         d = await _build(db, c)
-        d["credits"] = c.get("credit_hours") or credits.get(c.get("curriculum_course_id") or "") or ""
+        _ch = c.get("credit_hours")  # الصفر قيمة صريحة (مقرر بلا ساعات)
+        d["credits"] = _ch if _ch is not None else (credits.get(c.get("curriculum_course_id") or "") or "")
         sheets.append(d)
     return courses, sheets
 
