@@ -43,9 +43,13 @@ async def _students(db, user, dep: str, level: int, sem: str) -> tuple:
     """طلاب القسم/المستوى (بلا الضيوف) ← لكل طالب مقرراته: الحالة · ما ينقصه · سياق إعادة الحساب"""
     _, sheets = await _collect(db, user, dep, level, sem)
     per: dict = {}
-    for s in sheets:
+    from .results_center import dup_skips
+    skips = dup_skips(sheets)
+    for i, s in enumerate(sheets):
         cfg = s["settings"]
         for r in s["rows"]:
+            if (i, r["student_db_id"]) in skips:
+                continue
             if str(r.get("st_level") or "") != str(level) or (r.get("st_department_id") and r["st_department_id"] != dep):
                 continue
             p = per.setdefault(r["student_db_id"], {"student_db_id": r["student_db_id"], "name": r["name"], "reg_no": r["reg_no"], "courses": []})

@@ -1175,6 +1175,23 @@ def _llabel(cells: list):
     return None
 
 
+def dup_skips(sheets: list) -> set:
+    """تسجيل مزدوج في شعبتين لمقرر واحد: تُهمل الخانة الفارغة وتبقى المرصودة (إن رُصدت الشعبتان بقيتا) → {(رقم الكشف، الطالب)}"""
+    from .rc_level_entry import _norm
+    seen: dict = {}
+    for i, s in enumerate(sheets):
+        for r in s["rows"]:
+            seen.setdefault((_norm(s["course"]["name"]), r["student_db_id"]), []).append((i, r))
+    skip = set()
+    for (_, sid), lst in seen.items():
+        if len(lst) < 2:
+            continue
+        full = [i for i, r in lst if any(r.get(k) is not None for k in E.FIELDS)]
+        keep = full or [next((i for i, r in lst if r.get("section") and r.get("section") == r.get("course_section")), lst[0][0])]
+        skip |= {(i, sid) for i, _ in lst if i not in keep}
+    return skip
+
+
 async def _level_sheet(db, user: dict, department_id: str, level: int, semester_id: str, rnd: str = "first", all_students: bool = False) -> dict:
     if rnd not in LEVEL_ROUNDS:
         raise HTTPException(status_code=400, detail="دور غير معروف")
@@ -1195,12 +1212,15 @@ async def _level_sheet(db, user: dict, department_id: str, level: int, semester_
             m = marked.setdefault(r["student_db_id"], {})
             for k in E.FIELDS:
                 m[k] = m.get(k) or r.get(k) is not None
+    skips = dup_skips(sheets)
     for i, s in enumerate(sheets):
         try:
             u = float(s["credits"] or 0)
         except (TypeError, ValueError):
             u = 0.0
         for r in s["rows"]:
+            if (i, r["student_db_id"]) in skips:
+                continue
             if str(r.get("st_level") or "") != str(level) or (r.get("st_department_id") and r["st_department_id"] != department_id):
                 o = others.setdefault(r["student_db_id"], {"name": r["name"], "reg_no": r["reg_no"], "level": r.get("st_level"), "courses": []})
                 o["courses"].append(s["course"]["name"])

@@ -58,9 +58,13 @@ async def _grid(db, user: dict, department_id: str, level: int, semester_id: str
         g["stages"] = {k: g["stages"][k] and s["sheet"]["stages"][k] for k in g["stages"]}
     students: dict = {}
     marked = frozenset(r["student_db_id"] for s in sheets for r in s["rows"] if r.get("first_exam") is not None)
-    for s in sheets:
+    from .results_center import dup_skips
+    skips = dup_skips(sheets)
+    for i, s in enumerate(sheets):
         k = _norm(s["course"]["name"])
         for r in s["rows"]:
+            if (i, r["student_db_id"]) in skips:
+                continue
             guest = r.get("st_department_id") != department_id or str(r.get("st_level") or "") != str(level)
             st = students.setdefault(r["student_db_id"], {"student_db_id": r["student_db_id"], "name": r["name"], "reg_no": r["reg_no"], "section": r["section"] or "",
                                                           "guest": guest, "home_dep_id": r.get("st_department_id") or "", "home_level": r.get("st_level"), "cells": {}})
