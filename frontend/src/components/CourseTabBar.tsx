@@ -158,7 +158,7 @@ export function CourseTabBar({ courseId, course, activeTab, onCourseUpdated, can
         </View>
         {canManage && !hideEditDelete && (
           <View style={s.headerActions}>
-            <TouchableOpacity style={[s.headerBtn, s.btnEdit]} onPress={() => setShowEdit(true)} testID="edit-course-btn">
+            <TouchableOpacity style={[s.headerBtn, s.btnEdit]} onPress={() => router.push(`/(tabs)/courses?edit=${courseId}` as any)} testID="edit-course-btn">
               <Ionicons name="pencil-outline" size={15} color="#fff" />
               <Text style={s.headerBtnText}>تعديل</Text>
             </TouchableOpacity>

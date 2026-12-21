@@ -17,7 +17,7 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Picker } from '@react-native-picker/picker';
 import api, { departmentsAPI, coursesAPI, teachersAPI, settingsAPI } from '../../src/services/api';
@@ -559,6 +559,17 @@ export default function AddCourseScreen() {
     });
     setShowForm(true);
   };
+
+  // فتح نموذج التعديل الموحّد من داخل المقرر (?edit=id) ثم العودة إليه بعد الإغلاق
+  const { edit: editParam } = useLocalSearchParams<{ edit?: string }>();
+  const fromCourseRef = useRef('');
+  useEffect(() => {
+    if (!editParam) return;
+    coursesAPI.getById(String(editParam)).then((r) => { fromCourseRef.current = String(editParam); handleEdit(r.data); }).catch(() => {});
+  }, [editParam]);  // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!showForm && fromCourseRef.current) { const id = fromCourseRef.current; fromCourseRef.current = ''; router.replace(`/course-lectures?courseId=${id}` as any); }
+  }, [showForm]);  // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleDelete = async (courseId: string, courseName: string) => {
     setDeleteTarget({ id: courseId, name: courseName });
