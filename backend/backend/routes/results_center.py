@@ -1274,14 +1274,28 @@ def merge_sections(d: dict) -> dict:
     """للعرض والتصدير: شُعب المقرر الواحد (نفس الاسم والساعات) تُدمج في عمود واحد — الطالب في شعبة واحدة فخانته واحدة.
     لا تُدمج المجموعة إن وُجد طالب له خانتان فعليتان فيها (تسجيل مزدوج) حتى لا تختفي درجة."""
     from .rc_level_entry import _norm
-    groups: dict = {}
+    def clash(ix):
+        return len(ix) > 1 and any(sum(1 for i in ix if r["cells"][i]) > 1 for r in d["rows"])
+
+    def filled(i):
+        return sum(1 for r in d["rows"] if r["cells"][i])
+
+    byname: dict = {}
     for i, c in enumerate(d["courses"]):
-        groups.setdefault((_norm(c["name"]), str(c.get("credits"))), []).append(i)
+        byname.setdefault(_norm(c["name"]), []).append(i)
     cols = []
-    for ix in groups.values():
-        clash = len(ix) > 1 and any(sum(1 for i in ix if r["cells"][i]) > 1 for r in d["rows"])
-        cols += [[i] for i in ix] if clash else [ix]
-    cols.sort(key=lambda ix: ix[0])
+    for ix in byname.values():
+        sub: dict = {}
+        for i in ix:
+            sub.setdefault(str(d["courses"][i].get("credits")), []).append(i)
+        live = [k for k, jx in sub.items() if any(filled(i) for i in jx)]
+        if len(live) <= 1 and not clash(ix):  # شعبة بساعات مختلفة لا طلاب لها في هذا الكشف (شعبة قسم آخر/مقرر مشترك) لا تفتح عموداً فارغاً
+            cols.append(ix)
+            continue
+        for jx in sub.values():
+            cols += [[i] for i in jx] if clash(jx) else [jx]
+    cols = [sorted(ix, key=lambda i: (-filled(i), i)) for ix in cols]  # رأس العمود من الشعبة الأكثر طلاباً
+    cols.sort(key=lambda ix: min(ix))
     if len(cols) == len(d["courses"]):
         return d
     courses = [{**d["courses"][ix[0]], "ids": [d["courses"][i]["id"] for i in ix], "sections": len(ix)} for ix in cols]

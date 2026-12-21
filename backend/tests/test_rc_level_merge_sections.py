@@ -38,3 +38,12 @@ def test_different_credits_or_no_sections_untouched():
     b["courses"][1]["credits"] = 2
     b["courses"][3]["credits"] = 4
     assert merge_sections(b) is b
+
+
+def test_empty_section_with_other_credits_is_absorbed():
+    b = base()
+    b["courses"][1]["credits"] = 2
+    for r in b["rows"]:
+        r["cells"][1] = None
+    m = merge_sections(b)
+    assert [(c["id"], c["credits"]) for c in m["courses"]] == [("a1", 3), ("b1", 2)] and sorted(m["courses"][0]["ids"]) == ["a1", "a2", "a3"]
