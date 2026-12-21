@@ -403,7 +403,9 @@ async def entry_import(file: UploadFile = File(...), department_id: str = Form(.
                     n = E.compute({**{k: cell[k] for k in ORDER}, "coursework": val}, groups[key]["_cfg"], sim["att"], sim["dec"])
                     if (bool(n["eligible"]), bool(n["in_second"]), bool(n["in_exc"])) != (cell["in"]["first"], cell["in"]["second"], cell["in"]["exc"]):
                         block = "تعديل السعي يغيّر أهلية الطالب وقد رُصدت له درجة دور — احذف درجة الدور أولاً"
-                if block:
+                if block and val == 0 and f != "coursework" and cell[f] is None and not cell["hard"][f]:
+                    stats["skipped"] += 1  # صفر لطالب لا يدخل هذا الدور = خانة فارغة
+                elif block:
                     stats["rejected"] += 1
                     problems.append({"reg_no": reg, "name": st["name"], "course": groups[key]["name"], "field": E.FIELDS[f], "reason": block})
                 else:
