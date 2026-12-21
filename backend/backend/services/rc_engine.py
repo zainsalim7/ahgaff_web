@@ -49,6 +49,11 @@ def fmt(v) -> Optional[str]:
     return str(int(v)) if float(v).is_integer() else f"{v:.2f}".rstrip("0").rstrip(".")
 
 
+def no_cw(m: dict, cfg: dict) -> dict:
+    """مقرر بلا سعي (درجة السعي 0 والامتحان من 100): السعي صفر حكماً فلا يُنتظر رصده"""
+    return {**m, "coursework": 0} if cfg.get("coursework_max") == 0 and m.get("coursework") is None else m
+
+
 def compute(m: dict, cfg: dict, att: dict, decs: dict) -> dict:
     """m: درجات الطالب · att: ملف الغياب من absence_engine · decs: {second_uncapped, exceptional}"""
     pm, cwm = cfg["pass_mark"], cfg["coursework_max"]

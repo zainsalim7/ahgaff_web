@@ -111,8 +111,8 @@ def _validate(data: dict, base: dict) -> dict:
     except (KeyError, TypeError, ValueError):
         raise HTTPException(status_code=400, detail="أكمل كل الحقول بأرقام صحيحة")
     cfg = {k: int(v) if v.is_integer() else v for k, v in cfg.items()}
-    if not (0 < cfg["coursework_max"] < 100) or not (0 < cfg["coursework_pass_pct"] <= 100) or not (0 < cfg["pass_mark"] <= 100) or not (0 < cfg["exam_pass_pct"] <= 100):
-        raise HTTPException(status_code=400, detail="قيم غير صحيحة: درجة السعي بين 1 و99، والنسب بين 1 و100")
+    if not (0 <= cfg["coursework_max"] < 100) or not (0 < cfg["coursework_pass_pct"] <= 100) or not (0 < cfg["pass_mark"] <= 100) or not (0 < cfg["exam_pass_pct"] <= 100):
+        raise HTTPException(status_code=400, detail="قيم غير صحيحة: درجة السعي بين 0 و99، والنسب بين 1 و100")
     if not (0 < cfg["second_cap"] <= 100) or not (0 < cfg["exceptional_cap"] <= 100):
         raise HTTPException(status_code=400, detail="السقف بين 1 و100")
     if not (0 < cfg["r1_repeat_pct"] < cfg["r1_dismiss_pct"] <= 100):
@@ -404,7 +404,7 @@ async def student_lookup(q: str = "", student_db_id: str = "", semester_id: str 
         cid = str(c["_id"])
         cfg = await _course_settings(db, c)
         att = (await course_profiles(db, c, [student_db_id])).get(student_db_id) or {}
-        m = await db.rc_marks.find_one({"course_id": cid, "student_db_id": student_db_id}) or {}
+        m = E.no_cw(await db.rc_marks.find_one({"course_id": cid, "student_db_id": student_db_id}) or {}, cfg)
         r = E.compute(m, cfg, att, (await _decisions(db, cid)).get(student_db_id) or {})
         rows.append({"course_id": vid(c), "name": c.get("name", ""), "code": c.get("code", ""), "level": c.get("level"), "section": c.get("section", ""),
                      **{k: m.get(k) for k in E.FIELDS}, "att_pct": att.get("pct_total"), "att_outcome_ar": att.get("outcome_ar"),
@@ -443,7 +443,7 @@ async def _build(db, course: dict) -> dict:
     decs = await _decisions(db, cid)
     rows = []
     for sid, st in studs.items():
-        m = marks.get(sid) or {}
+        m = E.no_cw(marks.get(sid) or {}, cfg)
         att = profiles.get(sid) or {}
         r = E.compute(m, cfg, att, decs.get(sid) or {})
         rows.append({
