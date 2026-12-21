@@ -561,6 +561,10 @@ export default function AddCourseScreen() {
     setShowForm(true);
   };
 
+  // تلميح بالاسم الكامل عند مرور الماوس (ويب)
+  const tip = (title: string, child: React.ReactElement) => Platform.OS === 'web'
+    ? React.createElement('div', { title, style: { display: 'flex', minWidth: 0, flexShrink: 1 } }, child) : child;
+
   // فتح نموذج التعديل الموحّد من داخل المقرر (?edit=id) ثم العودة إليه بعد الإغلاق
   const { edit: editParam } = useLocalSearchParams<{ edit?: string }>();
   const fromCourseRef = useRef('');
@@ -832,7 +836,7 @@ export default function AddCourseScreen() {
           )}
           <View style={{ flex: 1 }}>
             <View style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 4 }}>
-              <Text style={styles.tName} numberOfLines={1}>{item.name}</Text>
+              {tip(item.name, <Text style={styles.tName} numberOfLines={2}>{item.name}</Text>)}
               {!!item.section && <View style={styles.sectionBadge} testID={`course-section-badge-${item.id}`}><Text style={styles.sectionBadgeText}>شعبة {item.section}</Text></View>}
               {(item as any).source === 'curriculum' && (
                 <View style={{ backgroundColor: '#ede7f6', borderRadius: 4, paddingHorizontal: 4, paddingVertical: 1 }} testID={`course-source-curriculum-${item.id}`}>
@@ -891,6 +895,9 @@ export default function AddCourseScreen() {
         <View style={[styles.cCol3, styles.cellPad]}>
           <Text style={styles.levelChip}>{item.level}</Text>
         </View>
+        <View style={[styles.cColH, styles.cellPad]}>
+          <Text style={styles.tCell} testID={`course-credit-hours-${item.id}`}>{(item as any).credit_hours ?? '—'}</Text>
+        </View>
         <View style={[styles.cCol4, styles.cellPad]}>
           {canEdit ? (
             item.teacher_id ? (
@@ -900,7 +907,7 @@ export default function AddCourseScreen() {
                 testID={`change-teacher-${item.id}`}
               >
                 <Ionicons name="person-circle" size={16} color="#2962ff" />
-                <Text style={styles.teacherChipText} numberOfLines={2}>{teacherName}</Text>
+                {tip(teacherName || '', <Text style={styles.teacherChipText} numberOfLines={2}>{teacherName}</Text>)}
                 <Ionicons name="pencil" size={11} color="#8a95a8" />
               </TouchableOpacity>
             ) : (
@@ -914,7 +921,7 @@ export default function AddCourseScreen() {
               </TouchableOpacity>
             )
           ) : (
-            <Text style={styles.tCell} numberOfLines={2}>{teacherName || '—'}</Text>
+            tip(teacherName || '', <Text style={styles.tCell} numberOfLines={2}>{teacherName || '—'}</Text>)
           )}
           {((item as any).groups || []).length > 0 && (
             <View style={{ flexDirection: 'row-reverse', flexWrap: 'wrap', gap: 4, marginTop: 4 }} testID={`course-groups-${item.id}`}>
@@ -1475,8 +1482,8 @@ export default function AddCourseScreen() {
                   <View style={styles.tableCard}>
                     <View style={styles.tableCardHeader}>
                       <Text style={styles.tableCardTitle}>قائمة المقررات</Text>
-                      {filtered.length !== courses.length && <Text style={styles.tableCardCount} testID="courses-filter-results">
-                        نتائج التصفية: <Text style={styles.tableCardCountAccent}>{filtered.length}</Text> من <Text style={styles.tableCardCountAccent}>{courses.length}</Text> مقرر
+                      {<Text style={styles.tableCardCount} testID="courses-filter-results">
+                        المعروض: <Text style={styles.tableCardCountAccent}>{paged.length}</Text> من <Text style={styles.tableCardCountAccent}>{filtered.length}</Text> مقرر{filtered.length !== courses.length ? ` (الإجمالي ${courses.length})` : ''}
                       </Text>}
                     </View>
 
@@ -1491,6 +1498,7 @@ export default function AddCourseScreen() {
                           <SortableHeader label="المقرر" field="name" currentSort={sortBy} onSort={(v) => { setSortBy(v); setCurrentPage(1); }} containerStyle={[styles.cCol1, styles.cellPad]} />
                           <View style={[styles.cCol2, styles.cellPad]}><Text style={styles.thText}>القسم</Text></View>
                           <SortableHeader label="المستوى" field="level" currentSort={sortBy} onSort={(v) => { setSortBy(v); setCurrentPage(1); }} containerStyle={[styles.cCol3, styles.cellPad]} />
+                          <View style={[styles.cColH, styles.cellPad]}><Text style={styles.thText}>الساعات</Text></View>
                           <View style={[styles.cCol4, styles.cellPad]}><Text style={styles.thText}>المعلم</Text></View>
                           <SortableHeader label="الطلاب" field="students" currentSort={sortBy} onSort={(v) => { setSortBy(v); setCurrentPage(1); }} containerStyle={[styles.cCol5, styles.cellPad]} />
                           <SortableHeader label="المحاضرات" field="lectures" currentSort={sortBy} onSort={(v) => { setSortBy(v); setCurrentPage(1); }} containerStyle={[styles.cCol6, styles.cellPad]} />
@@ -2374,6 +2382,7 @@ const styles = StyleSheet.create({
   cCol1: { flex: 2.5, flexDirection: 'row-reverse', alignItems: 'center', gap: 10 },
   cCol2: { flex: 1.5 },
   cCol3: { flex: 0.7 },
+  cColH: { flex: 0.6 },
   cCol4: { flex: 1.5 },
   cCol5: { flex: 0.8 },
   cCol6: { flex: 0.8 },
