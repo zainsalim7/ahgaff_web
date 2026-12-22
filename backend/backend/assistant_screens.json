@@ -647,6 +647,24 @@
   "roles": []
  },
  {
+  "id": "academic-check",
+  "label": "الفحص الأكاديمي",
+  "path": "/academic-check",
+  "permissions": [
+   "view_schedule",
+   "manage_schedule",
+   "view_lectures",
+   "manage_lectures",
+   "view_teaching_load",
+   "manage_teaching_load",
+   "view_students",
+   "manage_students",
+   "view_courses",
+   "manage_courses"
+  ],
+  "roles": []
+ },
+ {
   "id": "video-production",
   "label": "الإنتاج المرئي",
   "path": "/video-production",

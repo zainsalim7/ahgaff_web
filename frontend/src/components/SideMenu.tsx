@@ -109,6 +109,9 @@ export const MENU_ITEMS: MenuItem[] = [
   { id: 'teaching-load-report', label: 'تقارير العبء', icon: 'analytics', path: '/teaching-load-report', category: 'academic', permissions: [
     PERMISSIONS.MANAGE_TEACHING_LOAD, PERMISSIONS.VIEW_TEACHING_LOAD
   ]},
+  { id: 'academic-check', label: 'الفحص الأكاديمي', icon: 'medkit', path: '/academic-check', category: 'academic', permissions: [
+    'view_schedule', 'manage_schedule', 'view_lectures', 'manage_lectures', 'view_teaching_load', 'manage_teaching_load', 'view_students', 'manage_students', 'view_courses', 'manage_courses'
+  ]},
   { id: 'student-results', label: 'النتائج', icon: 'ribbon', path: '/student-results', category: 'academic', permissions: [
     'view_results', 'manage_results'
   ]},

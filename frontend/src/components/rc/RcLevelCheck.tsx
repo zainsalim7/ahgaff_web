@@ -6,12 +6,12 @@ import api from '../../services/api';
 import { ModalShell } from '../results/resultsUi';
 import { ScrollBox } from '../ScrollBox';
 
-type Finding = { code: string; severity: 'high' | 'medium' | 'info'; severity_ar: string; title: string; why: string; fix: string; nav: string; count: number; items: string[] };
+export type Finding = { code: string; severity: 'high' | 'medium' | 'info'; severity_ar: string; title: string; why: string; fix: string; nav: string; count: number; items: string[] };
 type Res = { courses: number; sections: number; students: number; summary: Record<string, number>; findings: Finding[]; note: string };
 const COL = { high: '#b91c1c', medium: '#b45309', info: '#475569' };
 const ICON: Record<string, any> = { high: 'alert-circle', medium: 'warning', info: 'information-circle' };
 
-const Row = ({ f }: { f: Finding }) => {
+export const FindingRow = ({ f }: { f: Finding }) => {
   const [open, setOpen] = useState(f.severity !== 'info');
   const c = COL[f.severity];
   return (
@@ -53,7 +53,7 @@ export const RcLevelCheck = ({ params, onClose }: { params: any; onClose: () => 
             {d.courses} مقرر · {d.sections} شعبة · {d.students} طالب — أخطاء: {d.summary.high} · للمراجعة: {d.summary.medium} · للعلم: {d.summary.info}
           </Text>
           {!d.findings.length && <Text style={{ textAlign: 'right', color: '#0f766e', fontWeight: '800', marginBottom: 8 }} testID="rc-check-clean">لم يجد الفحص ملاحظات.</Text>}
-          {d.findings.map((f) => <Row key={f.code} f={f} />)}
+          {d.findings.map((f) => <FindingRow key={f.code} f={f} />)}
           <Text style={{ textAlign: 'right', color: '#94a3b8', fontSize: 11.5 }}>{d.note}</Text>
         </ScrollBox>
       )}

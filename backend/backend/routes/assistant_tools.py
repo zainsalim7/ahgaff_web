@@ -294,7 +294,7 @@ async def _dep_id(db, department: str) -> str:
 async def _sem_id(db, semester_id: str) -> str:
     if semester_id:
         return semester_id
-    from .deps import get_active_semester
+    from ._active_semester import get_active_semester
     return (await get_active_semester(db) or {}).get("id", "")
 
 
@@ -319,7 +319,31 @@ async def rc_student_why(db, user: dict, student: str, semester_id: str = "") ->
     return await student_lookup(q="", student_db_id=sid, semester_id=semester_id, current_user=user)
 
 
+async def academic_check(db, user: dict, area: str = "all", department: str = "", faculty_id: str = "", semester_id: str = "") -> dict:
+    from .academic_diagnose import diagnose
+    dep = await _dep_id(db, department) if department else ""
+    res = await diagnose(db, user, area or "all", dep, "" if dep else faculty_id, semester_id)
+    cap = 10 if len(res["areas"]) == 1 else 4
+    for a in res["areas"]:
+        for f in a["findings"]:
+            f["items"] = f["items"][:cap]
+            f.pop("nav", None)
+    return res
+
+
+async def change_impact(db, user: dict, kind: str, target: str, semester_id: str = "") -> dict:
+    from .academic_diagnose import impact
+    return await impact(db, user, kind, target, semester_id)
+
+
+P_DIAG = ("view_schedule", "manage_schedule", "view_lectures", "manage_lectures", "view_teaching_load", "manage_teaching_load", "view_students", "manage_students", "view_courses", "manage_courses")
+
 TOOLS = {
+    "academic_check": {"fn": academic_check, "roles": set(), "perms": P_DIAG, "desc": "فحص آلي بقواعد ثابتة لمشكلات الفصل الحالي، وكل ملاحظة معها السبب (why) والإجراء (fix) والأدلة. المجالات area: schedule (الجدول الأسبوعي: تعارض مدرس/قاعة/شعبة، خانات لا تطابق المقرر أو الإسناد، مقررات غير مدرجة، ساعات لا تطابق الخطة، خانات بلا مدرس، مقرر من فصل آخر) · lectures (الجدول اليومي والمحاضرات: لم تُولَّد، مكررة، مدرسها غير المسند فلا يراها في جدوله، تعارض يومي، لا تطابق الجدول الأسبوعي بعد تعديله، فائتة لم تُحضَّر) · workload (نصاب المدرسين: مقرر بلا مدرس، بلا سجل عبء، عبء على مدرس خطأ أو مكرر، ساعات العبء ≠ الجدول، دون/فوق النصاب) · students (طلاب غير مستمرين مسجّلون، مستمرون بلا مقررات، في مقرر قسم/مستوى/شعبة أخرى، ينقصهم مقررات، تسجيل مزدوج) · structure (مقرر مكرر، ساعات مختلفة بين الشعب، شعبة بلا طلاب أو طلاب بلا مقررات، مجموعات بلا طلاب/مدرس/خانة، مقرر مشترك بلا طلاب أو غير متطابق) · all. استخدمها لأي سؤال «لماذا لا يظهر/مكرر/متعارض/ناقص» أو «ما الناقص لإكمال الجدول». حدّد department (اسم أو معرّف) أو faculty_id لتضييق النطاق.",
+                       "params": {"area": {"type": "string", "enum": ["all", "schedule", "lectures", "workload", "students", "structure"]}, "department": {"type": "string", "description": "اسم القسم أو department_id (اختياري)"},
+                                  "faculty_id": {"type": "string"}, "semester_id": {"type": "string"}}, "required": ["area"]},
+    "change_impact": {"fn": change_impact, "roles": set(), "perms": P_DIAG, "desc": "أثر تعديل مقرر أو مدرس أو طالب قبل تنفيذه: ما يرتبط به (خانات، محاضرات قادمة ومنفَّذة، طلاب، درجات، عبء)، ولكل إجراء محتمل (تغيير المدرس/المستوى/الشعبة/الساعات، حذف، مشاركة، تعطيل مدرس، تغيير حالة طالب أو نقله) ما يحدّثه النظام تلقائياً (auto) وما يبقى على المستخدم إكماله (todo). استخدمها لأسئلة «ماذا يترتب لو غيّرت/حذفت/نقلت…» و«ما الذي ينقص بعد التعديل».",
+                      "params": {"kind": {"type": "string", "enum": ["course", "teacher", "student"]}, "target": {"type": "string", "description": "الاسم أو الرقم/الرمز أو المعرّف"}, "semester_id": {"type": "string"}}, "required": ["kind", "target"]},
     "rc_level_check": {"fn": rc_level_check, "roles": set(), "perms": P_RC, "desc": "فحص سلامة بيانات مستوى في مركز النتائج بقواعد ثابتة: تسجيل مزدوج في شعبتين، ساعات مختلفة بين شعب المقرر، مقررات بلا ساعات، درجات فوق السقف، سعي صفر، غير مؤهلين بسبب السعي، طلاب «إعادة» خارج الكشوف، طلاب من قسم آخر. كل ملاحظة معها السبب (why) والإجراء (fix) والأمثلة. استخدمها عند أي سؤال «لماذا المقرر مكرر/عمودان، لماذا الأعداد غريبة، أين الخطأ في الملخص». خذ department و level و semester_id من معرّفات الصفحة الحالية إن وُجدت.",
                        "params": {"department": {"type": "string", "description": "معرّف القسم department_id أو اسمه"}, "level": {"type": "integer"}, "semester_id": {"type": "string", "description": "اختياري — الافتراضي الفصل الحالي"}}, "required": ["department", "level"]},
     "rc_student_why": {"fn": rc_student_why, "roles": set(), "perms": P_RC, "desc": "وضع طالب في كل مقرراته بمركز النتائج مع سبب كل حالة: السعي والأدوار، نسبة الغياب وقرارها، هل هو مؤهل للدور الأول ولماذا (reasons)، والحدود المطبقة عليه (rule: سقف السعي، أدنى سعي، سقف الامتحان). استخدمها لأسئلة «لماذا الطالب غير مؤهل/راسب/دور ثانٍ/فصل». يقبل رقم القيد أو الاسم أو student_db_id.",
@@ -365,7 +389,7 @@ def tools_for(user: dict) -> List[dict]:
     return out
 
 
-TOOL_LABELS = {"rc_level_check": "يفحص بيانات المستوى في مركز النتائج", "rc_student_why": "يقرأ وضع الطالب في مركز النتائج", "search_courses": "يبحث عن المقرر", "course_absence_stats": "يقرأ إحصائيات غياب المقرر", "search_students": "يبحث عن الطالب", "student_absence_summary": "يقرأ نسب غياب الطالب",
+TOOL_LABELS = {"academic_check": "يفحص بيانات الجدول والمحاضرات والنصاب والطلاب", "change_impact": "يحسب أثر التغيير", "rc_level_check": "يفحص بيانات المستوى في مركز النتائج", "rc_student_why": "يقرأ وضع الطالب في مركز النتائج", "search_courses": "يبحث عن المقرر", "course_absence_stats": "يقرأ إحصائيات غياب المقرر", "search_students": "يبحث عن الطالب", "student_absence_summary": "يقرأ نسب غياب الطالب",
                "my_absence_summary": "يقرأ نسب غيابك", "my_leaves": "يقرأ رصيد إجازاتك", "my_courses_today": "يقرأ محاضرات اليوم", "pending_student_excuses": "يعدّ الأعذار المعلّقة",
                "student_overview": "يقرأ بيان الطالب", "search_teachers": "يبحث عن المدرس", "teacher_overview": "يقرأ بيان المدرس", "find_lectures": "يبحث عن المحاضرات"}
 

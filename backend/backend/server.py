@@ -271,6 +271,7 @@ from routes.rc_overrides import router as rc_overrides_router
 from routes.rc_summaries import router as rc_summaries_router
 from routes.rc_level_extras import router as rc_level_extras_router
 from routes.rc_diagnose import router as rc_diagnose_router
+from routes.academic_diagnose import router as academic_diagnose_router
 from routes.hr_letters import router as hr_letters_router, public_router as hr_letters_public_router
 from routes.hr_profile_requests import router as hr_profile_requests_router
 from routes.hr_locations import router as hr_locations_router
@@ -20116,6 +20117,7 @@ app.include_router(rc_overrides_router, prefix="/api")
 app.include_router(rc_summaries_router, prefix="/api")
 app.include_router(rc_level_extras_router, prefix="/api")
 app.include_router(rc_diagnose_router, prefix="/api")
+app.include_router(academic_diagnose_router, prefix="/api")
 app.include_router(absence_excuses_router, prefix="/api")
 from routes.lecture_swaps import router as lecture_swaps_router  # noqa: E402
 app.include_router(lecture_swaps_router, prefix="/api")
