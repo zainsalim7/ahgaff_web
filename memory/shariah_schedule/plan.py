@@ -16,6 +16,9 @@ problems = []; tmap = {}
 def teacher(name):
     name = name.split(' / ')[0].strip()
     if name in tmap: return tmap[name]
+    OV = {'د/ عبدالله بن حامد باعلوي': 'د/ عبدالله بن حامد', 'د/ عمر بن حامد باعلوي': 'د. عمر حامد محمد باعلوي'}
+    if name in OV:
+        tmap[name] = [x for x in P['teachers'] if x['full_name'].strip() == OV[name]]; return tmap[name]
     k = tn(name)
     if k in T: c = T[k]
     else:

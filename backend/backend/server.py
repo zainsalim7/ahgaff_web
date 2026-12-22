@@ -20986,14 +20986,22 @@ async def _ensure_weekly_schedule_unique_indexes(db, dedupe: bool = False):
         from routes.results_center import migrate_absence_limits, migrate_repeat_dismiss_limits
         await migrate_absence_limits(db)
         await migrate_repeat_dismiss_limits(db)
+        # 🗓️ الجدول تابع للفصل: الفهارس الفريدة تشمل semester_id حتى لا يمنع جدول فصل سابق بناء جدول الفصل الحالي
+        try:
+            _wi = await db.weekly_schedule.index_information()
+            for _n in ("uniq_teacher_day_slot", "uniq_room_day_slot", "uniq_section_day_slot", "uniq_section_day_slot_group"):
+                if _n in _wi and not any(k[0] == "semester_id" for k in _wi[_n].get("key", [])):
+                    await db.weekly_schedule.drop_index(_n)
+        except Exception as _e:
+            logging.warning(f"[weekly_schedule index] semester migration failed: {_e}")
         await db.weekly_schedule.create_index(
-            [("teacher_id", 1), ("day", 1), ("slot_number", 1), ("merge_key", 1)],
+            [("semester_id", 1), ("teacher_id", 1), ("day", 1), ("slot_number", 1), ("merge_key", 1)],
             unique=True,
             partialFilterExpression={"teacher_id": {"$exists": True, "$type": "string"}},
             name="uniq_teacher_day_slot",
         )
         await db.weekly_schedule.create_index(
-            [("room_id", 1), ("day", 1), ("slot_number", 1), ("merge_key", 1)],
+            [("semester_id", 1), ("room_id", 1), ("day", 1), ("slot_number", 1), ("merge_key", 1)],
             unique=True,
             partialFilterExpression={"room_id": {"$exists": True, "$type": "string"}},
             name="uniq_room_day_slot",
@@ -21003,19 +21011,19 @@ async def _ensure_weekly_schedule_unique_indexes(db, dedupe: bool = False):
         try:
             _ws_idx = await db.weekly_schedule.index_information()
             _ws_old = _ws_idx.get("uniq_section_day_slot")
-            if _ws_old and [k for k, _ in _ws_old.get("key", [])] != ["department_id", "level", "section", "day", "slot_number"]:
+            if _ws_old and [k for k, _ in _ws_old.get("key", [])] != ["semester_id", "department_id", "level", "section", "day", "slot_number"]:
                 await db.weekly_schedule.drop_index("uniq_section_day_slot")
         except Exception as _e:
             logging.warning(f"[weekly_schedule index] drop old failed: {_e}")
         await db.weekly_schedule.update_many({"$or": [{"group": {"$exists": False}}, {"group": ""}]}, {"$set": {"group": None}})
         await db.weekly_schedule.create_index(
-            [("department_id", 1), ("level", 1), ("section", 1), ("day", 1), ("slot_number", 1)],
+            [("semester_id", 1), ("department_id", 1), ("level", 1), ("section", 1), ("day", 1), ("slot_number", 1)],
             unique=True,
             partialFilterExpression={"department_id": {"$exists": True, "$type": "string"}, "group": {"$type": "null"}},
             name="uniq_section_day_slot",
         )
         await db.weekly_schedule.create_index(
-            [("department_id", 1), ("level", 1), ("section", 1), ("day", 1), ("slot_number", 1), ("course_id", 1), ("group", 1)],
+            [("semester_id", 1), ("department_id", 1), ("level", 1), ("section", 1), ("day", 1), ("slot_number", 1), ("course_id", 1), ("group", 1)],
             unique=True,
             partialFilterExpression={"department_id": {"$exists": True, "$type": "string"}, "group": {"$type": "string"}},
             name="uniq_section_day_slot_group",
