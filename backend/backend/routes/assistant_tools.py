@@ -279,7 +279,51 @@ def _lec(x: dict) -> dict:
 
 P_STU, P_TCH, P_CRS = ("view_students", "manage_students"), ("view_teachers", "manage_teachers"), ("view_courses", "manage_courses", "view_lectures", "manage_lectures")
 
+P_RC = ("rc_view", "rc_approve", "rc_manage_settings", "rc_enter_coursework", "rc_enter_exams")
+
+
+async def _dep_id(db, department: str) -> str:
+    if _oid(department):
+        return department
+    d = await db.departments.find_one({"name": _rx(department)}, {"_id": 1}) if department else None
+    if not d:
+        raise ValueError("لم أجد القسم — اذكر اسمه كما في النظام أو افتح صفحة المستوى في مركز النتائج")
+    return str(d["_id"])
+
+
+async def _sem_id(db, semester_id: str) -> str:
+    if semester_id:
+        return semester_id
+    from .deps import get_active_semester
+    return (await get_active_semester(db) or {}).get("id", "")
+
+
+async def rc_level_check(db, user: dict, department: str = "", level: int = 0, semester_id: str = "") -> dict:
+    from .rc_diagnose import level_check
+    if not level:
+        raise ValueError("حدّد المستوى")
+    res = await level_check(db, user, await _dep_id(db, department), int(level), await _sem_id(db, semester_id))
+    for f in res["findings"]:
+        f["items"] = f["items"][:12]
+    return res
+
+
+async def rc_student_why(db, user: dict, student: str, semester_id: str = "") -> dict:
+    from .results_center import student_lookup
+    sid = student
+    if not _oid(student):
+        m = (await student_lookup(q=student, student_db_id="", semester_id="", current_user=user))["matches"]
+        if len(m) != 1:
+            return {"matches": m, "note": "حدّد طالباً واحداً من النتائج ثم أعد الاستعلام بمعرّفه" if m else "لا يوجد طالب بهذا الاسم أو الرقم ضمن نطاقك"}
+        sid = m[0]["id"]
+    return await student_lookup(q="", student_db_id=sid, semester_id=semester_id, current_user=user)
+
+
 TOOLS = {
+    "rc_level_check": {"fn": rc_level_check, "roles": set(), "perms": P_RC, "desc": "فحص سلامة بيانات مستوى في مركز النتائج بقواعد ثابتة: تسجيل مزدوج في شعبتين، ساعات مختلفة بين شعب المقرر، مقررات بلا ساعات، درجات فوق السقف، سعي صفر، غير مؤهلين بسبب السعي، طلاب «إعادة» خارج الكشوف، طلاب من قسم آخر. كل ملاحظة معها السبب (why) والإجراء (fix) والأمثلة. استخدمها عند أي سؤال «لماذا المقرر مكرر/عمودان، لماذا الأعداد غريبة، أين الخطأ في الملخص». خذ department و level و semester_id من معرّفات الصفحة الحالية إن وُجدت.",
+                       "params": {"department": {"type": "string", "description": "معرّف القسم department_id أو اسمه"}, "level": {"type": "integer"}, "semester_id": {"type": "string", "description": "اختياري — الافتراضي الفصل الحالي"}}, "required": ["department", "level"]},
+    "rc_student_why": {"fn": rc_student_why, "roles": set(), "perms": P_RC, "desc": "وضع طالب في كل مقرراته بمركز النتائج مع سبب كل حالة: السعي والأدوار، نسبة الغياب وقرارها، هل هو مؤهل للدور الأول ولماذا (reasons)، والحدود المطبقة عليه (rule: سقف السعي، أدنى سعي، سقف الامتحان). استخدمها لأسئلة «لماذا الطالب غير مؤهل/راسب/دور ثانٍ/فصل». يقبل رقم القيد أو الاسم أو student_db_id.",
+                       "params": {"student": {"type": "string"}, "semester_id": {"type": "string", "description": "اختياري — الافتراضي الفصل الحالي"}}, "required": ["student"]},
     "search_courses": {"fn": search_courses, "roles": STAFF_ACADEMIC, "perms": P_CRS, "desc": "البحث عن مقرر بالاسم أو الرمز أو اسم الأستاذ ضمن نطاق صلاحيات المستخدم (يعيد course_id والمجموعات).",
                        "params": {"query": {"type": "string", "description": "جزء من اسم المقرر أو رمزه أو اسم الأستاذ (قد يكون فارغاً لعرض أول المقررات)"}}},
     "course_absence_stats": {"fn": course_absence_stats, "roles": STAFF_ACADEMIC, "perms": P_CRS, "desc": "إحصائيات غياب مقرر وفق اللائحة: عدد المحاضرات المنفذة، توزيع الطلاب حسب الحالة، والطلاب المعرّضون للإنذار/الحرمان. استخدم search_courses أولاً للحصول على course_id.",
@@ -321,7 +365,7 @@ def tools_for(user: dict) -> List[dict]:
     return out
 
 
-TOOL_LABELS = {"search_courses": "يبحث عن المقرر", "course_absence_stats": "يقرأ إحصائيات غياب المقرر", "search_students": "يبحث عن الطالب", "student_absence_summary": "يقرأ نسب غياب الطالب",
+TOOL_LABELS = {"rc_level_check": "يفحص بيانات المستوى في مركز النتائج", "rc_student_why": "يقرأ وضع الطالب في مركز النتائج", "search_courses": "يبحث عن المقرر", "course_absence_stats": "يقرأ إحصائيات غياب المقرر", "search_students": "يبحث عن الطالب", "student_absence_summary": "يقرأ نسب غياب الطالب",
                "my_absence_summary": "يقرأ نسب غيابك", "my_leaves": "يقرأ رصيد إجازاتك", "my_courses_today": "يقرأ محاضرات اليوم", "pending_student_excuses": "يعدّ الأعذار المعلّقة",
                "student_overview": "يقرأ بيان الطالب", "search_teachers": "يبحث عن المدرس", "teacher_overview": "يقرأ بيان المدرس", "find_lectures": "يبحث عن المحاضرات"}
 

@@ -48,7 +48,7 @@ export const AssistantWidget: React.FC = () => {
     try {
       const token = await AsyncStorage.getItem('token');
       const base = `${API_URL}/api`;
-      const body = JSON.stringify({ session_id: sessionId, message: text, current_route: pathname, stream: Platform.OS === 'web' });
+      const body = JSON.stringify({ session_id: sessionId, message: text, current_route: pathname, current_query: Platform.OS === 'web' && typeof window !== 'undefined' ? window.location.search.slice(1) : '', stream: Platform.OS === 'web' });
       if (Platform.OS !== 'web') {
         const r = await api.post('/assistant/chat', { session_id: sessionId, message: text, current_route: pathname, stream: false });
         patch(() => r.data.reply, true);

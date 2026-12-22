@@ -7,6 +7,7 @@ import { Btn, Msg, Badge, rc, resultColor } from './rcUi';
 import { RcPriorImport, RcExcludedCourses } from './RcLevelExtras';
 import { ScrollBox } from '../ScrollBox';
 import { RcApprovalBar } from './RcWorkflow';
+import { RcLevelCheck } from './RcLevelCheck';
 
 type F = 'coursework' | 'first_exam' | 'second_exam' | 'exceptional_exam';
 const FIELDS: F[] = ['coursework', 'first_exam', 'second_exam', 'exceptional_exam'];
@@ -184,7 +185,7 @@ export const RcEntrySheet = ({ departmentId, departmentName, level, semesterId, 
   }, [departmentId, level, semesterId]);
   useEffect(() => { load(); }, [load]);
   useEffect(() => { api.get('/rc/entry-sheet/r1', { params }).then((x) => setR1(x.data)).catch(() => {}); }, [departmentId, level, semesterId, tick]); // eslint-disable-line react-hooks/exhaustive-deps
-  const [priors, setPriors] = useState<any[]>([]); const [pimp, setPimp] = useState(false); const [excl, setExcl] = useState(false);
+  const [priors, setPriors] = useState<any[]>([]); const [pimp, setPimp] = useState(false); const [excl, setExcl] = useState(false); const [chk, setChk] = useState(false);
   const loadPriors = useCallback(() => api.get('/rc/prior-results', { params }).then((x) => setPriors(x.data.items)).catch(() => {}), [departmentId, level, semesterId]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { loadPriors(); }, [loadPriors]);
   const priorDone = () => { loadPriors(); setTick((x) => x + 1); };
@@ -239,6 +240,7 @@ export const RcEntrySheet = ({ departmentId, departmentName, level, semesterId, 
         {(perms.cw || perms.exams) && <Btn icon="cloud-upload-outline" label="استيراد من Excel" color="#0f766e" onPress={() => setImp(true)} testID="rc-es-import-open-btn" />}
         <Btn icon="download-outline" label="تصدير Excel" color="#475569" outline onPress={exportX} testID="rc-es-export-btn" />
         {(perms.cw || perms.exams) && <Btn icon="trash-outline" label="مسح الكل" color="#b91c1c" outline onPress={() => setWipe(true)} testID="rc-es-wipe-open-btn" />}
+        <Btn icon="medkit-outline" label="فحص المستوى" color="#6d28d9" outline onPress={() => setChk(true)} testID="rc-es-check-open-btn" />
         {canPrior && <Btn icon="remove-circle-outline" label="المقررات المستثناة" color="#b91c1c" outline onPress={() => setExcl(true)} testID="rc-es-excl-open-btn" />}
         {canPrior && <Btn icon="time-outline" label="النتائج السابقة" color="#0f766e" outline onPress={() => setPimp(true)} testID="rc-prior-open-btn" />}
       </View>
@@ -339,6 +341,7 @@ export const RcEntrySheet = ({ departmentId, departmentName, level, semesterId, 
           </ScrollBox>
         </View>
       )}
+      {chk && <RcLevelCheck params={params} onClose={() => setChk(false)} />}
       {excl && <RcExcludedCourses params={params} onClose={() => setExcl(false)} onDone={() => { load(); setTick((x) => x + 1); onWorkflow?.(); }} />}
       {pimp && <RcPriorImport params={params} onClose={() => setPimp(false)} onDone={priorDone} />}
       {wipe && <WipeModal params={params} onClose={() => setWipe(false)} onDone={() => { load(); loadPriors(); setTick((x) => x + 1); }} />}

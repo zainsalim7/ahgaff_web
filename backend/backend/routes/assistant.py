@@ -195,6 +195,7 @@ class ChatIn(BaseModel):
     session_id: str
     message: str
     current_route: Optional[str] = None
+    current_query: Optional[str] = None
     stream: bool = True
 
 
@@ -463,6 +464,10 @@ async def chat(data: ChatIn, current_user: dict = Depends(get_current_user)):
     prompt = (f"سياق المحادثة السابقة:\n{transcript}\n\n" if transcript else "") + f"رسالة المستخدم الجديدة: {msg}"
     kb_text = relevant_knowledge(current_user, st, msg + " " + " ".join(m["content"] for m in history[-2:] if m["role"] == "user"), data.current_route)
     system = system_prompt(current_user, st, data.current_route, kb_text)
+    if data.current_query:
+        system += f"\nمعرّفات الصفحة الحالية (استخدمها كما هي في الأدوات ولا تعرضها للمستخدم): {data.current_query[:400]}"
+    system += ("\nالتشخيص: عند سؤال «لماذا/أين الخطأ» في مركز النتائج استخدم rc_level_check أو rc_student_why أولاً، واذكر الدليل (الأسماء والأرقام) كما أعادته الأداة ثم الإجراء المقترح. "
+               "إن لم تُظهر الأدوات سبباً فقل صراحة «لم أجد سبباً في البيانات — قد يكون خللاً في النظام، بلّغ إدارة النظام» ولا تخمّن.")
     now = _now().isoformat()
     _m = _llm_module()
     UserMessage, TextDelta, StreamDone = _m.UserMessage, _m.TextDelta, _m.StreamDone

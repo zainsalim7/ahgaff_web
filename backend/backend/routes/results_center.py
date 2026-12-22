@@ -409,7 +409,8 @@ async def student_lookup(q: str = "", student_db_id: str = "", semester_id: str 
         rows.append({"course_id": vid(c), "name": c.get("name", ""), "code": c.get("code", ""), "level": c.get("level"), "section": c.get("section", ""),
                      **{k: m.get(k) for k in E.FIELDS}, "att_pct": att.get("pct_total"), "att_outcome_ar": att.get("outcome_ar"),
                      "eligibility": r.get("eligibility"), "final": r.get("final"), "result": r.get("result"), "stage_label": STAGE_AR.get(r.get("stage"), ""),
-                     "letter": r.get("letter")})
+                     "letter": r.get("letter"), "eligible": r.get("eligible"), "reasons": r.get("reasons") or [],
+                     "rule": {"coursework_max": cfg["coursework_max"], "final_max": 100 - cfg["coursework_max"], "coursework_min": round(cfg["coursework_max"] * cfg["coursework_pass_pct"] / 100, 2)}})
     return {"student": {"id": student_db_id, "name": st.get("full_name", ""), "reg_no": str(st.get("student_id") or ""), "level": st.get("level"),
                         "section": st.get("section") or "", "status": st.get("status", "")}, "semester_id": semester_id, "rows": rows,
             "note": "الطالب مسجّل «إعادة» — لا يدخل كشوف المركز" if st.get("status") == "repeat" else ""}
