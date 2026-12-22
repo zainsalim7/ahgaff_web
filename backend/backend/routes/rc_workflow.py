@@ -45,6 +45,14 @@ def _readiness(s: dict, stage: str):
     return f"{n} طالب بلا درجة {STAGES[stage]}" if n else None
 
 
+def _missing(s: dict, stage: str) -> int:
+    """عدد الطلاب بلا درجة في المرحلة حين يكون نقص الرصد هو المانع الوحيد (يجوز الاعتماد معه بتأكيد صريح)"""
+    if stage != "coursework" and not _approved(s, ORDER[ORDER.index(stage) - 1]):
+        return 0
+    field, need = {"coursework": ("coursework", "att_ok"), "first": ("first_exam", "eligible"), "second": ("second_exam", "in_second"), "exc": ("exceptional_exam", "in_exc")}[stage]
+    return sum(1 for r in s["rows"] if r[need] and r[field] is None)
+
+
 async def _level(db, u, d: dict):
     try:
         level = int(d.get("level"))
@@ -66,7 +74,7 @@ async def status(data: dict = Body(...), current_user: dict = Depends(get_curren
     courses = []
     for s in sheets:
         courses.append({"id": s["course"]["id"], "ids": s["course"]["ids"], "sections": s["course"]["sections"], "name": s["course"]["name"], "students": len(s["rows"]),
-                        "stages": {st: {"approved": _approved(s, st), "ready": _readiness(s, st)} for st in ORDER}})
+                        "stages": {st: {"approved": _approved(s, st), "ready": _readiness(s, st), "missing": _missing(s, st)} for st in ORDER}})
     summary = {st: sum(1 for c in courses if c["stages"][st]["approved"]) for st in ORDER}
     pub = await db.grade_imports.find_one({"source": "results_center", "department_id": dep, "level": level, "semester_id": sem}, sort=[("imported_at", -1)])
     return {"absence": {"frozen": bool(fz.get("frozen")), "at": fz.get("frozen_at"), "by": fz.get("frozen_by", ""), "published": bool(fz.get("published")),
@@ -146,21 +154,25 @@ async def stage(data: dict = Body(...), current_user: dict = Depends(get_current
         else:
             nxt = ORDER[ORDER.index(st) + 1] if st != "exc" else None
             reason = "غير معتمد" if not _any(s, st) else (f"افتح {STAGES[nxt]} أولاً" if nxt and _any(s, nxt) else None)
-        items.append({"id": s["course"]["id"], "ids": s["course"]["ids"], "name": s["course"]["name"], "ok": reason is None, "reason": reason})
+        miss = _missing(s, st) if act == "approve" and reason and reason != "معتمد مسبقاً" else 0
+        items.append({"id": s["course"]["id"], "ids": s["course"]["ids"], "name": s["course"]["name"], "ok": reason is None or bool(miss and data.get("allow_missing")),
+                      "reason": reason, "missing": miss})
     ok = [x for x in items if x["ok"]]
     if preview or not ok:
         return {"preview": True, "items": items, "ok": len(ok), "message": "" if ok else "لا يوجد مقرر جاهز لهذا الإجراء"}
     now, who = _now(), _who(current_user)
-    for x in [{"id": cid} for x in ok for cid in x["ids"]]:
+    for x in [{"id": cid, "missing": x.get("missing")} for x in ok for cid in x["ids"]]:
         if st == "coursework":
             await db.rc_sheets.update_one({"course_id": x["id"]}, {"$set": {"coursework_locked": act == "approve", "locked_at": now if act == "approve" else None,
                                                                             "locked_by_name": who if act == "approve" else ""}}, upsert=True)
         else:
             await db.rc_sheets.update_one({"course_id": x["id"]}, {"$set": {f"stages.{st}": {"approved": act == "approve", "at": now.isoformat(), "by": who}}}, upsert=True)
-        await db.rc_log.insert_one({"course_id": x["id"], "field": f"stage_{st}", "new": act == "approve", "by_name": who, "by": current_user.get("id"), "at": now})
+        await db.rc_log.insert_one({"course_id": x["id"], "field": f"stage_{st}", "new": act == "approve", "by_name": who, "by": current_user.get("id"), "at": now,
+                                    **({"missing": x["missing"]} if x.get("missing") else {})})
     await log_activity(current_user, f"rc_stage_{act}", "rc_sheets", dep, f"{STAGES[st]} · م{level}", {"courses": len(ok)})
     verb = "اعتماد" if act == "approve" else "فتح"
-    return {"ok": len(ok), "items": items, "message": f"تم {verb} {STAGES[st]} في {len(ok)} مقرر" + (f" · لم يتم في {len(items) - len(ok)}" if len(items) > len(ok) else "")}
+    inc = sum(1 for x in ok if x.get("missing"))
+    return {"ok": len(ok), "items": items, "message": f"تم {verb} {STAGES[st]} في {len(ok)} مقرر" + (f" (منها {inc} برصد غير مكتمل)" if inc else "") + (f" · لم يتم في {len(items) - len(ok)}" if len(items) > len(ok) else "")}
 
 
 @router.post("/rc/workflow/final-lock")

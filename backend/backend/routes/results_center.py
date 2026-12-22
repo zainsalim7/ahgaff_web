@@ -971,6 +971,15 @@ async def _approved_ids(db, dep_id: str, level: int, sem_id: str) -> set:
     return set((last or {}).get("course_ids") or [])
 
 
+def _unmarked(r: dict):
+    """إشارة المقرر الذي نُشر قبل اكتمال رصده"""
+    if r.get("att_ok") and r.get("coursework") is None:
+        return "لم يُرصد السعي"
+    if r.get("eligible") and r.get("first_exam") is None:
+        return "لم تُرصد الدرجة"
+    return None
+
+
 @router.post("/rc/publish")
 async def publish(data: dict = Body(...), current_user: dict = Depends(get_current_user)):
     """يبني بيان درجات الفصل لكل طالب من كشوف المقررات ← «النتائج» كمسودة (تُنشر من «النشر للطلاب»)"""
@@ -1005,7 +1014,7 @@ async def publish(data: dict = Body(...), current_user: dict = Depends(get_curre
         for r in s["rows"]:
             p = per.setdefault(r["student_db_id"], {"name": r["name"], "reg_no": r["reg_no"], "grades": [], "rows": []})
             p["grades"].append({"course_name": s["course"]["name"], "credits": str(s["credits"] or ""), "total": E.fmt(r["final"]) or "",
-                                "letter": r["letter"] or r["result"], "grade_letter": r["letter"] or r["result"],
+                                "letter": _unmarked(r) or r["letter"] or r["result"], "grade_letter": _unmarked(r) or r["letter"] or r["result"],
                                 "stage": r["stage"] if r["stage"] in ("first", "second", "tasfiya") else "first"})
             p["rows"].append((r, s["credits"], s["settings"]))
     async for pr in db.rc_prior_results.find({"department_id": dep_id, "level": level, "semester_id": sem_id}):

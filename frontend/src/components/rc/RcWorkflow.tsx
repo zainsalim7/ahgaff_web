@@ -18,10 +18,19 @@ const Preview = ({ p, onClose, onConfirm, busy }: any) => (
     {p.items.map((x: any) => (
       <View key={x.id} style={rc.tr}>
         <Text style={[rc.td, { flex: 2 }]} numberOfLines={1}>{x.name}</Text>
-        <View style={{ flex: 2 }}>{x.ok ? <Badge text="سيتم" color="#2e7d32" /> : <Badge text={x.reason} color="#c62828" />}</View>
+        <View style={{ flex: 2 }}>{x.ok ? <Badge text="سيتم" color="#2e7d32" /> : <Badge text={x.reason} color={x.missing ? '#b45309' : '#c62828'} />}</View>
       </View>
     ))}
-    <Btn icon="checkmark-done" label={busy ? 'جارٍ التنفيذ…' : `تنفيذ على ${p.ok} مقرر`} color="#2e7d32" onPress={onConfirm} disabled={!p.ok || busy} testID="rc-wf-confirm-btn" />
+    <Btn icon="checkmark-done" label={busy ? 'جارٍ التنفيذ…' : `تنفيذ على ${p.ok} مقرر`} color="#2e7d32" onPress={() => onConfirm()} disabled={!p.ok || busy} testID="rc-wf-confirm-btn" />
+    {p.action === 'approve' && p.items.some((x: any) => !x.ok && x.missing) && (
+      <View style={{ marginTop: 8 }}>
+        <Text style={{ fontSize: 12, color: '#b45309', textAlign: 'right', marginBottom: 6 }} testID="rc-wf-missing-note">
+          يمكن اعتماد المقررات الناقصة الرصد أيضاً: الطالب الذي بلا درجة تُنشر نتيجته وأمام المقرر «لم تُرصد» وحالته «غير مكتمل». لاستكمال درجته لاحقاً افتح المرحلة ثم أعد النشر.
+        </Text>
+        <Btn icon="alert-circle-outline" label={`اعتماد مع النواقص (${p.items.filter((x: any) => x.ok || x.missing).length} مقرر)`} color="#b45309" outline disabled={busy}
+          onPress={() => { if (window.confirm(`سيُعتمد ${p.label} مع ${p.items.reduce((a: number, x: any) => a + (x.ok ? 0 : x.missing || 0), 0)} درجة غير مرصودة. متابعة؟`)) onConfirm(true); }} testID="rc-wf-confirm-missing-btn" />
+      </View>
+    )}
   </ModalShell>
 );
 
@@ -32,9 +41,9 @@ const useStage = (base: Base, done: () => void, setMsg: (m: M) => void) => {
     try { const r = await api.post('/rc/workflow/stage', { ...base, stage, action, course_ids, preview: true }); setP({ ...r.data, stage, label, action, course_ids }); }
     catch (e: any) { setMsg({ ok: false, text: e?.response?.data?.detail || 'تعذر التنفيذ' }); }
   };
-  const confirm = async () => {
+  const confirm = async (allowMissing?: any) => {
     setBusy(true);
-    try { const r = await api.post('/rc/workflow/stage', { ...base, stage: p.stage, action: p.action, course_ids: p.course_ids }); setMsg({ ok: true, text: r.data.message }); setP(null); done(); }
+    try { const r = await api.post('/rc/workflow/stage', { ...base, stage: p.stage, action: p.action, course_ids: p.course_ids, allow_missing: allowMissing === true }); setMsg({ ok: true, text: r.data.message }); setP(null); done(); }
     catch (e: any) { setMsg({ ok: false, text: e?.response?.data?.detail || 'تعذر التنفيذ' }); } finally { setBusy(false); }
   };
   return { open, modal: p ? <Preview p={p} busy={busy} onClose={() => setP(null)} onConfirm={confirm} /> : null };
@@ -56,6 +65,7 @@ const useWorkflow = (departmentId: string, level: string, semesterId: string, on
 };
 
 const ready = (d: any, k: Stage) => d.courses.filter((c: any) => !c.stages[k].approved && !c.stages[k].ready).length;
+const soft = (d: any, k: Stage) => d.courses.filter((c: any) => !c.stages[k].approved && c.stages[k].missing).length;
 const firstReason = (d: any, k: Stage) => { const c = d.courses.find((x: any) => !x.stages[k].approved && x.stages[k].ready); return c ? `${c.name}: ${c.stages[k].ready}` : ''; };
 export type Tab = 'elig' | 'entry' | 'first' | 'second' | 'exc' | 'publish' | 'final';
 const TAB_STAGE: Record<string, Stage> = { entry: 'coursework', first: 'first', second: 'second', exc: 'exc' };
@@ -199,7 +209,7 @@ export const RcApprovalBar = ({ tab, departmentId, level, semesterId, tick = 0, 
           {sk ? `اعتماد ${label}: ${d.summary[sk]} من ${d.total} مقرر` : tab === 'publish' ? (d.results_draft ? 'النتائج منشورة للطلاب' : 'النتائج لم تُنشر بعد') : fl ? 'كشوف المستوى مقفلة نهائياً' : 'كشوف المستوى غير مقفلة'}
         </Text>
         <View style={{ flex: 1 }} />
-        {sk && !fl && canA && <Btn icon="checkmark-done-outline" label={n ? `اعتماد ${label} (${n} مقرر جاهز)` : `اعتماد ${label}`} color="#2e7d32" disabled={!n} onPress={() => open(sk, label, 'approve')} testID="rc-ab-approve" />}
+        {sk && !fl && canA && <Btn icon="checkmark-done-outline" label={n ? `اعتماد ${label} (${n} مقرر جاهز)` : `اعتماد ${label}`} color="#2e7d32" disabled={!n && !soft(d, sk)} onPress={() => open(sk, label, 'approve')} testID="rc-ab-approve" />}
         {sk && !fl && canR && d.summary[sk] > 0 && <Btn icon="lock-open-outline" label="فتح" color="#ef6c00" outline onPress={() => open(sk, label, 'reopen')} testID="rc-ab-reopen" />}
         {sk && !!onExport && <Btn icon="grid-outline" label="Excel الدرجات" color="#15803d" outline onPress={() => onExport(sk, 'xlsx')} testID="rc-ab-export-xlsx" />}
         {sk && !!onExport && <Btn icon="document-outline" label="PDF الدرجات" color="#b91c1c" outline onPress={() => onExport(sk, 'pdf')} testID="rc-ab-export-pdf" />}
@@ -208,7 +218,7 @@ export const RcApprovalBar = ({ tab, departmentId, level, semesterId, tick = 0, 
         {tab === 'publish' && !!onPublish && <Btn icon="megaphone-outline" label="نشر للطلاب" color="#6d28d9" onPress={onPublish} testID="rc-ab-publish" />}
         {tab === 'publish' && <PauseBtn departmentId={departmentId} facultyId={facultyId} />}
       </View>
-      {sk && !fl && !n && !all && <Text style={{ fontSize: 11.5, color: '#64748b', textAlign: 'right' }} testID="rc-ab-hint">يتفعّل الاعتماد عند اكتمال رصد مقرر · بانتظار — {firstReason(d, sk)}</Text>}
+      {sk && !fl && !n && !all && <Text style={{ fontSize: 11.5, color: '#64748b', textAlign: 'right' }} testID="rc-ab-hint">{soft(d, sk) ? 'الرصد غير مكتمل — يمكن الاعتماد مع النواقص من زر الاعتماد' : 'يتفعّل الاعتماد عند اكتمال رصد مقرر'} · {firstReason(d, sk)}</Text>}
       {tab === 'final' && <Text style={{ fontSize: 11.5, color: '#64748b', textAlign: 'right' }}>الإقفال النهائي آخر خطوة بعد النشر: لا رصد ولا تعديل ولا فتح مراحل بعده (يشترط اعتماد السعي والدور الأول لكل المقررات). يمكن فكّه لصاحب الصلاحية.</Text>}
       {tab === 'publish' && <Text style={{ fontSize: 11.5, color: '#64748b', textAlign: 'right' }}>«نشر للطلاب» ينشر مباشرة ما اعتُمد (يشترط اعتماد الدور الأول) — أعد النشر بعد اعتماد كل دور ليظهر الجديد. «إيقاف العرض» يخفي نتائج القسم كله عن الطلاب حتى تستأنفه.</Text>}
       <Msg m={msg} testID="rc-wf-msg" />
