@@ -4,7 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import api from '../../services/api';
 import { ModalShell, downloadBlob } from '../results/resultsUi';
 import { Btn, Msg, Badge, rc, resultColor } from './rcUi';
-import { RcPriorImport } from './RcLevelExtras';
+import { RcPriorImport, RcExcludedCourses } from './RcLevelExtras';
 import { ScrollBox } from '../ScrollBox';
 import { RcApprovalBar } from './RcWorkflow';
 
@@ -184,7 +184,7 @@ export const RcEntrySheet = ({ departmentId, departmentName, level, semesterId, 
   }, [departmentId, level, semesterId]);
   useEffect(() => { load(); }, [load]);
   useEffect(() => { api.get('/rc/entry-sheet/r1', { params }).then((x) => setR1(x.data)).catch(() => {}); }, [departmentId, level, semesterId, tick]); // eslint-disable-line react-hooks/exhaustive-deps
-  const [priors, setPriors] = useState<any[]>([]); const [pimp, setPimp] = useState(false);
+  const [priors, setPriors] = useState<any[]>([]); const [pimp, setPimp] = useState(false); const [excl, setExcl] = useState(false);
   const loadPriors = useCallback(() => api.get('/rc/prior-results', { params }).then((x) => setPriors(x.data.items)).catch(() => {}), [departmentId, level, semesterId]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { loadPriors(); }, [loadPriors]);
   const priorDone = () => { loadPriors(); setTick((x) => x + 1); };
@@ -239,13 +239,14 @@ export const RcEntrySheet = ({ departmentId, departmentName, level, semesterId, 
         {(perms.cw || perms.exams) && <Btn icon="cloud-upload-outline" label="استيراد من Excel" color="#0f766e" onPress={() => setImp(true)} testID="rc-es-import-open-btn" />}
         <Btn icon="download-outline" label="تصدير Excel" color="#475569" outline onPress={exportX} testID="rc-es-export-btn" />
         {(perms.cw || perms.exams) && <Btn icon="trash-outline" label="مسح الكل" color="#b91c1c" outline onPress={() => setWipe(true)} testID="rc-es-wipe-open-btn" />}
+        {canPrior && <Btn icon="remove-circle-outline" label="المقررات المستثناة" color="#b91c1c" outline onPress={() => setExcl(true)} testID="rc-es-excl-open-btn" />}
         {canPrior && <Btn icon="time-outline" label="النتائج السابقة" color="#0f766e" outline onPress={() => setPimp(true)} testID="rc-prior-open-btn" />}
       </View>
       <RcApprovalBar tab="entry" departmentId={departmentId} level={level} semesterId={semesterId} tick={tick} onChanged={() => { load(); onWorkflow(); }} onExport={exportRound} onAbsence={onAbsence} />
       {!!d && (
         <View style={[rc.card, { padding: 10, flexDirection: 'row-reverse', alignItems: 'center', gap: 10, flexWrap: 'wrap' }]}>
           <select style={sel} value={course} onChange={(e) => setCourse(e.target.value)} data-testid="rc-es-course-filter">
-            <option value="">كل المقررات ({d.courses.length})</option>{d.courses.map((c) => <option key={c.key} value={c.key}>{c.name}</option>)}
+            <option value="">كل المقررات ({d.courses.length})</option>{d.courses.map((c) => <option key={c.key} value={c.key}>{c.name}{(c as any).excluded ? ' (مستثنى)' : ''}</option>)}
           </select>
           <select style={sel} value={section} onChange={(e) => setSection(e.target.value)} data-testid="rc-es-section-filter">
             <option value="">كل الشعب</option>{d.sections.map((s) => <option key={s} value={s}>شعبة {s}</option>)}
@@ -279,7 +280,7 @@ export const RcEntrySheet = ({ departmentId, departmentName, level, semesterId, 
               <thead>
                 <tr>
                   <th style={{ ...T.g, background: '#fff', right: 0, zIndex: 4 }} colSpan={4}></th>
-                  {courses.map((c) => <th key={c.key} colSpan={5} style={T.g} data-testid={`rc-es-course-${c.key}`}>{c.name}{c.locked ? ' 🔒' : ''}{c.stages?.first ? ' · أول✓' : ''}{c.stages?.second ? ' · ثانٍ✓' : ''}{c.stages?.exc ? ' · تصفية✓' : ''}</th>)}
+                  {courses.map((c) => <th key={c.key} colSpan={5} style={T.g} data-testid={`rc-es-course-${c.key}`}>{c.name}{(c as any).excluded ? ' · مستثنى من النتيجة' : ''}{c.locked ? ' 🔒' : ''}{c.stages?.first ? ' · أول✓' : ''}{c.stages?.second ? ' · ثانٍ✓' : ''}{c.stages?.exc ? ' · تصفية✓' : ''}</th>)}
                 </tr>
                 <tr>
                   <th style={{ ...T.h, width: 30 }}>#</th>
@@ -338,6 +339,7 @@ export const RcEntrySheet = ({ departmentId, departmentName, level, semesterId, 
           </ScrollBox>
         </View>
       )}
+      {excl && <RcExcludedCourses params={params} onClose={() => setExcl(false)} onDone={() => { load(); setTick((x) => x + 1); onWorkflow?.(); }} />}
       {pimp && <RcPriorImport params={params} onClose={() => setPimp(false)} onDone={priorDone} />}
       {wipe && <WipeModal params={params} onClose={() => setWipe(false)} onDone={() => { load(); loadPriors(); setTick((x) => x + 1); }} />}
       {imp && <ImportModal params={params} onClose={() => setImp(false)} onDone={() => { load(); loadPriors(); setTick((x) => x + 1); }} />}
