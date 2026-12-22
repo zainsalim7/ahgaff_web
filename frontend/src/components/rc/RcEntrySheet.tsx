@@ -213,9 +213,11 @@ export const RcEntrySheet = ({ departmentId, departmentName, level, semesterId, 
   const keys = courses.map((c) => c.key);
   const base = d ? d.rows.filter((r) => (!section || r.section === section) && courses.some((c) => r.cells[c.key]) && (!t || r.name.includes(t) || r.reg_no.startsWith(t))) : [];
   const visible = base.filter((r) => !r.guest || !!course || showGuests);
-  const stCount = (k: string) => visible.filter((r) => rowSt(r, keys) === k).length;
+  // على مستوى الكشف كله: من قراره إعادة/فصل يُعدّ هناك فقط (كما في الملخص) · داخل مقرر واحد: حالته في المقرر
+  const stOf = (r: any) => (!course && r1.items[r.student_db_id]?.decision ? 'r1' : rowSt(r, keys));
+  const stCount = (k: string) => visible.filter((r) => stOf(r) === k).length;
   const r1Count = (k: string) => visible.filter((r) => r1.items[r.student_db_id]?.decision === k).length;
-  const all = base.filter((r) => (!stf || rowSt(r, keys) === stf) && (!r1f || r1.items[r.student_db_id]?.decision === r1f));
+  const all = base.filter((r) => (!stf || stOf(r) === stf) && (!r1f || r1.items[r.student_db_id]?.decision === r1f));
   const home = all.filter((r) => !r.guest);
   const guests = all.filter((r) => r.guest);
   const withGuests = !!course || showGuests;
@@ -305,7 +307,7 @@ export const RcEntrySheet = ({ departmentId, departmentName, level, semesterId, 
                       <td style={{ ...T.c, textAlign: 'right', fontWeight: 700, whiteSpace: 'nowrap', position: 'sticky', right: 0, background: bg, zIndex: 1, padding: '4px 6px', borderLeft: '2px solid #7c8aa0' }}>
                         {r.name}{r.section ? <span style={{ color: '#94a3b8', fontWeight: 600 }}> · {r.section}</span> : null}{r.guest ? <span style={{ color: '#c2410c', fontSize: 10.5, fontWeight: 700 }} data-testid={`rc-es-home-${r.student_db_id}`}> ({r.home})</span> : null}
                       </td>
-                      {(() => { const k = rowSt(r, keys); const s = ST.find((x) => x[0] === k); const x = r1.items[r.student_db_id]; return (
+                      {(() => { const k = stOf(r); const s = ST.find((x) => x[0] === k); const x = r1.items[r.student_db_id]; return (
                         <td style={{ ...T.c, whiteSpace: 'nowrap', padding: '2px 6px', borderLeft: '2px solid #7c8aa0' }} data-testid={`rc-es-status-${r.student_db_id}`}>
                           {!!s && <span style={{ color: s[2], background: `${s[2]}18`, borderRadius: 999, padding: '2px 8px', fontSize: 11.5, fontWeight: 800 }}>{s[1]}</span>}
                           {!!x && <span title={`${x.reason ? `${x.reason} — ` : ''}نسبة الساعات الراسبة ${x.pct}% من مقررات المستوى`} style={{ color: R1_COLOR[x.decision], background: `${R1_COLOR[x.decision]}18`, borderRadius: 999, padding: '2px 8px', fontSize: 11.5, fontWeight: 800, marginRight: 4 }}>{x.label} · {x.reason ? 'إعادة ثانية' : `${x.pct}%`}</span>}
