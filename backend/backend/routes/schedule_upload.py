@@ -1,0 +1,826 @@
+"""📥 رفع البرنامج الأسبوعي (ورقة لكل شعبة: أيام × فترات، كل خانة: مقرر/مدرس/قاعة) → معاينة → حل المشكلات → اعتماد → تراجع.
+أداة مستقلة: لا تكتب إلا عبر مسارات الجدول القائمة (create/update/delete) فتسري عليها كل قواعده."""
+import asyncio
+import difflib
+import io
+import re
+from datetime import datetime, timezone
+from typing import Optional, List
+
+from bson import ObjectId
+from fastapi import APIRouter, HTTPException, Depends, UploadFile, File, Form
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel
+
+from .deps import get_db, get_current_user, log_activity, export_stamp
+from .schedule_import import _norm, _norm_day, AR_ORDINALS
+from .assistant_tools import _server
+from . import weekly_schedule as W
+from services import schedule_scope as _ss
+
+router = APIRouter(tags=["رفع البرنامج الأسبوعي"])
+
+FEM = {"الأولى": 1, "الثانية": 2, "الثالثة": 3, "الرابعة": 4, "الخامسة": 5, "السادسة": 6, "السابعة": 7, "الثامنة": 8, "التاسعة": 9, "العاشرة": 10}
+ORD = {**{_norm(k): v for k, v in AR_ORDINALS.items()}, **{_norm(k): v for k, v in FEM.items()}}
+FEM_NAME = {v: k for k, v in FEM.items()}
+META = (("faculty", "الكلية"), ("department", "القسم"), ("level", "المستوى"), ("section", "الشعبة"), ("semester", "الفصل"))
+TITLES = {"د", "ا", "م", "اد", "ام", "امد", "الدكتور", "الاستاذ", "الشيخ", "بن", "ابن"}
+_tasks: set = set()
+
+
+def _digits(s) -> str:
+    return str(s or "").translate(str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789"))
+
+
+def _m(v) -> Optional[int]:
+    return _ss._m(v)
+
+
+def _ckey(s) -> str:
+    return re.sub(r"[\s\-–—_()./،,]+", "", _digits(_norm(s)))
+
+
+def _ttokens(s) -> list:
+    n = re.sub(r"[./،,\-–()]+", " ", _norm(s))
+    n = re.sub(r"\bعبد\s+", "عبد", n)
+    return [t for t in n.split() if t not in TITLES]
+
+
+def _tkey(s) -> str:
+    return " ".join(_ttokens(s))
+
+
+def _subseq(a: list, b: list) -> bool:
+    it = iter(b)
+    return all(x in it for x in a)
+
+
+def _times(txt):
+    m = re.findall(r"(\d{1,2})\s*[:.]\s*(\d{2})", _digits(txt))
+    if len(m) < 2:
+        return None, None
+    s, e = (int(m[0][0]) * 60 + int(m[0][1]), int(m[1][0]) * 60 + int(m[1][1]))
+    if s < 7 * 60:
+        s += 720
+    while e <= s:
+        e += 720
+    return _ss._hm(s), _ss._hm(e)
+
+
+def _level(txt) -> Optional[int]:
+    d = re.search(r"\d+", _digits(txt))
+    if d:
+        return int(d.group())
+    return next((v for k, v in ORD.items() if k in _norm(txt).split()), None)
+
+
+def _cell(ws, r, c) -> str:
+    v = ws.cell(row=r, column=c).value
+    return "" if v is None else str(v).strip()
+
+
+def _parse_sheet(ws) -> dict:
+    """يعيد {meta, periods, cells, error}"""
+    maxr, maxc = min(ws.max_row, 300), min(ws.max_column, 40)
+    meta, hdr, daycol = {}, None, None
+    for r in range(1, min(maxr, 30) + 1):
+        vals = [_cell(ws, r, c) for c in range(1, maxc + 1)]
+        dc = next((i for i, v in enumerate(vals) if _norm(v) in ("اليوم", "الايام", "اليوم / الفتره", "اليوم/الفتره")), None)
+        if dc is not None:
+            hdr, daycol = r, dc + 1
+            break
+        dd = next((i for i, v in enumerate(vals) if _norm_day(v.replace("يوم", "").strip())), None)
+        if dd is not None and r > 1:
+            hdr, daycol = r - 1, dd + 1
+            break
+        for i, v in enumerate(vals):
+            head, _, rest = v.partition(":")
+            for key, lab in META:
+                if _norm(head).strip() == _norm(lab) and key not in meta:
+                    meta[key] = rest.strip() or next((x for x in vals[i + 1:] if x), "")
+    if not hdr:
+        return {"meta": meta, "error": "لم يُعثر على صف الأيام والفترات"}
+    periods = []
+    for c in range(1, maxc + 1):
+        t = _cell(ws, hdr, c)
+        if c == daycol or not t:
+            continue
+        s, e = _times(t)
+        n = next((v for k, v in ORD.items() if k in _norm(t).split()), None)
+        periods.append({"col": c, "label": " ".join(t.split()), "start": s, "end": e, "ordinal": n})
+    if not periods:
+        return {"meta": meta, "error": "لا توجد أعمدة فترات في صف العناوين"}
+    cells, day = {}, ""
+    for r in range(hdr + 1, maxr + 1):
+        d = _norm_day(_cell(ws, r, daycol).replace("يوم", "").strip())
+        if d:
+            day = d
+        if not day:
+            continue
+        for p in periods:
+            lines = [x.strip() for x in _cell(ws, r, p["col"]).splitlines() if x.strip()]
+            if lines:
+                cells.setdefault((day, p["col"]), []).extend(lines)
+    return {"meta": meta, "periods": periods, "cells": cells}
+
+
+def _can(user: dict):
+    if not W.can_manage_schedule(user):
+        raise HTTPException(status_code=403, detail="غير مصرح لك — يلزم صلاحية إدارة الجدول")
+
+
+async def _allowed_deps(db, user: dict, faculty_id: str) -> dict:
+    scope = await _server().get_user_scope_filter(user, "departments")
+    q = {"$and": [{"faculty_id": faculty_id}, scope]} if scope else {"faculty_id": faculty_id}
+    return {str(d["_id"]): d.get("name", "") async for d in db.departments.find(q, {"name": 1})}
+
+
+async def _batch(db, user: dict, batch_id: str) -> dict:
+    _can(user)
+    b = await db.schedule_upload_batches.find_one({"_id": ObjectId(batch_id)}) if ObjectId.is_valid(batch_id) else None
+    if not b:
+        raise HTTPException(status_code=404, detail="الدفعة غير موجودة")
+    b["_deps"] = await _allowed_deps(db, user, b["faculty_id"])
+    if not b["_deps"]:
+        raise HTTPException(status_code=403, detail="الكلية خارج نطاق صلاحياتك")
+    return b
+
+
+def _draft(b: dict):
+    if b.get("status") != "draft":
+        raise HTTPException(status_code=400, detail="الدفعة لم تعد مسودة — لا يمكن تعديلها")
+
+
+async def _tpl(db, faculty_id: str):
+    st = await db.schedule_settings.find_one({"_id": f"faculty_{faculty_id}"}) or await db.schedule_settings.find_one({"_id": "global"}) or {}
+    return {s["slot_number"]: (s.get("start_time", ""), s.get("end_time", "")) for s in st.get("time_slots", [])}, st.get("working_days") or []
+
+
+# ───────────────────────── التحليل (قراءة فقط) ─────────────────────────
+async def _analyze(db, b: dict) -> dict:
+    fac, sem = b["faculty_id"], b.get("semester_id")
+    tpl, wdays = await _tpl(db, fac)
+    deps = {str(d["_id"]): d.get("name", "") async for d in db.departments.find({"faculty_id": fac}, {"name": 1})}
+    semdoc = await db.semesters.find_one({"_id": ObjectId(sem)}) if sem and ObjectId.is_valid(sem) else None
+    semq = {"$or": [{"semester_id": sem}, {"semester_id": {"$in": [None, ""]}}]} if sem else {}
+    courses = await db.courses.find({"department_id": {"$in": list(deps)}, "is_active": {"$ne": False}, "is_deleted": {"$ne": True}, **semq},
+                                    {"name": 1, "department_id": 1, "level": 1, "section": 1, "teacher_id": 1, "groups": 1, "curriculum_course_id": 1}).to_list(20000)
+    cq = {"department_id": {"$in": list(deps)}, "is_active": {"$ne": False}}
+    if (semdoc or {}).get("term") in (1, 2, 3):
+        cq["term"] = semdoc["term"]
+    curr = await db.curriculum_courses.find(cq, {"name": 1, "department_id": 1, "level": 1}).to_list(20000)
+    teachers = {str(t["_id"]): t.get("full_name", "") async for t in db.teachers.find({"is_active": {"$ne": False}}, {"full_name": 1})}
+    rooms = {str(r["_id"]): r.get("name", "") async for r in db.rooms.find({"faculty_id": fac, "is_active": {"$ne": False}}, {"name": 1})}
+    prefs = {p["teacher_id"]: p async for p in db.teacher_preferences.find({})}
+    alias = {(a["kind"], a["key"], a.get("ctx", "")): a async for a in db.schedule_upload_aliases.find({"faculty_id": fac})}
+    existing = await db.weekly_schedule.find({}).to_list(50000)
+    acks = set(b.get("acks") or [])
+    t_by, r_by = {}, {}
+    for i, n in teachers.items():
+        t_by.setdefault(_tkey(n), []).append(i)
+    for i, n in rooms.items():
+        r_by.setdefault(_ckey(n), []).append(i)
+    c_pool = {}
+    for c in courses:
+        c_pool.setdefault((c.get("department_id"), int(c.get("level") or 0), _norm(c.get("section") or "")), []).append(c)
+    cc_pool = {}
+    for c in curr:
+        cc_pool.setdefault((c.get("department_id"), int(c.get("level") or 0)), []).append(c)
+
+    names = {}
+
+    def _name(kind, raw, ctx, status, sug=None, cands=()):
+        k = (kind, raw, ctx)
+        it = names.setdefault(k, {"kind": kind, "raw": raw, "ctx": ctx, "status": status, "count": 0, "suggestion": sug, "candidates": list(cands)[:12]})
+        it["count"] += 1
+
+    def _teacher(raw):
+        key = _tkey(raw)
+        a = alias.get(("teacher", key, ""))
+        if a and a.get("target_id") in teachers:
+            return a["target_id"]
+        hit = t_by.get(key) or []
+        if len(hit) == 1:
+            return hit[0]
+        ft = key.split()
+        cand = hit or [i for k2, ids in t_by.items() for i in ids
+                       if ft and (st := k2.split()) and st[0] == ft[0] and st[-1] == ft[-1] and (_subseq(ft, st) or _subseq(st, ft))]
+        cl = [{"id": i, "name": teachers[i]} for i in cand]
+        _name("teacher", raw, "", "suggest" if len(cand) == 1 else "unmatched", cl[0] if len(cand) == 1 else None, cl)
+        return None
+
+    def _room(raw):
+        key = _ckey(raw)
+        a = alias.get(("room", key, ""))
+        if a and a.get("target_id") in rooms:
+            return a["target_id"]
+        hit = r_by.get(key) or []
+        if len(hit) == 1:
+            return hit[0]
+        dg = re.findall(r"\d+", key)
+        cand = hit or ([i for i, n in rooms.items() if re.findall(r"\d+", _ckey(n)) == dg] if dg else [])
+        cl = [{"id": i, "name": rooms[i]} for i in cand]
+        _name("room", raw, "", "suggest" if len(cand) == 1 else "unmatched", cl[0] if len(cand) == 1 else None, cl)
+        return None
+
+    def _course(raw, dep, lvl, sec):
+        """يعيد (course_doc | None, cc_id | None)"""
+        ctx = f"{dep}:{lvl}"
+        a = alias.get(("course", _ckey(raw), ctx))
+        key = _ckey(a["target_name"]) if a else _ckey(raw)
+        pool = c_pool.get((dep, lvl, _norm(sec)), [])
+        hit = [c for c in pool if _ckey(c.get("name")) == key]
+        if len(hit) == 1:
+            return hit[0], None
+        cc = [c for c in cc_pool.get((dep, lvl), []) if _ckey(c.get("name")) == key]
+        if not hit and len(cc) == 1:
+            return None, str(cc[0]["_id"])
+        allnames = sorted({c.get("name", "") for c in pool} | {c.get("name", "") for c in cc_pool.get((dep, lvl), [])})
+        best = difflib.get_close_matches(key, [_ckey(n) for n in allnames], n=2, cutoff=0.8)
+        sug = next(({"id": n, "name": n} for n in allnames if len(best) == 1 and _ckey(n) == best[0]), None)
+        _name("course", raw, ctx, "suggest" if sug else "unmatched", sug, [{"id": n, "name": n} for n in allnames])
+        return None, None
+
+    # إشغال قائم
+    occ = {}
+    for s in existing:
+        a0, a1 = _m(s.get("actual_start_time")), _m(s.get("actual_end_time"))
+        if a0 is None:
+            t = tpl.get(s.get("slot_number")) or ("", "")
+            a0, a1 = _m(t[0]), _m(t[1])
+        occ.setdefault(s.get("day"), []).append({"src": "db", "id": str(s["_id"]), "t": s.get("teacher_id"), "r": s.get("room_id"), "c": s.get("course_id"),
+                                                 "sec": (s.get("department_id"), int(s.get("level") or 0), _norm(s.get("section") or "")),
+                                                 "g": s.get("group") or "", "n": s.get("slot_number"), "a": a0, "z": a1})
+
+    sheets = b.get("sheets") or []
+    out_rows, eff = [], {}
+    for row in b.get("rows") or []:
+        sh = sheets[row["sheet"]]
+        dep, lvl, sec = sh.get("department_id"), sh.get("level"), sh.get("section") or ""
+        day, n = row.get("o_day") or row["day"], row.get("o_slot") or row["slot_number"]
+        moved = bool(row.get("o_day") or row.get("o_slot"))
+        base = tpl.get(n) or ("", "")
+        st, en = (base if moved or not row.get("start") else (row["start"], row["end"]))
+        e = {"i": row["i"], "dep": dep, "level": lvl, "section": sec, "day": day, "n": n, "a": _m(st), "z": _m(en), "start": st, "end": en,
+             "issues": [], "cases": [], "notes": [], "skip": bool(row.get("skip")), "t": None, "r": None, "c": None, "g": ""}
+        eff[row["i"]] = e
+        if e["skip"]:
+            continue
+        if not dep or not lvl:
+            e["issues"].append("الورقة بلا قسم أو مستوى محدَّد")
+            continue
+        if dep not in b["_deps"]:
+            e["issues"].append("القسم خارج نطاق صلاحياتك")
+            continue
+        if n not in tpl:
+            e["issues"].append(f"الفترة {n} غير معرّفة في إعدادات الكلية")
+        if wdays and day not in wdays:
+            e["issues"].append(f"يوم {day} ليس من أيام العمل")
+        cdoc, ccid = _course(row["course_raw"], dep, lvl, sec)
+        if cdoc:
+            e["c"], e["section"], e["cname"] = str(cdoc["_id"]), cdoc.get("section") or "", cdoc.get("name", "")
+            if row.get("group_raw"):
+                g = next((x for x in cdoc.get("groups") or [] if _ckey(x.get("name")) == _ckey(row["group_raw"]) or str(x.get("key")) == _digits(row["group_raw"]).strip()), None)
+                if g:
+                    e["g"] = g["key"]
+                else:
+                    e["issues"].append(f"المجموعة «{row['group_raw']}» غير معرّفة في المقرر")
+        elif ccid:
+            e["cc"] = ccid
+            e["issues"].append("المقرر في الخطة لكنه غير مولَّد لهذا الفصل/الشعبة")
+        else:
+            e["issues"].append(f"المقرر «{row['course_raw']}» غير مطابق")
+        if row.get("teacher_raw"):
+            e["t"] = _teacher(row["teacher_raw"])
+            if not e["t"]:
+                e["issues"].append(f"المدرس «{row['teacher_raw']}» غير مطابق")
+        else:
+            e["issues"].append("الخانة بلا مدرس")
+        rr = row.get("o_room_id") if row.get("o_room_id") in rooms else (_room(row["room_raw"]) if row.get("room_raw") else None)
+        e["r"] = rr
+        if not rr:
+            e["issues"].append(f"القاعة «{row.get('room_raw')}» غير مطابقة" if row.get("room_raw") else "الخانة بلا قاعة")
+        if base[0] and (st, en) != base:
+            e["notes"].append(f"وقت الملف {st}–{en} يخالف وقت الفترة {base[0]}–{base[1]} — سيُثبَّت وقت الملف")
+            e["pin"] = st if st != base[0] else None
+            d0, d1 = (e["z"] - e["a"]), (_m(base[1]) - _m(base[0]))
+            e["dur"] = d0 if d0 != d1 else None
+
+    def _hit(x, y):
+        return x["n"] == y["n"] or (None not in (x["a"], x["z"], y["a"], y["z"]) and x["a"] < y["z"] and y["a"] < x["z"])
+
+    live = [e for e in eff.values() if not e["skip"]]
+    file_occ = {}
+    for e in live:
+        file_occ.setdefault(e["day"], []).append({"src": "file", "id": e["i"], "t": e["t"], "r": e["r"], "c": e["c"], "g": e["g"],
+                                                 "sec": (e["dep"], int(e["level"] or 0), _norm(e["section"])), "n": e["n"], "a": e["a"], "z": e["z"]})
+    cteach = {}
+    for e in live:
+        if e["c"] and e["t"] and not e["g"]:
+            cteach.setdefault(e["c"], set()).add(e["t"])
+    cmap = {str(c["_id"]): c for c in courses}
+    tday = {}
+    for d, lst in list(occ.items()) + list(file_occ.items()):
+        for o in lst:
+            if o["t"]:
+                tday[(o["t"], d)] = tday.get((o["t"], d), 0) + 1
+
+    def _where(o):
+        if o["src"] == "file":
+            x = eff[o["id"]]
+            return f"خانة أخرى في الملف ({deps.get(x['dep'], '')} م{x['level']}{' ' + x['section'] if x['section'] else ''} — {x.get('cname', '')})"
+        return f"الجدول القائم ({(cmap.get(o['c']) or {}).get('name', 'مقرر')})"
+
+    for e in live:
+        me = {"n": e["n"], "a": e["a"], "z": e["z"]}
+        sec = (e["dep"], int(e["level"] or 0), _norm(e["section"]))
+        for o in occ.get(e["day"], []) + file_occ.get(e["day"], []):
+            if (o["src"] == "file" and o["id"] == e["i"]) or not _hit(me, o):
+                continue
+            same_cell = o["sec"] == sec and o["n"] == e["n"]
+            if o["src"] == "db" and same_cell and o["c"] == e["c"] and o["t"] == e["t"] and o["r"] == e["r"] and (o["g"] or "") == e["g"]:
+                e["exists"] = o["id"]
+                continue
+            if e["t"] and o["t"] == e["t"]:
+                e["issues"].append(f"تعارض مدرس مع {_where(o)}")
+            if e["r"] and o["r"] == e["r"]:
+                e["issues"].append(f"تعارض قاعة مع {_where(o)}")
+            if o["sec"] == sec and not (e["g"] and o["g"]):
+                e["issues"].append(f"تعارض شعبة مع {_where(o)}")
+        if e["c"] and len(cteach.get(e["c"], ())) > 1:
+            e["issues"].append("المقرر نفسه له أكثر من مدرس في الملف لهذه الشعبة")
+        if e.get("exists"):
+            e["issues"] = [x for x in e["issues"] if "تعارض" not in x]
+            continue
+        if e["t"]:
+            p = prefs.get(e["t"])
+            if p and W._is_period_unavailable(p, e["day"], e["n"]):
+                e["cases"].append({"key": f"unavail:{e['t']}:{e['day']}:{e['n']}", "text": f"{teachers[e['t']]} مسجَّل «غير متاح» يوم {e['day']} الفترة {e['n']}"})
+            mx = int((p or {}).get("max_daily_lectures") or 3)
+            if p and tday.get((e["t"], e["day"]), 0) > mx:
+                e["cases"].append({"key": f"max:{e['t']}:{e['day']}", "text": f"{teachers[e['t']]} سيصل إلى {tday[(e['t'], e['day'])]} محاضرات يوم {e['day']} وحدّه اليومي {mx}"})
+            cur_t = (cmap.get(e["c"]) or {}).get("teacher_id") if e["c"] and not e["g"] else None
+            if cur_t and cur_t != e["t"]:
+                e["cases"].append({"key": f"reassign:{e['c']}", "text": f"«{e.get('cname', '')}» مسند في النظام إلى {teachers.get(cur_t, 'مدرس آخر')} والملف يضع {teachers[e['t']]} — الموافقة تعيد إسناد المقرر"})
+                e["reassign"] = True
+            elif e["c"] and not e["g"] and not cur_t:
+                e["assign"] = True
+
+    # بدائل لخانات التعارض
+    def _free(e, day, n, a, z, room):
+        me = {"n": n, "a": a, "z": z}
+        sec = (e["dep"], int(e["level"] or 0), _norm(e["section"]))
+        for o in occ.get(day, []) + file_occ.get(day, []):
+            if (o["src"] == "file" and o["id"] == e["i"]) or not _hit(me, o):
+                continue
+            if (e["t"] and o["t"] == e["t"]) or (room and o["r"] == room) or (o["sec"] == sec and not (e["g"] and o["g"])):
+                return False
+        p = prefs.get(e["t"]) if e["t"] else None
+        return not (p and W._is_period_unavailable(p, day, n))
+
+    conflicts, cases, missing = [], {}, {}
+    for row in b.get("rows") or []:
+        e = eff[row["i"]]
+        sh = sheets[row["sheet"]]
+        lab = f"{deps.get(e['dep'], sh.get('department_raw') or sh['name'])} — م{e['level'] or '؟'}{' شعبة ' + e['section'] if e['section'] else ''} — {e['day']} الفترة {e['n']}"
+        blocked = bool(e["issues"])
+        pend = [c for c in e["cases"] if c["key"] not in acks]
+        status = "skipped" if e["skip"] else "exists" if e.get("exists") and not blocked else "blocked" if blocked else "warn" if pend else "ok"
+        e["status"] = status
+        for c in e["cases"]:
+            it = cases.setdefault(c["key"], {"key": c["key"], "text": c["text"], "acked": c["key"] in acks, "rows": 0})
+            it["rows"] += 1
+        if e.get("cc") and not e["skip"]:
+            missing.setdefault((e["cc"], e["section"]), {"cc_id": e["cc"], "section": e["section"], "name": row["course_raw"],
+                                                         "where": f"{deps.get(e['dep'], '')} م{e['level']}{' ' + e['section'] if e['section'] else ''}"})
+        conf = [x for x in e["issues"] if "تعارض" in x]
+        if conf and not e["skip"]:
+            alt_rooms = [{"id": i, "name": nm} for i, nm in rooms.items() if i != e["r"] and _free({**e, "t": None, "dep": None}, e["day"], e["n"], e["a"], e["z"], i)][:10] \
+                if any("قاعة" in x for x in conf) else []
+            alt_cells = []
+            for d in wdays:
+                for n2, (s2, e2) in sorted(tpl.items()):
+                    if (d, n2) != (e["day"], e["n"]) and _free(e, d, n2, _m(s2), _m(e2), e["r"]):
+                        alt_cells.append({"day": d, "slot_number": n2, "label": f"{d} {FEM_NAME.get(n2, n2)}"})
+            conflicts.append({"i": row["i"], "label": lab, "course": row["course_raw"], "teacher": row.get("teacher_raw"), "room": row.get("room_raw"),
+                              "messages": conf, "rooms": alt_rooms, "cells": alt_cells[:14]})
+        out_rows.append({"i": row["i"], "sheet": row["sheet"], "label": lab, "day": e["day"], "slot_number": e["n"], "time": f"{e['start']}–{e['end']}" if e["start"] else "",
+                         "course": e.get("cname") or row["course_raw"], "teacher": teachers.get(e["t"]) or row.get("teacher_raw") or "",
+                         "room": rooms.get(e["r"]) or row.get("room_raw") or "", "group": row.get("group_raw") or "", "status": status,
+                         "issues": e["issues"], "notes": e["notes"], "cases": [c["key"] for c in e["cases"]], "moved": bool(row.get("o_day") or row.get("o_slot") or row.get("o_room_id"))})
+    cnt = {k: sum(1 for r in out_rows if r["status"] == k) for k in ("ok", "exists", "blocked", "warn", "skipped")}
+    return {"rows": out_rows, "eff": eff, "counts": {**cnt, "total": len(out_rows)}, "names": sorted(names.values(), key=lambda x: (x["kind"], x["raw"])),
+            "conflicts": conflicts, "cases": list(cases.values()), "missing": list(missing.values()),
+            "sheets": [{"index": i, "name": s["name"], "department_raw": s.get("department_raw", ""), "department_id": s.get("department_id") or "",
+                        "department_name": deps.get(s.get("department_id"), ""), "level": s.get("level"), "section": s.get("section") or "", "rows": s.get("rows", 0),
+                        "error": s.get("error", "")} for i, s in enumerate(sheets)],
+            "options": {"departments": [{"id": k, "name": v} for k, v in b["_deps"].items()], "teachers": [{"id": k, "name": v} for k, v in sorted(teachers.items(), key=lambda x: x[1])],
+                        "rooms": [{"id": k, "name": v} for k, v in sorted(rooms.items(), key=lambda x: x[1])]},
+            "semester_name": (semdoc or {}).get("name", "")}
+
+
+def _public(b: dict, an: dict) -> dict:
+    return {"id": str(b["_id"]), "filename": b.get("filename", ""), "status": b.get("status"), "created_at": b.get("created_at"), "progress": b.get("progress"),
+            "results": b.get("results"), "parse_errors": b.get("parse_errors") or [], "can_commit": b.get("status") == "draft" and an["counts"]["blocked"] == 0 and an["counts"]["warn"] == 0 and an["counts"]["ok"] > 0,
+            **{k: v for k, v in an.items() if k != "eff"}}
+
+
+# ───────────────────────── القالب ─────────────────────────
+@router.get("/schedule-upload/template")
+async def upload_template(faculty_id: str, department_id: str = "", current_user: dict = Depends(get_current_user)):
+    _can(current_user)
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
+    db = get_db()
+    deps = await _allowed_deps(db, current_user, faculty_id)
+    if department_id:
+        deps = {k: v for k, v in deps.items() if k == department_id}
+    if not deps:
+        raise HTTPException(status_code=403, detail="لا أقسام ضمن نطاق صلاحياتك في هذه الكلية")
+    tpl, wdays = await _tpl(db, faculty_id)
+    if not tpl or not wdays:
+        raise HTTPException(status_code=400, detail="عرّف الفترات وأيام العمل للكلية أولاً")
+    fac = await db.faculties.find_one({"_id": ObjectId(faculty_id)}) or {}
+    sem = _ss.current()
+    semdoc = await db.semesters.find_one({"_id": ObjectId(sem)}) if sem and ObjectId.is_valid(sem) else {}
+    groups = set()
+    async for c in db.courses.find({"department_id": {"$in": list(deps)}, "is_active": {"$ne": False}, **({"semester_id": sem} if sem else {})}, {"department_id": 1, "level": 1, "section": 1}):
+        groups.add((c["department_id"], int(c.get("level") or 1), c.get("section") or ""))
+    if not groups:
+        q = {"department_id": {"$in": list(deps)}, "is_active": {"$ne": False}, **({"term": semdoc["term"]} if (semdoc or {}).get("term") else {})}
+        async for c in db.curriculum_courses.find(q, {"department_id": 1, "level": 1}):
+            groups.add((c["department_id"], int(c.get("level") or 1), ""))
+    groups = sorted(groups, key=lambda g: (deps[g[0]], g[1], g[2])) or [(k, 1, "") for k in deps]
+    wb = Workbook()
+    wb.remove(wb.active)
+    thin = Side(style="thin", color="94A3B8")
+    box, mid = Border(left=thin, right=thin, top=thin, bottom=thin), Alignment(horizontal="center", vertical="center", wrap_text=True)
+    head = PatternFill("solid", fgColor="1A2540")
+    used = set()
+    for dep, lvl, sec in groups:
+        title = re.sub(r"[\\/*?:\[\]]", " ", f"{deps[dep][:18]} م{lvl}{' ' + sec if sec else ''}")[:31]
+        while title in used:
+            title = title[:29] + "ـ"
+        used.add(title)
+        ws = wb.create_sheet(title)
+        ws.sheet_view.rightToLeft = True
+        for r, (k, v) in enumerate((("الكلية", fac.get("name", "")), ("القسم", deps[dep]), ("المستوى", lvl), ("الشعبة", sec), ("الفصل", (semdoc or {}).get("name", ""))), 1):
+            ws.cell(row=r, column=1, value=k).font = Font(bold=True)
+            ws.cell(row=r, column=2, value=v)
+        cols = ["اليوم"] + [f"{FEM_NAME.get(n, n)}\n{s}–{e}" for n, (s, e) in sorted(tpl.items())]
+        for c, v in enumerate(cols, 1):
+            x = ws.cell(row=7, column=c, value=v)
+            x.font, x.fill, x.alignment, x.border = Font(bold=True, color="FFFFFF"), head, mid, box
+            ws.column_dimensions[x.column_letter].width = 14 if c == 1 else 30
+        ws.row_dimensions[7].height = 34
+        for r, d in enumerate(wdays, 8):
+            ws.row_dimensions[r].height = 62
+            for c in range(1, len(cols) + 1):
+                x = ws.cell(row=r, column=c, value=d if c == 1 else None)
+                x.alignment, x.border = mid, box
+                if c == 1:
+                    x.font = Font(bold=True)
+    ws = wb.create_sheet("تعليمات")
+    ws.sheet_view.rightToLeft = True
+    for r, t in enumerate(("كل ورقة = شعبة واحدة. لا تغيّر خانات (القسم/المستوى/الشعبة) إلا عند نسخ الورقة لشعبة أخرى.",
+                           "كل خانة ثلاثة أسطر بهذا الترتيب: المقرر ثم المدرس ثم القاعة (Alt+Enter لسطر جديد). الخانة الفارغة = لا محاضرة.",
+                           "الأوقات في رأس الأعمدة تُعتمد كما تكتبونها حتى لو خالفت إعدادات النظام.",
+                           "مقرر لمجموعة من الشعبة: أضف سطراً رابعاً «مجموعة: الاسم».",
+                           "الأسماء المختلفة عن النظام تظهر في المعاينة لتختاروا مطابقها مرة واحدة ثم تُحفظ."), 1):
+        ws.cell(row=r, column=1, value=t)
+    ws.column_dimensions["A"].width = 110
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    return StreamingResponse(buf, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                             headers={"Content-Disposition": f"attachment; filename*=UTF-8''{__import__('urllib.parse').parse.quote('نموذج البرنامج الأسبوعي ' + export_stamp())}.xlsx"})
+
+
+# ───────────────────────── الرفع والمعاينة ─────────────────────────
+@router.post("/schedule-upload/batches")
+async def create_batch(faculty_id: str = Form(...), file: UploadFile = File(...), current_user: dict = Depends(get_current_user)):
+    _can(current_user)
+    db = get_db()
+    allowed = await _allowed_deps(db, current_user, faculty_id)
+    if not allowed:
+        raise HTTPException(status_code=403, detail="الكلية خارج نطاق صلاحياتك")
+    sem = _ss.current()
+    if not sem:
+        raise HTTPException(status_code=400, detail="لا يوجد فصل نشط")
+    from openpyxl import load_workbook
+    try:
+        wb = load_workbook(io.BytesIO(await file.read()), data_only=True)
+    except Exception:
+        raise HTTPException(status_code=400, detail="تعذر قراءة الملف — تأكد أنه ملف Excel (.xlsx) سليم")
+    tpl, _ = await _tpl(db, faculty_id)
+    nums = sorted(tpl)
+    dn = {_ckey(v): k for k, v in {str(d["_id"]): d.get("name", "") async for d in db.departments.find({"faculty_id": faculty_id}, {"name": 1})}.items()}
+    da = {a["key"]: a["target_id"] async for a in db.schedule_upload_aliases.find({"faculty_id": faculty_id, "kind": "department"})}
+    sheets, rows, errors = [], [], []
+    for ws in wb.worksheets:
+        if _norm(ws.title) == _norm("تعليمات"):
+            continue
+        p = _parse_sheet(ws)
+        meta = p.get("meta") or {}
+        draw = meta.get("department", "")
+        sh = {"name": ws.title, "department_raw": draw, "department_id": dn.get(_ckey(draw)) or da.get(_ckey(draw)) or "",
+              "level": _level(meta.get("level") or "") or _level(ws.title), "section": (meta.get("section") or "").strip(), "rows": 0}
+        if p.get("error"):
+            sh["error"] = p["error"]
+            errors.append(f"ورقة «{ws.title}»: {p['error']} — تُخطّيت")
+            sheets.append(sh)
+            continue
+        col_slot = {}
+        for k, pr in enumerate(p["periods"]):
+            col_slot[pr["col"]] = pr["ordinal"] or (nums[k] if k < len(nums) else k + 1)
+        pmap = {pr["col"]: pr for pr in p["periods"]}
+        for (day, col), lines in p["cells"].items():
+            grp = next((x for x in lines if _norm(x).startswith("مجموعه")), None)
+            rest = [x for x in lines if x is not grp]
+            if len(rest) > 3:
+                errors.append(f"ورقة «{ws.title}» {day} {pmap[col]['label']}: أكثر من ثلاثة أسطر — أُخذت الثلاثة الأولى ({' / '.join(rest[3:])} أُهملت)")
+            rows.append({"i": len(rows), "sheet": len(sheets), "day": day, "slot_number": col_slot[col], "start": pmap[col]["start"], "end": pmap[col]["end"],
+                         "course_raw": rest[0], "teacher_raw": rest[1] if len(rest) > 1 else "", "room_raw": rest[2] if len(rest) > 2 else "",
+                         "group_raw": grp.partition(":")[2].strip() or re.sub(r"^\S+\s*", "", grp) if grp else ""})
+            sh["rows"] += 1
+        sheets.append(sh)
+    if not rows:
+        raise HTTPException(status_code=400, detail="لم تُقرأ أي خانة من الملف. " + " ".join(errors[:3]))
+    doc = {"faculty_id": faculty_id, "semester_id": sem, "filename": file.filename or "", "status": "draft", "sheets": sheets, "rows": rows, "parse_errors": errors,
+           "acks": [], "created_by": current_user["id"], "created_by_name": current_user.get("full_name") or current_user.get("username") or "", "created_at": datetime.now(timezone.utc).isoformat()}
+    r = await db.schedule_upload_batches.insert_one(doc)
+    return {"id": str(r.inserted_id), "rows": len(rows), "sheets": len(sheets)}
+
+
+@router.get("/schedule-upload/batches")
+async def list_batches(faculty_id: str, current_user: dict = Depends(get_current_user)):
+    _can(current_user)
+    db = get_db()
+    if not await _allowed_deps(db, current_user, faculty_id):
+        raise HTTPException(status_code=403, detail="الكلية خارج نطاق صلاحياتك")
+    out = []
+    async for b in db.schedule_upload_batches.find({"faculty_id": faculty_id, "status": {"$ne": "discarded"}}, {"filename": 1, "status": 1, "created_at": 1, "created_by_name": 1, "progress": 1}).sort("_id", -1).limit(15):
+        out.append({"id": str(b["_id"]), "filename": b.get("filename", ""), "status": b.get("status"), "created_at": b.get("created_at"), "by": b.get("created_by_name", ""),
+                    "created": (b.get("progress") or {}).get("ok", 0)})
+    return out
+
+
+@router.get("/schedule-upload/batches/{batch_id}")
+async def get_batch(batch_id: str, current_user: dict = Depends(get_current_user)):
+    db = get_db()
+    b = await _batch(db, current_user, batch_id)
+    return _public(b, await _analyze(db, b))
+
+
+class SheetPatch(BaseModel):
+    department_id: Optional[str] = None
+    level: Optional[int] = None
+    section: Optional[str] = None
+
+
+@router.put("/schedule-upload/batches/{batch_id}/sheets/{index}")
+async def patch_sheet(batch_id: str, index: int, data: SheetPatch, current_user: dict = Depends(get_current_user)):
+    db = get_db()
+    b = await _batch(db, current_user, batch_id)
+    _draft(b)
+    if not 0 <= index < len(b["sheets"]):
+        raise HTTPException(status_code=404, detail="الورقة غير موجودة")
+    upd = {f"sheets.{index}.{k}": v for k, v in data.dict().items() if v is not None}
+    if data.department_id:
+        if data.department_id not in b["_deps"]:
+            raise HTTPException(status_code=403, detail="القسم خارج نطاق صلاحياتك")
+        raw = b["sheets"][index].get("department_raw")
+        if raw:
+            await db.schedule_upload_aliases.update_one({"faculty_id": b["faculty_id"], "kind": "department", "key": _ckey(raw), "ctx": ""},
+                                                        {"$set": {"target_id": data.department_id, "raw": raw}}, upsert=True)
+    if upd:
+        await db.schedule_upload_batches.update_one({"_id": b["_id"]}, {"$set": upd})
+    return {"message": "تم"}
+
+
+class NameItem(BaseModel):
+    kind: str  # course | teacher | room
+    raw: str
+    ctx: str = ""
+    target: str  # معرّف المدرس/القاعة أو اسم المقرر في النظام
+
+
+class NamesBody(BaseModel):
+    items: List[NameItem]
+
+
+@router.post("/schedule-upload/batches/{batch_id}/names")
+async def resolve_names(batch_id: str, data: NamesBody, current_user: dict = Depends(get_current_user)):
+    """تأكيد مطابقة اسم من الملف باسم في النظام — يُحفظ للكلية فلا يُسأل عنه مرة أخرى"""
+    db = get_db()
+    b = await _batch(db, current_user, batch_id)
+    _draft(b)
+    for it in data.items:
+        if it.kind not in ("course", "teacher", "room") or not it.target.strip():
+            raise HTTPException(status_code=400, detail="بيانات المطابقة غير صالحة")
+        key = _tkey(it.raw) if it.kind == "teacher" else _ckey(it.raw)
+        tgt = {"target_name": it.target} if it.kind == "course" else {"target_id": it.target}
+        await db.schedule_upload_aliases.update_one({"faculty_id": b["faculty_id"], "kind": it.kind, "key": key, "ctx": it.ctx if it.kind == "course" else ""},
+                                                    {"$set": {**tgt, "raw": it.raw, "by": current_user["id"], "at": datetime.now(timezone.utc).isoformat()}}, upsert=True)
+    return {"message": f"حُفظت {len(data.items)} مطابقة"}
+
+
+class RowPatch(BaseModel):
+    skip: Optional[bool] = None
+    day: Optional[str] = None
+    slot_number: Optional[int] = None
+    room_id: Optional[str] = None
+    reset: Optional[bool] = None
+
+
+@router.put("/schedule-upload/batches/{batch_id}/rows/{i}")
+async def patch_row(batch_id: str, i: int, data: RowPatch, current_user: dict = Depends(get_current_user)):
+    db = get_db()
+    b = await _batch(db, current_user, batch_id)
+    _draft(b)
+    if not 0 <= i < len(b["rows"]):
+        raise HTTPException(status_code=404, detail="الخانة غير موجودة")
+    s, u = {}, {}
+    if data.reset:
+        u = {f"rows.{i}.{k}": "" for k in ("o_day", "o_slot", "o_room_id", "skip")}
+    if data.skip is not None:
+        s[f"rows.{i}.skip"] = data.skip
+    if data.day and data.slot_number:
+        if not _norm_day(data.day):
+            raise HTTPException(status_code=400, detail="اليوم غير صالح")
+        s[f"rows.{i}.o_day"], s[f"rows.{i}.o_slot"] = _norm_day(data.day), data.slot_number
+    if data.room_id:
+        s[f"rows.{i}.o_room_id"] = data.room_id
+    if s or u:
+        await db.schedule_upload_batches.update_one({"_id": b["_id"]}, {**({"$set": s} if s else {}), **({"$unset": u} if u else {})})
+    return {"message": "تم"}
+
+
+class AckBody(BaseModel):
+    key: str
+    on: bool = True
+
+
+@router.post("/schedule-upload/batches/{batch_id}/ack")
+async def ack_case(batch_id: str, data: AckBody, current_user: dict = Depends(get_current_user)):
+    db = get_db()
+    b = await _batch(db, current_user, batch_id)
+    _draft(b)
+    await db.schedule_upload_batches.update_one({"_id": b["_id"]}, {"$addToSet" if data.on else "$pull": {"acks": data.key}})
+    return {"message": "تم"}
+
+
+@router.post("/schedule-upload/batches/{batch_id}/generate-offerings")
+async def generate_missing(batch_id: str, current_user: dict = Depends(get_current_user)):
+    """توليد مقررات الفصل الناقصة من الخطة — فقط لما ورد في الملف، لشعبته"""
+    from .curriculum import _has_manage
+    if not _has_manage(current_user):
+        raise HTTPException(status_code=403, detail="توليد المقررات من الخطة يلزمه صلاحية إدارة الخطة الدراسية أو المقررات")
+    db = get_db()
+    b = await _batch(db, current_user, batch_id)
+    _draft(b)
+    an = await _analyze(db, b)
+    sem = await db.semesters.find_one({"_id": ObjectId(b["semester_id"])})
+    made = []
+    for m in an["missing"]:
+        cc = await db.curriculum_courses.find_one({"_id": ObjectId(m["cc_id"])})
+        if not cc or cc.get("department_id") not in b["_deps"]:
+            continue
+        if await db.courses.find_one({"semester_id": b["semester_id"], "curriculum_course_id": m["cc_id"], "section": m["section"]}):
+            continue
+        r = await db.courses.insert_one({
+            "curriculum_course_id": m["cc_id"], "semester_id": b["semester_id"], "code": cc.get("code"), "name": cc.get("name"), "credit_hours": cc.get("credit_hours", 3),
+            "weekly_hours": cc.get("weekly_hours"), "department_id": cc.get("department_id"), "faculty_id": cc.get("faculty_id"), "level": cc.get("level"), "term": cc.get("term"),
+            "section": m["section"], "room": "", "teacher_id": None, "is_active": True, "academic_year": (sem or {}).get("academic_year") or "",
+            "created_at": datetime.now(timezone.utc), "created_by": current_user.get("id"), "auto_generated": True, "upload_batch_id": str(b["_id"])})
+        made.append(str(r.inserted_id))
+    if made:
+        await db.schedule_upload_batches.update_one({"_id": b["_id"]}, {"$push": {"created_course_ids": {"$each": made}}})
+        await log_activity(current_user, "generate_offerings", "courses", str(b["_id"]), b.get("filename", ""), {"summary": f"توليد {len(made)} مقرراً من الخطة عبر رفع البرنامج الأسبوعي"})
+    return {"message": f"وُلّد {len(made)} مقرراً من الخطة", "created": len(made)}
+
+
+# ───────────────────────── الاعتماد والتراجع ─────────────────────────
+async def _run_commit(db, b: dict, todo: list, user: dict):
+    srv, res, ok, ids = _server(), [], 0, []
+    done_course = set()
+    for k, e in enumerate(todo):
+        err, sid = "", None
+        try:
+            if (e.get("reassign") or e.get("assign")) and e["c"] not in done_course:
+                done_course.add(e["c"])
+                try:
+                    await srv.update_course(e["c"], srv.CourseUpdate(teacher_id=e["t"]), user)
+                except HTTPException as x:
+                    if e.get("reassign"):
+                        raise
+                    err = f"لم يُسند المدرس للمقرر ({x.detail}) — الخانة أُضيفت"
+            tok = W._PREF_ACK.set(any(c["key"].split(":")[0] in ("unavail", "max") for c in e["cases"]))
+            try:
+                r = await W.create_schedule_slot(W.ScheduleSlotCreate(
+                    faculty_id=b["faculty_id"], department_id=e["dep"], level=int(e["level"]), section=e["section"], day=e["day"], slot_number=e["n"],
+                    course_id=e["c"], teacher_id=e["t"], room_id=e["r"], group=e["g"] or None), user)
+            finally:
+                W._PREF_ACK.reset(tok)
+            sid = r["id"]
+            ids.append(sid)
+            ok += 1
+        except HTTPException as x:
+            d = x.detail
+            err = "؛ ".join(d.get("conflicts") or [d.get("message", "")]) if isinstance(d, dict) else str(d)
+        except Exception as x:  # noqa: BLE001
+            err = f"خطأ غير متوقع: {x}"
+        res.append({"i": e["i"], "ok": bool(sid), "slot_id": sid, "error": err})
+        if k % 5 == 4 or k == len(todo) - 1:
+            await db.schedule_upload_batches.update_one({"_id": b["_id"]}, {"$set": {"progress": {"done": k + 1, "total": len(todo), "ok": ok, "stage": "إضافة الخانات"}}})
+    by_i = {r["i"]: r for r in res}
+    pins = sorted([e for e in todo if by_i[e["i"]]["ok"] and (e.get("pin") or e.get("dur"))], key=lambda e: (e["day"], -(e["a"] or 0)))
+    for k, e in enumerate(pins):
+        try:
+            await W.update_schedule_slot(by_i[e["i"]]["slot_id"], W.ScheduleSlotUpdate(pinned_start_time=e.get("pin"), duration_minutes=e.get("dur")), user)
+        except HTTPException as x:
+            d = x.detail
+            by_i[e["i"]]["error"] = "أُضيفت بوقت الفترة — تعذّر تثبيت وقت الملف: " + ("؛ ".join(d.get("conflicts") or [d.get("message", "")]) if isinstance(d, dict) else str(d))
+        except Exception as x:  # noqa: BLE001
+            by_i[e["i"]]["error"] = f"أُضيفت بوقت الفترة — تعذّر تثبيت وقت الملف: {x}"
+    await db.schedule_upload_batches.update_one({"_id": b["_id"]}, {"$set": {
+        "status": "committed", "created_slot_ids": ids, "results": {"created": ok, "failed": [r for r in res if not r["ok"]], "notes": [r for r in res if r["ok"] and r["error"]]},
+        "progress": {"done": len(todo), "total": len(todo), "ok": ok, "stage": "اكتمل"}, "committed_at": datetime.now(timezone.utc).isoformat()}})
+    await log_activity(user, "schedule_upload_commit", "weekly_schedule", str(b["_id"]), b.get("filename", ""),
+                       {"summary": f"اعتماد رفع البرنامج الأسبوعي «{b.get('filename', '')}»: {ok} خانة من {len(todo)}"})
+
+
+def _spawn(coro):
+    t = asyncio.create_task(coro)
+    _tasks.add(t)
+    t.add_done_callback(_tasks.discard)
+
+
+@router.post("/schedule-upload/batches/{batch_id}/commit")
+async def commit_batch(batch_id: str, current_user: dict = Depends(get_current_user)):
+    db = get_db()
+    b = await _batch(db, current_user, batch_id)
+    _draft(b)
+    if b.get("semester_id") != _ss.current():
+        raise HTTPException(status_code=400, detail="فصل الجدول تغيّر منذ رفع الملف — ارفع الملف من جديد")
+    an = await _analyze(db, b)
+    c = an["counts"]
+    if c["blocked"] or c["warn"]:
+        raise HTTPException(status_code=409, detail=f"لا يمكن الاعتماد: {c['blocked']} خانة بها مشكلة و{c['warn']} تنتظر موافقة. عالجها أو تخطَّها أولاً.")
+    todo = [an["eff"][r["i"]] for r in an["rows"] if r["status"] == "ok"]
+    if not todo:
+        raise HTTPException(status_code=400, detail="لا توجد خانات جديدة للإضافة")
+    got = await db.schedule_upload_batches.update_one({"_id": b["_id"], "status": "draft"},
+                                                      {"$set": {"status": "committing", "progress": {"done": 0, "total": len(todo), "ok": 0, "stage": "إضافة الخانات"}}})
+    if not got.modified_count:
+        raise HTTPException(status_code=409, detail="الدفعة قيد التنفيذ")
+    _spawn(_run_commit(db, b, todo, current_user))
+    return {"message": f"بدأ إضافة {len(todo)} خانة", "total": len(todo)}
+
+
+async def _run_rollback(db, b: dict, user: dict):
+    ids, n = b.get("created_slot_ids") or [], 0
+    for k, sid in enumerate(ids):
+        try:
+            if await db.weekly_schedule.find_one({"_id": ObjectId(sid)}):
+                await W.delete_schedule_slot(sid, user)
+                n += 1
+        except Exception:  # noqa: BLE001
+            pass
+        if k % 5 == 4:
+            await db.schedule_upload_batches.update_one({"_id": b["_id"]}, {"$set": {"progress": {"done": k + 1, "total": len(ids), "ok": n, "stage": "حذف الخانات"}}})
+    gone = 0
+    for cid in b.get("created_course_ids") or []:
+        if await db.weekly_schedule.find_one({"course_id": cid}) or await db.enrollments.find_one({"course_id": cid}) or await db.lectures.find_one({"course_id": cid}):
+            continue
+        gone += (await db.courses.update_one({"_id": ObjectId(cid), "upload_batch_id": str(b["_id"]), "is_deleted": {"$ne": True}},
+                                             {"$set": {"is_deleted": True, "is_active": False, "deleted_at": datetime.now(timezone.utc)}})).modified_count
+    await db.schedule_upload_batches.update_one({"_id": b["_id"]}, {"$set": {"status": "rolled_back", "rollback": {"slots": n, "courses": gone},
+                                                                              "progress": {"done": len(ids), "total": len(ids), "ok": n, "stage": "اكتمل التراجع"}}})
+    await log_activity(user, "schedule_upload_rollback", "weekly_schedule", str(b["_id"]), b.get("filename", ""),
+                       {"summary": f"تراجع عن رفع «{b.get('filename', '')}»: حُذفت {n} خانة و{gone} مقرراً مولَّداً"})
+
+
+@router.post("/schedule-upload/batches/{batch_id}/rollback")
+async def rollback_batch(batch_id: str, current_user: dict = Depends(get_current_user)):
+    db = get_db()
+    b = await _batch(db, current_user, batch_id)
+    if b.get("status") != "committed":
+        raise HTTPException(status_code=400, detail="التراجع متاح للدفعات المعتمدة فقط")
+    got = await db.schedule_upload_batches.update_one({"_id": b["_id"], "status": "committed"}, {"$set": {"status": "rolling_back"}})
+    if not got.modified_count:
+        raise HTTPException(status_code=409, detail="الدفعة قيد التنفيذ")
+    _spawn(_run_rollback(db, b, current_user))
+    return {"message": "بدأ التراجع"}
+
+
+@router.delete("/schedule-upload/batches/{batch_id}")
+async def discard_batch(batch_id: str, current_user: dict = Depends(get_current_user)):
+    db = get_db()
+    b = await _batch(db, current_user, batch_id)
+    _draft(b)
+    for cid in b.get("created_course_ids") or []:
+        if not (await db.weekly_schedule.find_one({"course_id": cid}) or await db.enrollments.find_one({"course_id": cid})):
+            await db.courses.update_one({"_id": ObjectId(cid), "upload_batch_id": str(b["_id"])}, {"$set": {"is_deleted": True, "is_active": False, "deleted_at": datetime.now(timezone.utc)}})
+    await db.schedule_upload_batches.update_one({"_id": b["_id"]}, {"$set": {"status": "discarded"}})
+    return {"message": "حُذفت المسودة"}

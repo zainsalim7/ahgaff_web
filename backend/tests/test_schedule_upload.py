@@ -1,0 +1,168 @@
+"""رفع البرنامج الأسبوعي: قراءة → مطابقة → تعارضات وبدائل → تفضيلات بموافقة → اعتماد → تراجع (بيانات معزولة تُنظَّف)"""
+import io
+import os
+import time
+
+import pytest
+import requests
+from bson import ObjectId
+from openpyxl import Workbook
+from pymongo import MongoClient
+
+API = os.environ["REACT_APP_BACKEND_URL"].rstrip("/") + "/api"
+db = MongoClient(os.environ["MONGO_URL"])[os.environ["DB_NAME"]]
+TAG = "SUPTEST"
+
+
+def _clean():
+    deps = [str(d["_id"]) for d in db.departments.find({"code": TAG})]
+    cids = [str(c["_id"]) for c in db.courses.find({"department_id": {"$in": deps}})]
+    tids = [str(t["_id"]) for t in db.teachers.find({"seed_tag": TAG})]
+    db.weekly_schedule.delete_many({"department_id": {"$in": deps}})
+    db.teaching_loads.delete_many({"course_id": {"$in": cids}})
+    db.courses.delete_many({"department_id": {"$in": deps}})
+    db.curriculum_courses.delete_many({"department_id": {"$in": deps}})
+    db.teacher_preferences.delete_many({"teacher_id": {"$in": tids}})
+    db.teachers.delete_many({"seed_tag": TAG})
+    db.rooms.delete_many({"seed_tag": TAG})
+    db.schedule_upload_aliases.delete_many({"seed_tag": TAG})
+    for b in db.schedule_upload_batches.find({"filename": {"$regex": TAG}}):
+        db.schedule_upload_aliases.delete_many({"faculty_id": b["faculty_id"], "raw": {"$regex": TAG}})
+    db.schedule_upload_batches.delete_many({"filename": {"$regex": TAG}})
+    db.departments.delete_many({"code": TAG})
+
+
+@pytest.fixture(scope="module")
+def ctx():
+    _clean()
+    sem = db.semesters.find_one({"status": "active"})
+    fac = str(db.faculties.find_one({})["_id"])
+    dep = str(db.departments.insert_one({"name": f"قسم {TAG}", "code": TAG, "faculty_id": fac}).inserted_id)
+    t = {n: str(db.teachers.insert_one({"full_name": n, "is_active": True, "seed_tag": TAG, "faculty_id": fac}).inserted_id)
+         for n in (f"د/ علي صالح عبدالقادر {TAG}", f"أ/ عمر محمد {TAG}", f"أ/ حسن سالم {TAG}")}
+    r = {n: str(db.rooms.insert_one({"name": n, "faculty_id": fac, "is_active": True, "seed_tag": TAG}).inserted_id) for n in (f"قاعة {TAG} 901", f"قاعة {TAG} 902")}
+    c = {}
+    for name, sec in ((f"فقه {TAG} - 1", "أ"), (f"نحو {TAG}", "أ"), (f"فقه {TAG} - 1", "ب"), (f"نحو {TAG}", "ب")):
+        c[(name, sec)] = str(db.courses.insert_one({"name": name, "code": TAG, "department_id": dep, "faculty_id": fac, "level": 1, "section": sec, "semester_id": str(sem["_id"]),
+                                                    "is_active": True, "credit_hours": 3, "teacher_id": None}).inserted_id)
+    db.curriculum_courses.insert_one({"name": f"أصول {TAG}", "code": TAG + "C", "department_id": dep, "faculty_id": fac, "level": 1, "term": sem.get("term"), "is_active": True, "credit_hours": 2})
+    tok = requests.post(f"{API}/auth/login", json={"username": "admin", "password": "admin123"}).json()
+    h = {"Authorization": "Bearer " + (tok.get("access_token") or tok.get("token"))}
+    yield {"fac": fac, "dep": dep, "t": t, "r": r, "c": c, "h": h, "sem": str(sem["_id"])}
+    _clean()
+
+
+def _book(sheets):
+    wb = Workbook()
+    wb.remove(wb.active)
+    for title, sec, cells in sheets:
+        ws = wb.create_sheet(title)
+        for i, (k, v) in enumerate((("القسم", f"قسم {TAG}"), ("المستوى", "الأول"), ("الشعبة", sec)), 1):
+            ws.cell(row=i, column=1, value=k)
+            ws.cell(row=i, column=2, value=v)
+        for j, v in enumerate(("اليوم", "الأولى 8:00–9:30", "الثانية 9:45–11:15", "الثالثة 11:40–1:10"), 1):
+            ws.cell(row=5, column=j, value=v)
+        for i, d in enumerate(("السبت", "الأحد", "الاثنين"), 6):
+            ws.cell(row=i, column=1, value=d)
+            for j in (2, 3, 4):
+                if (d, j - 1) in cells:
+                    ws.cell(row=i, column=j, value="\n".join(cells[(d, j - 1)]))
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+def _get(ctx, bid):
+    r = requests.get(f"{API}/schedule-upload/batches/{bid}", headers=ctx["h"])
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def _wait(ctx, bid, status):
+    for _ in range(60):
+        d = _get(ctx, bid)
+        if d["status"] == status:
+            return d
+        time.sleep(1)
+    raise AssertionError(d["status"])
+
+
+def test_template(ctx):
+    r = requests.get(f"{API}/schedule-upload/template", headers=ctx["h"], params={"faculty_id": ctx["fac"], "department_id": ctx["dep"]})
+    assert r.status_code == 200 and len(r.content) > 3000
+
+
+def test_full_flow(ctx):
+    T1, T2, T3 = f"د/ علي صالح {TAG}", f"أ/ عمر محمد {TAG}", f"أ/ حسن سالم {TAG}"  # T1 اسم ثلاثي والنظام رباعي
+    R1, R2 = f"قاعة {TAG} 901", f"قاعة {TAG} 902"
+    a = {("السبت", 1): [f"فقه {TAG} -1", T1, R1],            # اختلاف مسافة في اسم المقرر → مطابقة تلقائية
+         ("السبت", 3): [f"نحو {TAG}", T2, R1],               # وقت يخالف وقت الفترة → تثبيت
+         ("الأحد", 1): [f"أصول {TAG}", T3, R2],              # في الخطة وغير مولَّد
+         ("الاثنين", 2): [f"النحو {TAG}", T2, R2]}            # اسم مقرر غير مطابق
+    b = {("السبت", 1): [f"نحو {TAG}", T1, R2],               # تعارض مدرس مع شعبة أ
+         ("الأحد", 2): [f"فقه {TAG} - 1", T3, R1]}
+    db.teacher_preferences.insert_one({"teacher_id": ctx["t"][T3], "max_daily_lectures": 3, "unavailable_periods": [{"day": "الأحد", "slot_number": 2}], "unavailable_days": [], "unavailable_slots": []})
+    f = {"file": (f"{TAG}.xlsx", _book([("م1 أ", "أ", a), ("م1 ب", "ب", b)]), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")}
+    r = requests.post(f"{API}/schedule-upload/batches", headers=ctx["h"], data={"faculty_id": ctx["fac"]}, files=f)
+    assert r.status_code == 200, r.text
+    bid = r.json()["id"]
+    assert r.json()["rows"] == 6
+    d = _get(ctx, bid)
+    assert [s["department_id"] for s in d["sheets"]] == [ctx["dep"]] * 2 and [s["section"] for s in d["sheets"]] == ["أ", "ب"]
+    names = {(n["kind"], n["raw"]): n for n in d["names"]}
+    assert names[("teacher", T1)]["status"] == "suggest" and names[("teacher", T1)]["suggestion"]["id"] == ctx["t"][f"د/ علي صالح عبدالقادر {TAG}"]
+    assert ("course", f"النحو {TAG}") in names and ("course", f"فقه {TAG} -1") not in names
+    assert len(d["missing"]) == 1 and not d["can_commit"]
+    third = next(x for x in d["rows"] if x["day"] == "السبت" and x["slot_number"] == 3)
+    assert third["time"] == "11:40–13:10" and third["notes"]
+    # تأكيد الأسماء
+    cn = names[("course", f"النحو {TAG}")]
+    r = requests.post(f"{API}/schedule-upload/batches/{bid}/names", headers=ctx["h"], json={"items": [
+        {"kind": "teacher", "raw": T1, "target": names[("teacher", T1)]["suggestion"]["id"]},
+        {"kind": "course", "raw": cn["raw"], "ctx": cn["ctx"], "target": f"نحو {TAG}"}]})
+    assert r.status_code == 200, r.text
+    # توليد المقرر الناقص من الخطة
+    r = requests.post(f"{API}/schedule-upload/batches/{bid}/generate-offerings", headers=ctx["h"])
+    assert r.status_code == 200 and r.json()["created"] == 1, r.text
+    d = _get(ctx, bid)
+    assert not d["names"] and not d["missing"]
+    # تعارض المدرس بين الشعبتين مع بدائل
+    assert len(d["conflicts"]) == 2 and all(any("مدرس" in m for m in c["messages"]) for c in d["conflicts"])
+    cb = next(c for c in d["conflicts"] if "شعبة ب" in c["label"])
+    assert cb["cells"] and {"day": "السبت", "slot_number": 2} == {k: cb["cells"][0][k] for k in ("day", "slot_number")}
+    r = requests.post(f"{API}/schedule-upload/batches/{bid}/commit", headers=ctx["h"])
+    assert r.status_code == 409
+    r = requests.put(f"{API}/schedule-upload/batches/{bid}/rows/{cb['i']}", headers=ctx["h"], json={"day": "السبت", "slot_number": 2})
+    assert r.status_code == 200
+    d = _get(ctx, bid)
+    assert not d["conflicts"] and d["counts"]["blocked"] == 0
+    # تفضيل المدرس: حالة تنتظر موافقة منفردة
+    assert d["counts"]["warn"] == 1 and len(d["cases"]) == 1 and d["cases"][0]["key"].startswith("unavail:")
+    assert requests.post(f"{API}/schedule-upload/batches/{bid}/commit", headers=ctx["h"]).status_code == 409
+    assert requests.post(f"{API}/schedule-upload/batches/{bid}/ack", headers=ctx["h"], json={"key": d["cases"][0]["key"]}).status_code == 200
+    d = _get(ctx, bid)
+    assert d["can_commit"] and d["counts"]["ok"] == 6
+    r = requests.post(f"{API}/schedule-upload/batches/{bid}/commit", headers=ctx["h"])
+    assert r.status_code == 200, r.text
+    d = _wait(ctx, bid, "committed")
+    assert d["results"]["created"] == 6 and not d["results"]["failed"], d["results"]
+    slots = list(db.weekly_schedule.find({"department_id": ctx["dep"]}))
+    assert len(slots) == 6 and all(s.get("semester_id") == ctx["sem"] for s in slots)
+    s3 = next(s for s in slots if s["day"] == "السبت" and s["slot_number"] == 3)
+    assert (s3["actual_start_time"], s3["actual_end_time"]) == ("11:40", "13:10")
+    assert db.courses.find_one({"_id": ObjectId(ctx["c"][(f"فقه {TAG} - 1", "أ")])})["teacher_id"] == ctx["t"][f"د/ علي صالح عبدالقادر {TAG}"]
+    assert d["counts"]["exists"] == 6
+    # إعادة رفع الملف نفسه: الأسماء محفوظة ولا شيء جديد
+    r = requests.post(f"{API}/schedule-upload/batches", headers=ctx["h"], data={"faculty_id": ctx["fac"]}, files=f)
+    d2 = _get(ctx, r.json()["id"])
+    assert not d2["names"] and d2["counts"]["exists"] == 5 and not d2["can_commit"]
+    # تراجع
+    assert requests.post(f"{API}/schedule-upload/batches/{bid}/rollback", headers=ctx["h"]).status_code == 200
+    d = _wait(ctx, bid, "rolled_back")
+    assert db.weekly_schedule.count_documents({"department_id": ctx["dep"]}) == 0
+    assert db.courses.count_documents({"department_id": ctx["dep"], "upload_batch_id": bid, "is_deleted": True}) == 1
+
+
+def test_permission(ctx):
+    r = requests.get(f"{API}/schedule-upload/batches", params={"faculty_id": ctx["fac"]})
+    assert r.status_code in (401, 403)

@@ -15,6 +15,9 @@ from .schedule_notify import notify_time_shifts, notify_slot_teachers
 from models.permissions import Permission
 
 from services import schedule_scope as _ss
+from contextvars import ContextVar
+
+_PREF_ACK: ContextVar[bool] = ContextVar("schedule_pref_ack", default=False)
 router = APIRouter(tags=["الجدول الأسبوعي"])
 
 SCHEDULE_ROLES = {"admin", "dean", "department_head", "registrar"}
@@ -1395,7 +1398,7 @@ async def create_schedule_slot(
 
     # 4. تعارض تفضيلات المعلم
     pref = await db.teacher_preferences.find_one({"teacher_id": data.teacher_id})
-    if pref:
+    if pref and not _PREF_ACK.get():  # أداة الرفع تتجاوز التفضيلات بعد موافقة صريحة على كل حالة
         # 🆕 نستخدم _is_period_unavailable الذي يدمج الشبكة الجديدة + الحقول القديمة
         if _is_period_unavailable(pref, data.day, data.slot_number):
             t = await db.teachers.find_one({"_id": ObjectId(data.teacher_id)})
