@@ -5,9 +5,9 @@ import api from '../../services/api';
 import { downloadBlob } from '../results/resultsUi';
 import { StatTable, Tbl, Brand } from './StatTable';
 
-type Props = { n: number; tkey: string; title: string; endpoint: string; params: Record<string, any>; brand: Brand | null; drill?: boolean };
+type Props = { n: number; tkey: string; title: string; endpoint: string; tab: string; params: Record<string, any>; brand: Brand | null; drill?: boolean; sign?: boolean };
 
-export const Section = ({ n, tkey, title, endpoint, params, brand, drill }: Props) => {
+export const Section = ({ n, tkey, title, endpoint, tab, params, brand, drill, sign }: Props) => {
   const [open, setOpen] = useState(false); const [t, setT] = useState<Tbl | null>(null); const [comp, setComp] = useState<any>(null); const [err, setErr] = useState('');
   const [names, setNames] = useState<{ title: string; rows: any[] } | null>(null); const [q, setQ] = useState('');
   const sig = JSON.stringify(params);
@@ -18,6 +18,7 @@ export const Section = ({ n, tkey, title, endpoint, params, brand, drill }: Prop
       .catch((e) => setErr(e?.response?.data?.detail || 'تعذر تحميل الجدول'));
   }, [open, sig, endpoint, tkey]);
   const excel = () => api.get('/stats-center/export', { params: { ...params, key: tkey, letterhead_id: brand?.id || '' }, responseType: 'blob' }).then((r) => downloadBlob(r.data, `${title}.xlsx`)).catch(() => setErr('تعذر التصدير'));
+  const pdf = () => api.get('/stats-center/pdf', { params: { ...params, tab, key: tkey, letterhead_id: brand?.id || '', sign: !!sign }, responseType: 'blob' }).then((r) => downloadBlob(r.data, `${title}.pdf`)).catch(() => setErr('تعذر تصدير PDF'));
   const cell = (f: any, label: string) => api.get('/stats-center/students/names', { params: f }).then((r) => { setQ(''); setNames({ title: label, rows: r.data }); }).catch(() => setErr('تعذر عرض الأسماء'));
   const miss = comp ? Object.entries(comp.missing as Record<string, number>).filter(([, v]) => v > 0) : [];
   return (
@@ -31,7 +32,7 @@ export const Section = ({ n, tkey, title, endpoint, params, brand, drill }: Prop
         <View style={{ paddingHorizontal: 16, paddingBottom: 16 }}>
           {!t && !err && <ActivityIndicator style={{ marginVertical: 18 }} />}
           {!!err && <Text style={{ color: '#b91c1c', textAlign: 'right', marginTop: 10 }} testID={`stc-sec-error-${tkey}`}>{err}</Text>}
-          {t && <StatTable t={t} hideTitle brand={brand} onExcel={excel} onCell={drill ? cell : undefined} />}
+          {t && <StatTable t={t} hideTitle brand={brand} sign={sign} onExcel={excel} onPdf={pdf} onCell={drill ? cell : undefined} />}
           {t && miss.length > 0 && <Text style={{ textAlign: 'right', color: '#92400e', fontSize: 12, marginTop: 6 }} testID={`stc-sec-missing-${tkey}`}>بيانات غير مسجَّلة (من {comp.total}): {miss.map(([k, v]) => `${k} ${v}`).join(' · ')} — الأرقام المبنية عليها ناقصة بقدر ذلك.</Text>}
           {names && (
             <View style={{ marginTop: 12, borderWidth: 1, borderColor: '#bfdbfe', borderRadius: 10, padding: 12 }} testID="stc-names">

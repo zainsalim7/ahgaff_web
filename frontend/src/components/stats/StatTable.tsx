@@ -23,14 +23,16 @@ export const brandHtml = (b?: Brand | null) => {
   return { head, foot };
 };
 
-export const StatTable = ({ t, onExcel, onCell, brand, hideTitle }: { t: Tbl; onExcel?: () => void; onCell?: (f: any, label: string) => void; brand?: Brand | null; hideTitle?: boolean }) => {
+export const SIGN_HTML = `<table style="width:100%;margin-top:34px;border:0"><tr>${['أعدّه', 'راجعه', 'اعتمده'].map((s) => `<td style="border:0;text-align:center;font-size:13px;line-height:2"><b>${s}</b><br/>الاسم: ............................<br/>التوقيع: ............................<br/>التاريخ: ..... / ..... / ..........</td>`).join('')}</tr></table>`;
+
+export const StatTable = ({ t, onExcel, onPdf, onCell, brand, hideTitle, sign }: { t: Tbl; onExcel?: () => void; onPdf?: () => void; onCell?: (f: any, label: string) => void; brand?: Brand | null; hideTitle?: boolean; sign?: boolean }) => {
   const box = useRef<any>(null);
   const merge = Math.max(t.labels - 1, 0);
   const print = () => {
     const w = window.open('', '_blank'); if (!w || !box.current) return;
     const { head, foot } = brandHtml(brand);
     const date = new Date().toLocaleDateString('ar-EG-u-nu-latn', { year: 'numeric', month: 'long', day: 'numeric' });
-    w.document.write(`<html dir="rtl"><head><title>${t.title}</title><style>@page{size:A4 landscape;margin:10mm}body{font-family:Tahoma,Arial;margin:0;-webkit-print-color-adjust:exact;print-color-adjust:exact}h3{text-align:center;margin:8px 0 12px}table{border-collapse:collapse;width:100%}button{all:unset}thead{display:table-header-group}tr{page-break-inside:avoid}.foot{margin-top:18px}</style></head><body>${head}<h3>${t.title}</h3>${box.current.innerHTML}<p style="font-size:11.5px">${t.note}</p><p style="font-size:11px;color:#475569">تاريخ الإصدار: ${date}</p><div class="foot">${foot}</div></body></html>`);
+    w.document.write(`<html dir="rtl"><head><title>${t.title}</title><style>@page{size:A4 landscape;margin:10mm}body{font-family:Tahoma,Arial;margin:0;-webkit-print-color-adjust:exact;print-color-adjust:exact}h3{text-align:center;margin:8px 0 12px}table{border-collapse:collapse;width:100%}button{all:unset}thead{display:table-header-group}tr{page-break-inside:avoid}.foot{margin-top:18px}</style></head><body>${head}<h3>${t.title}</h3>${box.current.innerHTML}<p style="font-size:11.5px">${t.note}</p><p style="font-size:11px;color:#475569">تاريخ الإصدار: ${date}</p>${sign ? SIGN_HTML : ''}<div class="foot">${foot}</div></body></html>`);
     w.document.close(); w.focus(); setTimeout(() => w.print(), 400);
   };
   return (
@@ -42,8 +44,13 @@ export const StatTable = ({ t, onExcel, onCell, brand, hideTitle }: { t: Tbl; on
           <Ionicons name="download-outline" size={14} color="#0f766e" /><Text style={{ color: '#0f766e', fontWeight: '800', fontSize: 12.5 }}>Excel</Text>
         </TouchableOpacity>
         )}
+        {onPdf && (
+          <TouchableOpacity onPress={onPdf} testID={`stc-pdf-${t.key}`} style={{ flexDirection: 'row-reverse', gap: 5, alignItems: 'center', borderWidth: 1, borderColor: '#b91c1c', borderRadius: 999, paddingVertical: 6, paddingHorizontal: 12 }}>
+            <Ionicons name="document-text-outline" size={14} color="#b91c1c" /><Text style={{ color: '#b91c1c', fontWeight: '800', fontSize: 12.5 }}>PDF</Text>
+          </TouchableOpacity>
+        )}
         <TouchableOpacity onPress={print} testID={`stc-print-${t.key}`} style={{ flexDirection: 'row-reverse', gap: 5, alignItems: 'center', backgroundColor: '#1a2540', borderRadius: 999, paddingVertical: 6, paddingHorizontal: 12 }}>
-          <Ionicons name="print-outline" size={14} color="#fff" /><Text style={{ color: '#fff', fontWeight: '800', fontSize: 12.5 }}>طباعة / PDF</Text>
+          <Ionicons name="print-outline" size={14} color="#fff" /><Text style={{ color: '#fff', fontWeight: '800', fontSize: 12.5 }}>طباعة</Text>
         </TouchableOpacity>
       </View>
       {!t.rows.length ? <Text style={{ textAlign: 'right', color: '#64748b', fontSize: 12.5 }}>لا بيانات لهذا الجدول.</Text> : (
