@@ -20269,6 +20269,7 @@ async def _startup_db_tasks():
         ("schedule_semester_backfill", lambda: schedule_scope.backfill(db)),
         ("schedule_semester_active", lambda: schedule_scope.refresh_active(db, True)),
         ("schedule_times_backfill", lambda: schedule_scope.backfill_times(db)),
+        ("stats_unify_staff_source", lambda: __import__("routes.stats_center", fromlist=["x"]).unify_staff_source(db)),
     ]
     t0 = asyncio.get_event_loop().time()
     for name, fn in steps:

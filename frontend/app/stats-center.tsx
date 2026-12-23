@@ -10,11 +10,11 @@ import { StaffData } from '../src/components/stats/StaffData';
 import { Trends } from '../src/components/stats/Trends';
 
 type Tab = 'students' | 'staff' | 'ministry' | 'trend' | 'data';
-const TABS = [['students', 'الطلبة', 'people'], ['staff', 'الهيئة التدريسية والكادر', 'school'], ['ministry', 'نماذج الوزارة', 'document-text'], ['trend', 'اللقطات والمقارنة', 'trending-up'], ['data', 'بيانات الكادر', 'create']] as const;
+const TABS = [['students', 'الطلبة', 'people'], ['staff', 'الهيئة التدريسية والكادر', 'school'], ['ministry', 'نماذج الوزارة', 'document-text'], ['trend', 'اللقطات والمقارنة', 'trending-up'], ['data', 'اكتمال بيانات الكادر', 'checkmark-done']] as const;
 const ENDPOINT: Record<string, string> = { students: '/stats-center/students', staff: '/stats-center/staff', ministry: '/stats-center/ministry' };
 const HINT: Record<string, string> = {
   students: 'اضغط على عنوان الجدول لعرضه. الأرقام المسطَّرة تُفتح بالنقر لعرض أسماء أصحابها.',
-  staff: 'اضغط على عنوان الجدول لعرضه. المؤهل واللقب والانتماء والحالة الوظيفية تُعبَّأ من تبويب «بيانات الكادر».',
+  staff: 'اضغط على عنوان الجدول لعرضه. المؤهل واللقب والانتماء والحالة الوظيفية تُدخَل في «سجل الموظفين» بالشؤون الإدارية.',
   ministry: 'جداول نموذج التقرير السنوي للوزارة بأعمدتها. اضغط على العنوان لعرض الجدول، أو نزّلها كلها ملف Word بهوية الجامعة.',
 };
 const card = { backgroundColor: '#fff', borderRadius: 14, padding: 16, marginBottom: 14, borderWidth: 1, borderColor: '#e2e8f0' } as const;

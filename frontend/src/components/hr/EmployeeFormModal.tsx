@@ -14,6 +14,7 @@ export const EMPTY_EMP = {
   employee_no: '', full_name: '', category: 'administrative', job_title: '', grade: '', org_unit_id: '', manager_employee_id: '', contract_type: 'permanent',
   hire_date: '', contract_end_date: '', status: 'active', gender: '', nationality: '', national_id: '', id_expiry_date: '', birth_date: '', phone: '', email: '',
   address: '', emergency_contact: '', qualification: '', specialization: '', notes: '', shift_ids: [] as string[],
+  qualification_level: '', academic_rank: '', affiliation: '', end_reason: '', exact_specialization: '', qualification_date: '', qualification_university: '', qualification_country: '', birth_place: '', home_institution: '',
 };
 
 interface Props { open: boolean; onClose: () => void; onSaved: () => void; employee?: any | null; meta: any; units: any[]; }
@@ -45,6 +46,8 @@ export const EmployeeFormModal: React.FC<Props> = ({ open, onClose, onSaved, emp
   const set = (k: string) => (e: any) => setF((p: any) => ({ ...p, [k]: e.target.value }));
   const opt = (m: Record<string, string>) => Object.entries(m || {}).map(([k, v]) => <option key={k} value={k}>{v}</option>);
   const isTeacher = !!employee?.teacher_id;
+  const optL = (a: string[]) => [<option key="" value="">— غير محدد —</option>, ...(a || []).map((v) => <option key={v} value={v}>{v}</option>)];
+  const sel = (k: string, label: string, options: any) => <Field f={f} set={set} k={k} label={label}><select value={f[k] || ''} onChange={set(k)} style={inp} data-testid={`emp-${k}`}>{options}</select></Field>;
 
   const save = async () => {
     setBusy(true); setErr('');
@@ -84,6 +87,7 @@ export const EmployeeFormModal: React.FC<Props> = ({ open, onClose, onSaved, emp
             </div>
           </Field>}
           <Field f={f} set={set} k="status" label="الحالة"><select value={f.status} onChange={set('status')} style={inp} data-testid="emp-status">{opt(meta?.statuses)}</select></Field>
+          {f.status === 'ended' && sel('end_reason', 'سبب انتهاء الخدمة', [<option key="" value="">— غير محدد —</option>, ...opt(meta?.end_reasons)])}
           <Field f={f} set={set} k="contract_type" label="نوع التعاقد"><select value={f.contract_type} onChange={set('contract_type')} style={inp} data-testid="emp-contract_type">{opt(meta?.contract_types)}</select></Field>
           <Field f={f} set={set} k="hire_date" label="تاريخ التعيين" type="date" />
           <Field f={f} set={set} k="contract_end_date" label="نهاية العقد" type="date" />
@@ -102,8 +106,17 @@ export const EmployeeFormModal: React.FC<Props> = ({ open, onClose, onSaved, emp
         </div>
         <div style={{ fontSize: 12, fontWeight: 800, color: '#5b6678', margin: '14px 0 6px', textAlign: 'right' }}>المؤهلات وملاحظات</div>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 10 }}>
-          <Field f={f} set={set} k="qualification" label="المؤهل العلمي" />
-          <Field f={f} set={set} k="specialization" label="التخصص" span={2} />
+          {sel('qualification_level', 'درجة المؤهل (للإحصاء)', optL(meta?.qual_levels))}
+          {f.category === 'academic' ? sel('academic_rank', 'اللقب العلمي', optL(meta?.academic_ranks)) : <div />}
+          {sel('affiliation', 'صفة الانتماء', optL(meta?.affiliations))}
+          <Field f={f} set={set} k="qualification" label="وصف المؤهل (نص حر)" />
+          <Field f={f} set={set} k="specialization" label="التخصص" />
+          <Field f={f} set={set} k="exact_specialization" label="التخصص الدقيق" />
+          <Field f={f} set={set} k="qualification_university" label="الجامعة المتخرج منها" />
+          <Field f={f} set={set} k="qualification_country" label="بلد التخرج" />
+          <Field f={f} set={set} k="qualification_date" label="تاريخ الحصول على المؤهل" />
+          <Field f={f} set={set} k="birth_place" label="محل الميلاد" />
+          <Field f={f} set={set} k="home_institution" label="جهة الانتداب / الجامعة الأم" span={2} />
           <Field f={f} set={set} k="notes" label="ملاحظات" span={3}><textarea value={f.notes || ''} onChange={set('notes')} rows={2} style={{ ...inp, resize: 'vertical' }} data-testid="emp-notes" /></Field>
         </div>
         {err && <div style={{ backgroundColor: '#ffebee', color: '#c62828', padding: '8px 10px', borderRadius: 8, fontSize: 12.5, marginTop: 12, textAlign: 'right' }} data-testid="emp-form-error">{err}</div>}

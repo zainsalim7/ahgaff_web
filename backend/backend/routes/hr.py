@@ -20,7 +20,13 @@ YEMEN_TZ = timezone(timedelta(hours=3))
 P_VIEW, P_MANAGE, P_ORG = "hr_view_employees", "hr_manage_employees", "hr_manage_org"
 UNIT_TYPES = {"presidency": "رئاسة الجامعة", "faculty": "كلية", "department": "قسم أكاديمي", "administration": "إدارة", "office": "مكتب / وحدة"}
 CONTRACT_TYPES = {"permanent": "دائم", "contract": "متعاقد", "part_time": "جزئي", "hourly": "بالساعة", "visiting": "متعاون / زائر"}
-STATUSES = {"probation": "تحت التجربة", "active": "على رأس العمل", "leave": "في إجازة", "suspended": "موقوف", "ended": "منتهية خدمته"}
+STATUSES = {"probation": "تحت التجربة", "active": "على رأس العمل", "leave": "في إجازة", "seconded": "منتدب", "sabbatical": "متفرغ علمياً", "suspended": "موقوف", "ended": "منتهية خدمته"}
+# 📊 بيانات الكادر الموحَّدة (مصدر مركز الإحصاء) — قوائم ثابتة حتى لا تختلف الإدخالات
+QUAL_LEVELS = ["دكتوراه", "ماجستير", "دبلوم عالي", "بكالوريوس / ليسانس", "دبلوم", "ثانوية", "أخرى"]
+ACADEMIC_RANKS = ["أستاذ", "أستاذ مشارك", "أستاذ مساعد", "مدرس", "معيد", "فني"]
+AFFILIATIONS = ["منتمٍ للجامعة", "منتدب من جهة أخرى", "متعاون"]
+END_REASONS = {"retirement": "تقاعد", "death": "وفاة", "termination": "إنهاء خدمة"}
+STAFF_EXTRA = ("qualification_level", "academic_rank", "affiliation", "end_reason", "exact_specialization", "qualification_date", "qualification_university", "qualification_country", "birth_place", "home_institution")
 CATEGORIES = {"academic": "أكاديمي (معلم)", "administrative": "إداري", "technical": "فني", "service": "خدمات مساندة"}
 
 
@@ -297,6 +303,16 @@ class EmployeeIn(BaseModel):
     notes: Optional[str] = ""
     teacher_id: Optional[str] = None
     shift_ids: Optional[List[str]] = None
+    qualification_level: Optional[str] = None
+    academic_rank: Optional[str] = None
+    affiliation: Optional[str] = None
+    end_reason: Optional[str] = None
+    exact_specialization: Optional[str] = None
+    qualification_date: Optional[str] = None
+    qualification_university: Optional[str] = None
+    qualification_country: Optional[str] = None
+    birth_place: Optional[str] = None
+    home_institution: Optional[str] = None
 
 
 def _validate(data: EmployeeIn):
@@ -308,6 +324,9 @@ def _validate(data: EmployeeIn):
         raise HTTPException(status_code=400, detail="نوع التعاقد غير صحيح")
     if data.status not in STATUSES:
         raise HTTPException(status_code=400, detail="الحالة غير صحيحة")
+    for k, lst, lab in (("qualification_level", QUAL_LEVELS, "المؤهل"), ("academic_rank", ACADEMIC_RANKS, "اللقب العلمي"), ("affiliation", AFFILIATIONS, "صفة الانتماء"), ("end_reason", END_REASONS, "سبب انتهاء الخدمة")):
+        if getattr(data, k) and getattr(data, k) not in lst:
+            raise HTTPException(status_code=400, detail=f"قيمة «{lab}» ليست من القائمة")
     for f in ("hire_date", "contract_end_date", "id_expiry_date", "birth_date"):
         v = getattr(data, f)
         if v:
@@ -351,7 +370,8 @@ async def _enrich(db, emps: List[dict]) -> List[dict]:
 
 @router.get("/employees/meta")
 async def employees_meta(current_user: dict = Depends(get_current_user)):
-    return {"categories": CATEGORIES, "contract_types": CONTRACT_TYPES, "statuses": STATUSES, "unit_types": UNIT_TYPES}
+    return {"categories": CATEGORIES, "contract_types": CONTRACT_TYPES, "statuses": STATUSES, "unit_types": UNIT_TYPES,
+            "qual_levels": QUAL_LEVELS, "academic_ranks": ACADEMIC_RANKS, "affiliations": AFFILIATIONS, "end_reasons": END_REASONS}
 
 
 async def _build_query(db, search, org_unit_id, category, status, contract_type) -> dict:
@@ -564,13 +584,21 @@ async def create_employee(data: EmployeeIn, current_user: dict = Depends(get_cur
     if data.teacher_id and await db.employees.find_one({"teacher_id": data.teacher_id}):
         raise HTTPException(status_code=400, detail="هذا المعلم مرتبط بملف إداري آخر")
     doc = {**data.dict(), "employee_no": data.employee_no.strip(), "full_name": data.full_name.strip(), "user_id": None, "created_at": _now(), "created_by_name": current_user.get("full_name", "")}
+    doc.update({k: doc.get(k) or "" for k in STAFF_EXTRA})
     r = await db.employees.insert_one(doc)
+    await _push_rank(db, doc)
     await _history(db, str(r.inserted_id), "created", current_user)
     await log_activity(current_user, "hr_create_employee", "employee", str(r.inserted_id), data.full_name)
     return {"id": str(r.inserted_id), "message": "تمت إضافة الموظف"}
 
 
-TRACKED = ("job_title", "grade", "org_unit_id", "manager_employee_id", "contract_type", "status", "category", "contract_end_date")
+TRACKED = ("job_title", "grade", "org_unit_id", "manager_employee_id", "contract_type", "status", "category", "contract_end_date", "qualification_level", "academic_rank", "affiliation", "end_reason")
+
+
+async def _push_rank(db, emp: dict):
+    """اللقب العلمي يُدخَل من الشؤون الإدارية ويظهر في ملف المعلم المرتبط"""
+    if emp.get("teacher_id") and ObjectId.is_valid(str(emp["teacher_id"])) and emp.get("academic_rank") is not None:
+        await db.teachers.update_one({"_id": ObjectId(str(emp["teacher_id"]))}, {"$set": {"academic_title": emp["academic_rank"] or ""}})
 
 
 @router.put("/employees/{emp_id}")
@@ -592,7 +620,9 @@ async def update_employee(emp_id: str, data: EmployeeIn, current_user: dict = De
     if data.manager_employee_id == emp_id:
         raise HTTPException(status_code=400, detail="لا يمكن أن يكون الموظف مديراً لنفسه")
     upd = {**data.dict(), "employee_no": data.employee_no.strip(), "full_name": data.full_name.strip(), "updated_at": _now()}
+    upd = {k: v for k, v in upd.items() if not (k in STAFF_EXTRA and v is None)}  # نموذج قديم لا يرسل الحقول الجديدة → لا تُمسح
     await db.employees.update_one({"_id": oid}, {"$set": upd})
+    await _push_rank(db, {**upd, "teacher_id": old.get("teacher_id")})
     changes = {k: {"from": old.get(k), "to": upd.get(k)} for k in TRACKED if (old.get(k) or None) != (upd.get(k) or None)}
     if changes:
         await _history(db, emp_id, "updated", current_user, changes)
@@ -784,7 +814,11 @@ IMPORT_COLUMNS = [("employee_no", "الرقم الوظيفي*"), ("full_name", "
                   ("grade", "الدرجة"), ("org_unit", "الوحدة التنظيمية (اسم)"), ("contract_type", "نوع التعاقد (دائم/متعاقد/جزئي/بالساعة)"), ("hire_date", "تاريخ التعيين (YYYY-MM-DD)"),
                   ("contract_end_date", "نهاية العقد"), ("status", "الحالة (تحت التجربة/على رأس العمل/في إجازة/موقوف)"), ("gender", "الجنس"), ("nationality", "الجنسية"),
                   ("national_id", "رقم الهوية/الجواز"), ("id_expiry_date", "انتهاء الهوية"), ("birth_date", "تاريخ الميلاد"), ("phone", "الهاتف"), ("email", "البريد"),
-                  ("qualification", "المؤهل"), ("specialization", "التخصص"), ("manager_no", "الرقم الوظيفي للمدير المباشر"), ("notes", "ملاحظات")]
+                  ("qualification", "المؤهل"), ("specialization", "التخصص"), ("manager_no", "الرقم الوظيفي للمدير المباشر"), ("notes", "ملاحظات"),
+                  ("qualification_level", "درجة المؤهل (دكتوراه/ماجستير/دبلوم عالي/بكالوريوس / ليسانس/دبلوم/ثانوية/أخرى)"), ("academic_rank", "اللقب العلمي (أستاذ/أستاذ مشارك/أستاذ مساعد/مدرس/معيد/فني)"),
+                  ("affiliation", "صفة الانتماء (منتمٍ للجامعة/منتدب من جهة أخرى/متعاون)"), ("end_reason", "سبب انتهاء الخدمة (تقاعد/وفاة/إنهاء خدمة)"), ("exact_specialization", "التخصص الدقيق"),
+                  ("qualification_date", "تاريخ الحصول على المؤهل"), ("qualification_university", "الجامعة المتخرج منها"), ("qualification_country", "بلد التخرج"), ("birth_place", "محل الميلاد"),
+                  ("home_institution", "جهة الانتداب / الجامعة الأم")]
 _REV = lambda m: {v: k for k, v in m.items()}
 
 
@@ -892,12 +926,18 @@ async def _parse_import(db, file: UploadFile, create_units: bool = True):
             if ph_n in seen_phones:
                 errs.append("رقم جوال مكرر داخل الملف")
             seen_phones.add(ph_n)
+        extra = {k: str(rec.get(k) or "").strip() for k in STAFF_EXTRA if str(rec.get(k) or "").strip()}  # الفارغ لا يمسح قيمة محفوظة
+        if extra.get("end_reason"):
+            extra["end_reason"] = _REV(END_REASONS).get(extra["end_reason"], extra["end_reason"])
+        for k, lst, lab in (("qualification_level", QUAL_LEVELS, "درجة المؤهل"), ("academic_rank", ACADEMIC_RANKS, "اللقب العلمي"), ("affiliation", AFFILIATIONS, "صفة الانتماء"), ("end_reason", END_REASONS, "سبب انتهاء الخدمة")):
+            if extra.get(k) and extra[k] not in lst:
+                errs.append(f"{lab}: «{extra[k]}» ليست من القائمة")
         out.append({"row": idx, "errors": errs, "exists": no in existing_nos, "existing_id": existing_nos.get(no), "data": {
             "employee_no": no, "full_name": name, "category": cat or "administrative", "job_title": rec.get("job_title", ""), "grade": rec.get("grade", ""),
             "org_unit_id": unit_id, "org_unit_name": rec.get("org_unit", ""), "new_unit_key": unit_key, "contract_type": ct or "permanent", "status": st or "active", **dates,
             "gender": rec.get("gender", ""), "nationality": rec.get("nationality", ""), "national_id": rec.get("national_id", ""), "phone": rec.get("phone", ""),
             "email": rec.get("email", ""), "qualification": rec.get("qualification", ""), "specialization": rec.get("specialization", ""),
-            "manager_no": rec.get("manager_no", ""), "notes": rec.get("notes", ""),
+            "manager_no": rec.get("manager_no", ""), "notes": rec.get("notes", ""), **extra,
         }})
     return out, list(new_units.values())
 

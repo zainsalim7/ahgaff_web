@@ -47,6 +47,9 @@ async def assert_staff_unique(db, *, employee_no: Optional[str] = None, phone: O
             raise HTTPException(status_code=400, detail=f"رقم الجوال {ph} مسجّل بالفعل للموظف: {e.get('full_name', '')}")
 
 
+RANKS = ("أستاذ", "أستاذ مشارك", "أستاذ مساعد", "مدرس", "معيد", "فني")
+
+
 async def ensure_employee_file(db, teacher: dict, created_by: str = "تلقائي") -> Optional[str]:
     """لكل أكاديمي ملف إداري: ينشئه إن لم يوجد ويعيد معرّفه (idempotent)"""
     tid = str(teacher["_id"])
@@ -64,7 +67,8 @@ async def ensure_employee_file(db, teacher: dict, created_by: str = "تلقائ�
         "hire_date": None, "contract_end_date": None, "status": "active" if teacher.get("is_active", True) else "ended",
         "gender": teacher.get("gender", ""), "nationality": "", "national_id": "", "id_expiry_date": None, "birth_date": None,
         "phone": teacher.get("phone", ""), "email": teacher.get("email", ""), "address": "", "emergency_contact": "", "qualification": teacher.get("qualification", ""),
-        "specialization": teacher.get("specialization", ""), "notes": "", "teacher_id": tid, "user_id": teacher.get("user_id"),
+        "specialization": teacher.get("specialization", ""), "notes": "", "teacher_id": tid,
+        "academic_rank": teacher.get("academic_title") if teacher.get("academic_title") in RANKS else "", "user_id": teacher.get("user_id"),
         "created_at": now, "created_by_name": created_by,
     })
     return str(r.inserted_id)
@@ -74,8 +78,15 @@ async def sync_employee_from_teacher(db, teacher_id: str, upd: dict):
     """مزامنة الاسم/الجوال/البريد/الرقم الوظيفي/الحالة من سجل المعلم إلى ملفه الإداري"""
     m = {"full_name": "full_name", "phone": "phone", "email": "email", "teacher_id": "employee_no", "academic_title": "job_title"}
     s = {m[k]: v for k, v in upd.items() if k in m and v is not None}
+    if upd.get("academic_title") in RANKS or upd.get("academic_title") == "":
+        s["academic_rank"] = upd["academic_title"]
     if "is_active" in upd:
-        s["status"] = "active" if upd["is_active"] else "ended"
+        # لا تُمحى حالة حدّدتها الشؤون الإدارية (منتدب/متفرغ/إجازة/موقوف): التفعيل يعيد «منتهية خدمته» فقط إلى «على رأس العمل»
+        cur = await db.employees.find_one({"teacher_id": teacher_id}, {"status": 1}) or {}
+        if not upd["is_active"]:
+            s["status"] = "ended"
+        elif cur.get("status") == "ended":
+            s["status"] = "active"
     if s:
         s["updated_at"] = datetime.now(timezone.utc).isoformat()
         await db.employees.update_one({"teacher_id": teacher_id}, {"$set": s})

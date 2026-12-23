@@ -81,10 +81,8 @@ class TestStaff:
         r = requests.get(f"{BASE_URL}/api/stats-center/staff/list", headers=admin_h, timeout=60)
         assert r.status_code == 200
         d = r.json()
-        assert d["can_manage"] is True
         assert isinstance(d["rows"], list)
-        field_keys = [f["key"] for f in d["fields"]]
-        assert "qualification_level" in field_keys and "academic_title" in field_keys
+        assert not d["rows"] or {"qualification_level", "academic_title", "job_status"} <= set(d["rows"][0])
 
 
 # ---------- permission guard ----------
@@ -97,9 +95,6 @@ class TestPermissions:
         r = requests.get(f"{BASE_URL}/api/stats-center/staff", headers=noperm_h, timeout=30)
         assert r.status_code == 403
 
-    def test_noperm_sheet_403(self, noperm_h):
-        r = requests.get(f"{BASE_URL}/api/stats-center/staff/sheet", headers=noperm_h, timeout=30)
-        assert r.status_code == 403
 
     def test_noperm_export_403(self, noperm_h):
         r = requests.get(f"{BASE_URL}/api/stats-center/export",
@@ -153,72 +148,6 @@ def pick_employee(admin_h):
     return academic
 
 
-class TestStaffUpdate:
-    def test_update_and_persist(self, admin_h, pick_employee):
-        eid = pick_employee["id"]
-        payload = {"qualification_level": "دكتوراه", "academic_title": "أستاذ مساعد",
-                   "affiliation": "منتمٍ للجامعة", "job_status": "مستمر",
-                   "exact_specialization": "TEST_spec"}
-        r = requests.put(f"{BASE_URL}/api/stats-center/staff/{eid}",
-                         json=payload, headers=admin_h, timeout=30)
-        assert r.status_code == 200, r.text
-        _created_profile_ids.append(eid)
-        # verify via list
-        r2 = requests.get(f"{BASE_URL}/api/stats-center/staff/list", headers=admin_h, timeout=60)
-        row = next(e for e in r2.json()["rows"] if e["id"] == eid)
-        assert row["qualification_level"] == "دكتوراه"
-        assert row["academic_title"] == "أستاذ مساعد"
-        assert row["exact_specialization"] == "TEST_spec"
-
-    def test_update_invalid_option(self, admin_h, pick_employee):
-        r = requests.put(f"{BASE_URL}/api/stats-center/staff/{pick_employee['id']}",
-                         json={"qualification_level": "xyz"}, headers=admin_h, timeout=30)
-        assert r.status_code == 400
-
-    def test_update_unknown_employee(self, admin_h):
-        r = requests.put(f"{BASE_URL}/api/stats-center/staff/doesnotexist000",
-                         json={"qualification_level": "دكتوراه"}, headers=admin_h, timeout=30)
-        assert r.status_code == 404
-
-    def test_sheet_download_and_upload_roundtrip(self, admin_h, pick_employee):
-        r = requests.get(f"{BASE_URL}/api/stats-center/staff/sheet", headers=admin_h, timeout=60)
-        assert r.status_code == 200
-        wb = load_workbook(io.BytesIO(r.content))
-        ws = wb.worksheets[0]
-        head = {str(ws.cell(row=1, column=c).value or "").strip(): c for c in range(1, ws.max_column + 1)}
-        assert "الرقم الوظيفي" in head and "اللقب العلمي" in head
-
-        # Build a small sheet with one valid row + one bad row + one unknown row
-        out = Workbook()
-        s = out.active
-        s.cell(row=1, column=1, value="الرقم الوظيفي")
-        s.cell(row=1, column=2, value="اللقب العلمي")
-        s.cell(row=1, column=3, value="المؤهل")
-        s.cell(row=2, column=1, value=pick_employee["employee_no"])
-        s.cell(row=2, column=2, value="أستاذ")
-        s.cell(row=3, column=1, value=pick_employee["employee_no"])
-        s.cell(row=3, column=3, value="xyz_bad")
-        s.cell(row=4, column=1, value="ZZZ_NOPE_000")
-        s.cell(row=4, column=2, value="أستاذ")
-        buf = io.BytesIO()
-        out.save(buf)
-        buf.seek(0)
-        up = requests.post(f"{BASE_URL}/api/stats-center/staff/sheet",
-                           files={"file": ("sheet.xlsx", buf.getvalue(),
-                                           "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
-                           headers=admin_h, timeout=60)
-        assert up.status_code == 200, up.text
-        body = up.json()
-        assert body["saved"] >= 1
-        assert any("xyz_bad" in e or "xyz" in e for e in body["errors"]), body
-        assert any("ZZZ_NOPE_000" in e for e in body["errors"]), body
-        # verify change applied
-        r2 = requests.get(f"{BASE_URL}/api/stats-center/staff/list", headers=admin_h, timeout=60)
-        row = next(e for e in r2.json()["rows"] if e["id"] == pick_employee["id"])
-        assert row["academic_title"] == "أستاذ"
-
-
-# ---------- no-side-effects regression ----------
 class TestNoSideEffects:
     def test_students_page_still_loads(self, admin_h):
         for path in ("/api/students?limit=1", "/api/student-counts", "/api/employees?limit=1"):

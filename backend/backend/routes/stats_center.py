@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from urllib.parse import quote
 
 from bson import ObjectId
-from fastapi import APIRouter, Body, Depends, File, HTTPException, UploadFile
+from fastapi import APIRouter, Body, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 
 from .assistant_tools import _server
@@ -206,7 +206,6 @@ async def _staff(db, user) -> list:
     facs = {str(f["_id"]): (f.get("name") or "").strip() async for f in db.faculties.find({}, {"name": 1})}
     units = {str(u["_id"]): u.get("name", "") async for u in db.org_units.find({}, {"name": 1})}
     teachers = {str(t["_id"]): t async for t in db.teachers.find({}, {"department_id": 1, "faculty_id": 1, "academic_title": 1})}
-    prof = {p["employee_id"]: p async for p in db.stats_staff_profiles.find({})}
     out = []
     async for e in db.employees.find({"is_deleted": {"$ne": True}}):
         eid = str(e["_id"])
@@ -214,13 +213,22 @@ async def _staff(db, user) -> list:
         if allowed is not None and t.get("department_id") not in allowed:
             continue
         d = deps.get(t.get("department_id")) or {}
-        p = prof.get(eid) or {}
         out.append({"id": eid, "employee_no": e.get("employee_no", ""), "full_name": e.get("full_name", ""), "category": e.get("category") or "", "category_ar": CAT.get(e.get("category"), e.get("category") or NA),
                     "faculty": facs.get(d.get("faculty_id") or t.get("faculty_id")) or units.get(str(e.get("org_unit_id") or "")) or "بلا وحدة", "department": (d.get("name") or "").strip(),
                     "gender": _g(e.get("gender")), "nationality": e.get("nationality") or "", "birth_date": e.get("birth_date") or "", "hire_date": e.get("hire_date") or "",
                     "contract": CONTRACT.get(e.get("contract_type"), NA), "hr_status": e.get("status") or "", "phone": e.get("phone") or "", "specialization": e.get("specialization") or "",
-                    "job_title": e.get("job_title") or "", **{k: p.get(k) or "" for k, _, _ in PROFILE}})
+                    "job_title": e.get("job_title") or "", "qualification_text": e.get("qualification") or "",
+                    "qualification_level": e.get("qualification_level") or "", "academic_title": e.get("academic_rank") or "", "affiliation": e.get("affiliation") or "", "job_status": _job_status(e),
+                    **{k: e.get(k) or "" for k in ("exact_specialization", "qualification_date", "qualification_university", "qualification_country", "birth_place", "home_institution")}})
     return sorted(out, key=lambda x: (x["category"] != "academic", x["faculty"], x["department"], x["full_name"]))
+
+
+def _job_status(e: dict) -> str:
+    """الحالة الوظيفية في تقرير الوزارة مشتقة من حالة الموظف في الشؤون الإدارية (لا إدخال ثانٍ)"""
+    s = e.get("status")
+    if s == "ended":
+        return {"retirement": "متقاعد", "death": "متوفى"}.get(e.get("end_reason"), "إنهاء خدمة")
+    return {"seconded": "منتدب", "sabbatical": "متفرغ علمياً", "suspended": "منقطع"}.get(s, "مستمر")
 
 
 def _gcols(lst, pred):
@@ -276,7 +284,7 @@ async def staff_tables(key: str = "", current_user: dict = Depends(get_current_u
     _need(current_user)
     staff = await _staff(get_db(), current_user)
     ac = [e for e in staff if e["category"] == "academic"]
-    miss = {lab: sum(1 for e in ac if not e[k]) for k, lab, lst in PROFILE if lst}
+    miss = {lab: sum(1 for e in ac if not e[k]) for k, lab, lst in PROFILE if lst and k != "job_status"}
     miss["الجنس"] = sum(1 for e in ac if not e["gender"])
     return {"tables": [t for t in _staff_tables(staff) if not key or t["key"] == key], "completeness": {"total": len(ac), "missing": miss}}
 
@@ -284,117 +292,7 @@ async def staff_tables(key: str = "", current_user: dict = Depends(get_current_u
 @router.get("/stats-center/staff/list")
 async def staff_list(current_user: dict = Depends(get_current_user)):
     _need(current_user)
-    return {"rows": await _staff(get_db(), current_user), "can_manage": current_user.get("role") == "admin" or has_permission(current_user, MANAGE),
-            "fields": [{"key": k, "label": lab, "options": lst} for k, lab, lst in PROFILE]}
-
-
-def _clean(data: dict) -> dict:
-    out = {}
-    for k, lab, lst in PROFILE:
-        if k not in data:
-            continue
-        v = str(data.get(k) or "").strip()
-        if v and lst and v not in lst:
-            raise HTTPException(status_code=400, detail=f"«{lab}»: القيمة «{v}» ليست من القائمة ({'، '.join(lst)})")
-        out[k] = v
-    return out
-
-
-async def _save_profile(db, user, eid: str, upd: dict):
-    await db.stats_staff_profiles.update_one({"employee_id": eid}, {"$set": {**upd, "updated_at": datetime.now(timezone.utc).isoformat(), "updated_by": user.get("full_name") or user.get("username") or ""}}, upsert=True)
-
-
-@router.put("/stats-center/staff/{employee_id}")
-async def staff_update(employee_id: str, data: dict = Body(...), current_user: dict = Depends(get_current_user)):
-    _need(current_user, MANAGE)
-    db = get_db()
-    if employee_id not in {e["id"] for e in await _staff(db, current_user)}:
-        raise HTTPException(status_code=404, detail="الموظف غير موجود ضمن نطاقك")
-    upd = _clean(data)
-    await _save_profile(db, current_user, employee_id, upd)
-    await log_activity(current_user, "stats_staff_profile_update", "stats_staff_profiles", employee_id, "", {"fields": list(upd)})
-    return {"message": "تم الحفظ"}
-
-
-SHEET_FIXED = (("employee_no", "الرقم الوظيفي"), ("full_name", "الاسم"), ("category_ar", "الفئة"), ("faculty", "الكلية / الوحدة"), ("department", "القسم"), ("contract", "نوع العقد"))
-
-
-@router.get("/stats-center/staff/sheet")
-async def staff_sheet(current_user: dict = Depends(get_current_user)):
-    _need(current_user, MANAGE)
-    from openpyxl import Workbook
-    from openpyxl.styles import Font, PatternFill
-    from openpyxl.worksheet.datavalidation import DataValidation
-    staff = await _staff(get_db(), current_user)
-    wb = Workbook()
-    ws = wb.active
-    ws.title = "بيانات الكادر"
-    ws.sheet_view.rightToLeft = True
-    heads = [lab for _, lab in SHEET_FIXED] + [lab for _, lab, _ in PROFILE]
-    for c, t in enumerate(heads, 1):
-        x = ws.cell(row=1, column=c, value=t)
-        x.font = Font(bold=True, color="FFFFFF")
-        x.fill = PatternFill("solid", fgColor="64748B" if c <= len(SHEET_FIXED) else "0F766E")
-        ws.column_dimensions[x.column_letter].width = 26 if c == 2 else 18
-    for r, e in enumerate(staff, 2):
-        for c, v in enumerate([e[k] for k, _ in SHEET_FIXED] + [e[k] for k, _, _ in PROFILE], 1):
-            ws.cell(row=r, column=c, value=v)
-    for i, (_, _, lst) in enumerate(PROFILE):
-        if lst:
-            dv = DataValidation(type="list", formula1='"' + ",".join(lst) + '"', allow_blank=True)
-            ws.add_data_validation(dv)
-            col = ws.cell(row=1, column=len(SHEET_FIXED) + i + 1).column_letter
-            dv.add(f"{col}2:{col}{max(len(staff) + 1, 2)}")
-    w2 = wb.create_sheet("تعليمات")
-    w2.sheet_view.rightToLeft = True
-    for r, t in enumerate(["الأعمدة الرمادية من سجل الموظفين للقراءة فقط — تعديلها هنا لا يغيّر شيئاً.", "عبّئ الأعمدة الخضراء فقط ثم ارفع الملف من مركز الإحصاء. الخانة الفارغة لا تمسح قيمة محفوظة.",
-                           "المطابقة بالرقم الوظيفي — لا تغيّره."] + [f"{lab}: {'، '.join(lst)}" for _, lab, lst in PROFILE if lst], 1):
-        w2.cell(row=r, column=1, value=t)
-    buf = io.BytesIO()
-    wb.save(buf)
-    buf.seek(0)
-    return StreamingResponse(buf, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                             headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote('بيانات الكادر ' + export_stamp())}.xlsx"})
-
-
-@router.post("/stats-center/staff/sheet")
-async def staff_sheet_import(file: UploadFile = File(...), current_user: dict = Depends(get_current_user)):
-    _need(current_user, MANAGE)
-    from openpyxl import load_workbook
-    db = get_db()
-    try:
-        ws = load_workbook(io.BytesIO(await file.read()), data_only=True).worksheets[0]
-    except Exception:
-        raise HTTPException(status_code=400, detail="تعذر قراءة الملف — استخدم الكشف المنزَّل من المركز")
-    head = {str(ws.cell(row=1, column=c).value or "").strip(): c for c in range(1, ws.max_column + 1)}
-    if "الرقم الوظيفي" not in head:
-        raise HTTPException(status_code=400, detail="لم أجد عمود «الرقم الوظيفي»")
-    by_no = {str(e["employee_no"]).strip(): e for e in await _staff(db, current_user)}
-    saved, errors = 0, []
-    for r in range(2, ws.max_row + 1):
-        raw = ws.cell(row=r, column=head["الرقم الوظيفي"]).value
-        no = str(int(raw) if isinstance(raw, float) and raw.is_integer() else raw or "").strip()
-        if not no:
-            continue
-        e = by_no.get(no)
-        if not e:
-            errors.append(f"صف {r}: الرقم الوظيفي «{no}» غير موجود ضمن نطاقك")
-            continue
-        data = {}
-        for k, lab, _ in PROFILE:
-            v = ws.cell(row=r, column=head[lab]).value if lab in head else None
-            if v is not None and str(v).strip():
-                data[k] = str(v.date() if isinstance(v, datetime) else v).strip()
-        try:
-            upd = {k: v for k, v in _clean(data).items() if v != e[k]}
-        except HTTPException as x:
-            errors.append(f"صف {r} ({e['full_name']}): {x.detail}")
-            continue
-        if upd:
-            await _save_profile(db, current_user, e["id"], upd)
-            saved += 1
-    await log_activity(current_user, "stats_staff_sheet_import", "stats_staff_profiles", "", file.filename or "", {"saved": saved, "errors": len(errors)})
-    return {"message": f"حُدّثت بيانات {saved} موظفاً" + (f" · {len(errors)} صف لم يُحفظ" if errors else ""), "saved": saved, "errors": errors[:100]}
+    return {"rows": await _staff(get_db(), current_user)}
 
 
 # ───────────────────────── التصدير ─────────────────────────
@@ -624,7 +522,7 @@ async def _ministry(db, user, want: str = "") -> list:
             r += [n, f"{n * 100 / len(lst):.0f}%" if lst else "0%"]
         rows.append([f, d, len(lst)] + r)
     out.append(_table("m_41", "إحصائية بالحالات الوظيفية لأعضاء هيئة التدريس", [[_h(F, rs=2), _h(D, rs=2), _h("إجمالي عدد أعضاء هيئة التدريس", rs=2)] + [_h(n, cs=2) for n in names],
-                      [_h(x) for _ in names for x in ("عدد", "%")]], rows, 2, "من لم تُسجَّل حالته الوظيفية يدخل في الإجمالي فقط."))
+                      [_h(x) for _ in names for x in ("عدد", "%")]], rows, 2, "الحالة مشتقة من حالة الموظف في الشؤون الإدارية: موقوف = منقطع · منتهية خدمته بلا سبب محدَّد = إنهاء خدمة · غير ذلك = مستمر."))
     stud = (await _student_tables(db, user, "", want in ("", "m_51")))[0][0]
     rows = [[r[0], r[1], r[2]] + [c["v"] if isinstance(c, dict) else c for c in r[3:7]] + (r[7:9] if len(r) > 8 else ["—", "—"]) for r in stud["rows"]]
     out.append(_table("m_51", "انضباط الطلبة على مستوى الكليات والأقسام والتخصصات خلال العام الجامعي", [[_h(F, rs=2), _h("البرنامج / التخصص", rs=2), _h("المستوى الدراسي", rs=2), _h("عدد الطلبة المقيدين", rs=2), _h("خلال العام الدراسي", cs=5)],
@@ -792,3 +690,39 @@ CATALOG = {
 async def catalog(current_user: dict = Depends(get_current_user)):
     _need(current_user)
     return {k: [{"key": a, "title": b} for a, b in v] for k, v in CATALOG.items()}
+
+
+# ───────────────────────── توحيد المصدر: نقل ما عُبّئ في المركز إلى سجل الموظفين (مرة واحدة، يملأ الفارغ فقط) ─────────────────────────
+_Q_TEXT = (("دكتوراه", "دكتوراه"), ("دكتوراة", "دكتوراه"), ("ماجستير", "ماجستير"), ("دبلوم عالي", "دبلوم عالي"), ("بكالوريوس", "بكالوريوس / ليسانس"), ("ليسانس", "بكالوريوس / ليسانس"))
+_JOB_TO_HR = {"منتدب": ("seconded", ""), "متفرغ علمياً": ("sabbatical", ""), "منقطع": ("suspended", ""), "متقاعد": ("ended", "retirement"), "متوفى": ("ended", "death"), "إنهاء خدمة": ("ended", "termination")}
+
+
+async def unify_staff_source(db) -> dict:
+    moved = filled = 0
+    async for p in db.stats_staff_profiles.find({"migrated": {"$ne": True}}):
+        e = await db.employees.find_one({"_id": ObjectId(p["employee_id"])}) if ObjectId.is_valid(str(p.get("employee_id"))) else None
+        if e:
+            s = {dst: p[src] for src, dst in (("qualification_level", "qualification_level"), ("academic_title", "academic_rank"), ("affiliation", "affiliation"), ("exact_specialization", "exact_specialization"),
+                                              ("qualification_date", "qualification_date"), ("qualification_university", "qualification_university"), ("qualification_country", "qualification_country"),
+                                              ("birth_place", "birth_place"), ("home_institution", "home_institution")) if p.get(src) and not e.get(dst)}
+            hr = _JOB_TO_HR.get(p.get("job_status"))
+            if hr and e.get("status") in (None, "", "active"):
+                s["status"] = hr[0]
+                if hr[1]:
+                    s["end_reason"] = hr[1]
+            if s:
+                await db.employees.update_one({"_id": e["_id"]}, {"$set": s})
+                moved += 1
+        await db.stats_staff_profiles.update_one({"_id": p["_id"]}, {"$set": {"migrated": True}})
+    teachers = {str(x["_id"]): x.get("academic_title") async for x in db.teachers.find({"academic_title": {"$in": TITLES}}, {"academic_title": 1})}
+    async for e in db.employees.find({"$or": [{"qualification_level": {"$in": [None, ""]}}, {"academic_rank": {"$in": [None, ""]}}]}, {"qualification": 1, "qualification_level": 1, "academic_rank": 1, "teacher_id": 1}):
+        s, q = {}, str(e.get("qualification") or "").strip()
+        hits = {lvl for word, lvl in _Q_TEXT if word in q}
+        if not e.get("qualification_level") and len(hits) == 1:  # الواضح فقط — غير الواضح يبقى فارغاً ويظهر في تقرير الاكتمال
+            s["qualification_level"] = hits.pop()
+        if not e.get("academic_rank") and teachers.get(str(e.get("teacher_id") or "")):
+            s["academic_rank"] = teachers[str(e["teacher_id"])]
+        if s:
+            await db.employees.update_one({"_id": e["_id"]}, {"$set": s})
+            filled += 1
+    return {"moved": moved, "filled": filled}
