@@ -6,27 +6,28 @@ import api, { facultiesAPI } from '../src/services/api';
 import { PickerField, Opt, downloadBlob } from '../src/components/results/resultsUi';
 import { StatTable, Tbl } from '../src/components/stats/StatTable';
 import { StaffData } from '../src/components/stats/StaffData';
+import { Trends } from '../src/components/stats/Trends';
 
 type Comp = { total: number; missing: Record<string, number> };
-const TABS = [['students', 'الطلبة', 'people'], ['staff', 'الهيئة التدريسية والكادر', 'school'], ['data', 'بيانات الكادر', 'create']] as const;
+const TABS = [['students', 'الطلبة', 'people'], ['staff', 'الهيئة التدريسية والكادر', 'school'], ['ministry', 'نماذج الوزارة', 'document-text'], ['trend', 'اللقطات والمقارنة', 'trending-up'], ['data', 'بيانات الكادر', 'create']] as const;
 const card = { backgroundColor: '#fff', borderRadius: 14, padding: 16, marginBottom: 14, borderWidth: 1, borderColor: '#e2e8f0' } as const;
 
 export default function StatsCenter() {
-  const [tab, setTab] = useState<'students' | 'staff' | 'data'>('students');
+  const [tab, setTab] = useState<'students' | 'staff' | 'ministry' | 'trend' | 'data'>('students');
   const [facs, setFacs] = useState<Opt[]>([]); const [fac, setFac] = useState(''); const [withRes, setWithRes] = useState(false);
   const [d, setD] = useState<{ tables: Tbl[]; completeness: Comp } | null>(null); const [err, setErr] = useState('');
   const [names, setNames] = useState<{ title: string; rows: any[] } | null>(null); const [q, setQ] = useState('');
   useEffect(() => { facultiesAPI.getAll().then((r) => setFacs((r.data || []).map((x: any) => ({ id: x.id || x._id, name: x.name })))).catch(() => {}); }, []);
   const load = useCallback(() => {
-    if (tab === 'data') return;
+    if (tab === 'data' || tab === 'trend') return;
     setD(null); setErr(''); setNames(null);
-    api.get(tab === 'students' ? '/stats-center/students' : '/stats-center/staff', { params: tab === 'students' ? { faculty_id: fac, results: withRes } : {} })
+    api.get(tab === 'students' ? '/stats-center/students' : tab === 'ministry' ? '/stats-center/ministry' : '/stats-center/staff', { params: tab === 'students' ? { faculty_id: fac, results: withRes } : {} })
       .then((r) => setD(r.data)).catch((e) => setErr(e?.response?.data?.detail || 'تعذر تحميل الإحصاءات'));
   }, [tab, fac, withRes]);
   useEffect(() => { load(); }, [load]);
   const excel = (t: Tbl) => api.get('/stats-center/export', { params: { key: t.key, faculty_id: fac, results: withRes }, responseType: 'blob' }).then((r) => downloadBlob(r.data, `${t.title}.xlsx`)).catch(() => setErr('تعذر التصدير'));
   const drill = (t: Tbl, f: any, label: string) => api.get('/stats-center/students/names', { params: f }).then((r) => { setQ(''); setNames({ title: `${t.title} — ${label}`, rows: r.data }); }).catch(() => setErr('تعذر عرض الأسماء'));
-  const miss = d ? Object.entries(d.completeness.missing).filter(([, n]) => n > 0) : [];
+  const miss = d?.completeness ? Object.entries(d.completeness.missing).filter(([, n]) => n > 0) : [];
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: '#f4f6fb' }} edges={['bottom']}>
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 20, paddingBottom: 60, maxWidth: 1250, width: '100%', alignSelf: 'center' }}>
@@ -38,7 +39,7 @@ export default function StatsCenter() {
             </TouchableOpacity>
           ))}
         </View>
-        {tab === 'data' ? <StaffData /> : (
+        {tab === 'data' ? <StaffData /> : tab === 'trend' ? <Trends /> : (
           <>
             {tab === 'students' && (
               <View style={[card, { flexDirection: 'row-reverse', gap: 12, flexWrap: 'wrap', alignItems: 'flex-end' }]}>
@@ -50,6 +51,15 @@ export default function StatsCenter() {
             )}
             {!!err && <Text style={{ color: '#b91c1c', textAlign: 'right', marginBottom: 10 }} testID="stc-error">{err}</Text>}
             {!d && !err && <ActivityIndicator style={{ marginVertical: 30 }} />}
+            {tab === 'ministry' && d && (
+              <View style={[card, { flexDirection: 'row-reverse', gap: 12, flexWrap: 'wrap', alignItems: 'center' }]}>
+                <Text style={{ textAlign: 'right', color: '#475569', fontSize: 12.5, lineHeight: 20, flex: 1, minWidth: 260 }}>جداول من نموذج التقرير السنوي للوزارة (الفصل الثالث: أعضاء هيئة التدريس، وجدول انضباط الطلبة، والكادر الإداري) بأعمدتها. نزّلها ملف Word وانسخها إلى التقرير.</Text>
+                <TouchableOpacity onPress={() => api.get('/stats-center/ministry/docx', { responseType: 'blob' }).then((r) => downloadBlob(r.data, 'نماذج التقرير السنوي.docx')).catch(() => setErr('تعذر التنزيل'))} testID="stc-ministry-docx"
+                  style={{ flexDirection: 'row-reverse', gap: 6, alignItems: 'center', backgroundColor: '#1565c0', borderRadius: 999, paddingVertical: 9, paddingHorizontal: 16 }}>
+                  <Ionicons name="download-outline" size={15} color="#fff" /><Text style={{ color: '#fff', fontWeight: '800' }}>نزّل كل النماذج (Word)</Text>
+                </TouchableOpacity>
+              </View>
+            )}
             {d && miss.length > 0 && (
               <View style={[card, { backgroundColor: '#fffbeb', borderColor: '#fde68a' }]} testID="stc-completeness">
                 <Text style={{ textAlign: 'right', color: '#92400e', fontWeight: '800', marginBottom: 4 }}>اكتمال البيانات ({d.completeness.total} {tab === 'students' ? 'طالباً مقيداً' : 'أكاديمياً'})</Text>

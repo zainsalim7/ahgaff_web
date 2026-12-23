@@ -59,12 +59,21 @@ def _h(t, cs=1, rs=1):
     return {"t": t, "cs": cs, "rs": rs}
 
 
+def _leaves(head: list) -> list:
+    if len(head) == 1:
+        return [h["t"] for h in head[0]]
+    out, sub = [], iter(head[1])
+    for h in head[0]:
+        out += [h["t"]] if h["rs"] > 1 else [f"{h['t']} — {next(sub)['t']}" for _ in range(h["cs"])]
+    return out
+
+
 def _table(key, title, head, rows, labels, note="", total=True):
     tot = None
     if total and rows:
         tot = ["الإجمالي"] + [""] * (labels - 1) + [sum((r[i]["v"] if isinstance(r[i], dict) else r[i]) or 0 for r in rows if isinstance(r[i] if not isinstance(r[i], dict) else r[i]["v"], (int, float)))
                                                     if any(isinstance(r[i]["v"] if isinstance(r[i], dict) else r[i], (int, float)) for r in rows) else "" for i in range(labels, len(rows[0]))]
-    return {"key": key, "title": title, "head": head, "rows": rows, "labels": labels, "total": tot, "note": note}
+    return {"key": key, "title": title, "head": head, "rows": rows, "labels": labels, "total": tot, "note": note, "cols": _leaves(head)[labels:]}
 
 
 # ───────────────────────── الطلبة ─────────────────────────
@@ -395,7 +404,7 @@ async def export_table(key: str, faculty_id: str = "", results: bool = False, cu
     from openpyxl import Workbook
     from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
     db = get_db()
-    tables = (await _student_tables(db, current_user, faculty_id, results))[0] if key.startswith("s_") else _staff_tables(await _staff(db, current_user))
+    tables = (await _ministry(db, current_user)) if key.startswith("m_") else (await _student_tables(db, current_user, faculty_id, results))[0] if key.startswith("s_") else _staff_tables(await _staff(db, current_user))
     t = next((x for x in tables if x["key"] == key), None)
     if not t:
         raise HTTPException(status_code=404, detail="الجدول غير موجود")
@@ -440,3 +449,240 @@ async def export_table(key: str, faculty_id: str = "", results: bool = False, cu
     buf.seek(0)
     return StreamingResponse(buf, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                              headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(t['title'] + ' ' + export_stamp())}.xlsx"})
+
+
+# ───────────────────────── اللقطات الدورية والمقارنة ─────────────────────────
+def _plain(tables: list) -> list:
+    return [{**t, "rows": [[c["v"] if isinstance(c, dict) else c for c in r] for r in t["rows"]]} for t in tables]
+
+
+async def _unscoped(user: dict):
+    if await _server().get_user_scope_filter(user, "students"):
+        raise HTTPException(status_code=403, detail="اللقطات والمقارنة على مستوى الجامعة كلها — متاحة لمن ليس مقيَّداً بكلية أو قسم")
+
+
+async def _take(db, user: dict, label: str, kind: str) -> str:
+    from services import schedule_scope as _ss
+    sem = _ss.current()
+    semdoc = await db.semesters.find_one({"_id": ObjectId(sem)}) if sem and ObjectId.is_valid(sem) else {}
+    now = datetime.now(timezone.utc)
+    students, _ = await _student_tables(db, user, "", kind == "manual")
+    doc = {"label": label or f"{(semdoc or {}).get('name', '')} — {now.strftime('%Y-%m-%d')}".strip(" —"), "kind": kind, "month": now.strftime("%Y-%m"), "semester_id": sem,
+           "semester_name": (semdoc or {}).get("name", ""), "created_at": now.isoformat(), "created_by": user.get("full_name") or user.get("username") or "",
+           "tables": _plain(students) + _staff_tables(await _staff(db, user))}
+    return str((await db.stats_snapshots.insert_one(doc)).inserted_id)
+
+
+@router.get("/stats-center/snapshots")
+async def snapshots(current_user: dict = Depends(get_current_user)):
+    _need(current_user)
+    await _unscoped(current_user)
+    db = get_db()
+    month = datetime.now(timezone.utc).strftime("%Y-%m")
+    if not await db.stats_snapshots.find_one({"month": month, "is_deleted": {"$ne": True}}, {"_id": 1}):
+        await _take(db, current_user, "", "auto")  # لقطة شهرية تلقائية عند أول فتح في الشهر
+    rows = [{"id": str(s["_id"]), "label": s["label"], "kind": s["kind"], "created_at": s["created_at"], "by": s.get("created_by", "")}
+            async for s in db.stats_snapshots.find({"is_deleted": {"$ne": True}}, {"tables": 0}).sort("created_at", -1)]
+    return {"rows": rows, "can_manage": current_user.get("role") == "admin" or has_permission(current_user, MANAGE)}
+
+
+@router.post("/stats-center/snapshots")
+async def snapshot_create(data: dict = Body(default={}), current_user: dict = Depends(get_current_user)):
+    _need(current_user, MANAGE)
+    await _unscoped(current_user)
+    sid = await _take(get_db(), current_user, str(data.get("label") or "").strip()[:80], "manual")
+    await log_activity(current_user, "stats_snapshot_create", "stats_snapshots", sid, "")
+    return {"id": sid, "message": "حُفظت اللقطة"}
+
+
+@router.delete("/stats-center/snapshots/{snap_id}")
+async def snapshot_delete(snap_id: str, current_user: dict = Depends(get_current_user)):
+    _need(current_user, MANAGE)
+    await _unscoped(current_user)
+    r = await get_db().stats_snapshots.update_one({"_id": ObjectId(snap_id)}, {"$set": {"is_deleted": True}}) if ObjectId.is_valid(snap_id) else None
+    if not r or not r.matched_count:
+        raise HTTPException(status_code=404, detail="اللقطة غير موجودة")
+    await log_activity(current_user, "stats_snapshot_delete", "stats_snapshots", snap_id, "")
+    return {"message": "حُذفت اللقطة"}
+
+
+@router.get("/stats-center/snapshots/{snap_id}")
+async def snapshot_get(snap_id: str, current_user: dict = Depends(get_current_user)):
+    _need(current_user)
+    await _unscoped(current_user)
+    s = await get_db().stats_snapshots.find_one({"_id": ObjectId(snap_id), "is_deleted": {"$ne": True}}) if ObjectId.is_valid(snap_id) else None
+    if not s:
+        raise HTTPException(status_code=404, detail="اللقطة غير موجودة")
+    return {"label": s["label"], "created_at": s["created_at"], "tables": s["tables"]}
+
+
+@router.get("/stats-center/trend")
+async def trend(key: str = "", col: int = 0, current_user: dict = Depends(get_current_user)):
+    """تطور عمود واحد من جدول عبر اللقطات المحفوظة (آخر 6) والوضع الحالي"""
+    _need(current_user)
+    await _unscoped(current_user)
+    db = get_db()
+    now = _plain((await _student_tables(db, current_user, "", False))[0]) + _staff_tables(await _staff(db, current_user))
+    if not key:
+        return {"tables": [{"key": t["key"], "title": t["title"], "cols": t["cols"]} for t in now]}
+    cur = next((t for t in now if t["key"] == key), None)
+    if not cur or not 0 <= col < len(cur["cols"]):
+        raise HTTPException(status_code=404, detail="الجدول أو العمود غير موجود")
+    snaps = (await db.stats_snapshots.find({"is_deleted": {"$ne": True}}).sort("created_at", -1).to_list(6))[::-1]
+    L, name = cur["labels"], cur["cols"][col]
+    series, keys = [], []
+    for label, tables in [(s["label"], s["tables"]) for s in snaps] + [("الحالي", now)]:
+        t = next((x for x in tables if x["key"] == key), None)
+        vals = {}
+        if t and name in (t.get("cols") or _leaves(t["head"])[t["labels"]:]):
+            i = t["labels"] + (t.get("cols") or _leaves(t["head"])[t["labels"]:]).index(name)
+            vals = {tuple(r[:L]): r[i] for r in t["rows"]}
+        series.append((label, vals))
+        keys += [k for k in vals if k not in keys]
+    rows = []
+    for k in sorted(keys, key=lambda x: tuple(str(v) for v in x)):
+        vs = [v.get(k, "—") for _, v in series]
+        nums = [v for v in vs if isinstance(v, (int, float))]
+        d = (nums[-1] - nums[0]) if len(nums) > 1 and isinstance(vs[-1], (int, float)) else None
+        rows.append(list(k) + vs + ["—" if d is None else d, "—" if d is None else ("ثبات" if d == 0 else ("نمو" if d > 0 else "تراجع") + (f" {abs(d) * 100 / nums[0]:.0f}%" if nums[0] else ""))])
+    head = [[_h(h["t"]) for h in cur["head"][0][:L]] + [_h(lab) for lab, _ in series] + [_h("التغير"), _h("الاتجاه")]]
+    t = _table("trend", f"تطور «{name}» — {cur['title']}", head, rows, L, "التغير = الحالي ناقص أقدم لقطة معروضة. «—» = لا قيمة في تلك اللقطة.", total=False)
+    return {"table": t, "snapshots": len(snaps)}
+
+
+# ───────────────────────── نماذج التقرير السنوي للوزارة ─────────────────────────
+GS = ("ذ", "إ", "مج")
+DOC_Q = "دكتوراه"
+ASSIST_Q = ("ماجستير", "دبلوم عالي", "بكالوريوس / ليسانس", "دبلوم", "ثانوية", "أخرى")
+
+
+def _g3(lst, pred=lambda e: True):
+    return [sum(1 for e in lst if pred(e) and e["gender"] == "m"), sum(1 for e in lst if pred(e) and e["gender"] == "f"), sum(1 for e in lst if pred(e))]
+
+
+async def _ministry(db, user) -> list:
+    staff = await _staff(db, user)
+    ac_all = [e for e in staff if e["category"] == "academic"]
+    ac = [e for e in ac_all if e["job_status"] not in ("متقاعد", "متوفى", "إنهاء خدمة")]
+    grp = {}
+    for e in ac:
+        grp.setdefault((e["faculty"], e["department"] or "—"), []).append(e)
+    keys, sub4 = sorted(grp), [_h(x) for _ in range(4) for x in GS]
+    F, D = "الكلية / المركز", "القسم العلمي / التخصص"
+    out = []
+    q3 = (("دكتوراه", lambda e: e["qualification_level"] == DOC_Q), ("ماجستير", lambda e: e["qualification_level"] == "ماجستير"),
+          ("بكالوريوس / ليسانس / فني", lambda e: e["qualification_level"] in ASSIST_Q[1:]))
+    rows = [[f, d] + [x for _, p in q3 for x in _g3(grp[(f, d)], p)] + _g3(grp[(f, d)]) for f, d in keys]
+    out.append(_table("m_36", "إحصائية بالكادر الأكاديمي على مستوى الكليات والأقسام العلمية والجنس والمؤهل", [[_h(F, rs=2), _h(D, rs=2)] + [_h(n, cs=3) for n, _ in q3] + [_h("الإجمالي", cs=3)], sub4], rows, 2,
+                      "الإجمالي يشمل من لم يُسجَّل مؤهله؛ «مج» يشمل من لم يُسجَّل جنسه."))
+    c3 = (("ثابت", lambda e: e["contract"] == "ثابت"), ("متفرغ جزئي", lambda e: e["contract"] == "متفرغ جزئي"), ("متعاقد بالساعات", lambda e: e["contract"] == "متعاقد"))
+    for key, title, pick in (("m_37", "إحصائية بالكادر الأكاديمي من حملة الدكتوراه حسب عقد العمل", lambda e: e["qualification_level"] == DOC_Q),
+                             ("m_38", "إحصائية بهيئة التدريس المساعدة حسب عقد العمل", lambda e: e["qualification_level"] in ASSIST_Q)):
+        rows = [[f, d] + [x for _, p in c3 for x in _g3([e for e in grp[(f, d)] if pick(e)], p)] + _g3([e for e in grp[(f, d)] if pick(e)]) for f, d in keys if any(pick(e) for e in grp[(f, d)])]
+        out.append(_table(key, title, [[_h(F, rs=2), _h(D, rs=2)] + [_h(n, cs=3) for n, _ in c3] + [_h("الإجمالي", cs=3)], sub4], rows, 2, "«متعاقد بالساعات» يشمل المتعاقد وبالساعة والمتعاون من سجل الموظفين."))
+    rows = []
+    for f, d in keys:
+        lst = grp[(f, d)]
+        doc = [sum(1 for e in lst if e["qualification_level"] == DOC_Q and e["academic_title"] == t) for t in ("أستاذ", "أستاذ مشارك", "أستاذ مساعد")]
+        nd = sum(1 for e in lst if e["qualification_level"] == DOC_Q)
+        asst = [sum(1 for e in lst if e["qualification_level"] == "ماجستير" and e["academic_title"] != "فني"), sum(1 for e in lst if e["qualification_level"] in ASSIST_Q[1:] and e["academic_title"] != "فني"),
+                sum(1 for e in lst if e["qualification_level"] != DOC_Q and e["academic_title"] == "فني")]
+        rows.append([f, d] + doc + [nd] + asst + [sum(asst), len(lst)])
+    out.append(_table("m_39", "إحصائية بالكادر الأكاديمي بحسب الدرجة العلمية واللقب العلمي", [[_h(F, rs=2), _h(D, rs=2), _h("الدكتوراه", cs=4), _h("الهيئة التدريسية المساعدة", cs=4), _h("الإجمالي الكلي", rs=2)],
+                      [_h("أ"), _h("أ.م"), _h("أ.مساعد"), _h("مج"), _h("م"), _h("ب/ل"), _h("فني"), _h("مج")]], rows, 2,
+                      "أ = أستاذ · أ.م = أستاذ مشارك · أ.مساعد = أستاذ مساعد · م = ماجستير · ب/ل = بكالوريوس/ليسانس. «مج» الدكتوراه يشمل من لم يُسجَّل لقبه؛ الإجمالي الكلي يشمل من لم يُسجَّل مؤهله."))
+    g2 = {}
+    for e in ac_all:
+        g2.setdefault((e["faculty"], e["department"] or "—"), []).append(e)
+    order = ("إنهاء خدمة", "متقاعد", "متوفى", "منقطع", "منتدب", "متفرغ علمياً", "مستمر")
+    names = ("إنهاء خدمة", "متقاعدون", "متوفون", "منقطعون", "منتدبون", "متفرغون علمياً", "مستمرون")
+    rows = []
+    for f, d in sorted(g2):
+        lst, r = g2[(f, d)], []
+        for s in order:
+            n = sum(1 for e in lst if e["job_status"] == s)
+            r += [n, f"{n * 100 / len(lst):.0f}%" if lst else "0%"]
+        rows.append([f, d, len(lst)] + r)
+    out.append(_table("m_41", "إحصائية بالحالات الوظيفية لأعضاء هيئة التدريس", [[_h(F, rs=2), _h(D, rs=2), _h("إجمالي عدد أعضاء هيئة التدريس", rs=2)] + [_h(n, cs=2) for n in names],
+                      [_h(x) for _ in names for x in ("عدد", "%")]], rows, 2, "من لم تُسجَّل حالته الوظيفية يدخل في الإجمالي فقط."))
+    stud = (await _student_tables(db, user, "", True))[0][0]
+    rows = [[r[0], r[1], r[2]] + [c["v"] if isinstance(c, dict) else c for c in r[3:7]] + r[7:9] for r in stud["rows"]]
+    out.append(_table("m_51", "انضباط الطلبة على مستوى الكليات والأقسام والتخصصات خلال العام الجامعي", [[_h(F, rs=2), _h("البرنامج / التخصص", rs=2), _h("المستوى الدراسي", rs=2), _h("عدد الطلبة المقيدين", rs=2), _h("خلال العام الدراسي", cs=5)],
+                      [_h("منتظمون"), _h("منقطعون"), _h("موقفو قيد"), _h("ناجحون"), _h("راسبون")]], rows, 3, "الناجحون والراسبون من مركز النتائج للفصل النشط؛ «—» = لا نتائج. منقطعون = مفصولون."))
+    ad, g3 = [e for e in staff if e["category"] != "academic"], {}
+    for e in ad:
+        g3.setdefault((e["category_ar"], e["qualification_level"] or NA), []).append(e)
+    qo = {q: i for i, q in enumerate(QUALS + [NA])}
+    rows = [[c, q] + _g3(g3[(c, q)], lambda e: e["contract"] == "ثابت") + _g3(g3[(c, q)], lambda e: e["contract"] != "ثابت") + _g3(g3[(c, q)]) for c, q in sorted(g3, key=lambda k: (k[0], qo.get(k[1], 99)))]
+    out.append(_table("m_74", "إحصائية إجمالية بالكادر الإداري والعمالي بحسب المؤهلات والجنس", [[_h("الكادر", rs=2), _h("المؤهل", rs=2), _h("ثابت", cs=3), _h("متعاقد", cs=3), _h("الإجمالي", cs=3)], sub4[:9]], rows, 2))
+    return out
+
+
+@router.get("/stats-center/ministry")
+async def ministry(current_user: dict = Depends(get_current_user)):
+    _need(current_user)
+    return {"tables": await _ministry(get_db(), current_user)}
+
+
+@router.get("/stats-center/ministry/docx")
+async def ministry_docx(current_user: dict = Depends(get_current_user)):
+    """ملف Word أفقي بجداول الوزارة — يُنسخ منه إلى التقرير السنوي"""
+    _need(current_user)
+    from docx import Document
+    from docx.enum.section import WD_ORIENT
+    from docx.enum.table import WD_TABLE_ALIGNMENT
+    from docx.enum.text import WD_ALIGN_PARAGRAPH
+    from docx.oxml import OxmlElement
+    from docx.oxml.ns import qn
+    from docx.shared import Pt
+    tables = await _ministry(get_db(), current_user)
+    doc = Document()
+    sec = doc.sections[0]
+    sec.orientation, sec.page_width, sec.page_height = WD_ORIENT.LANDSCAPE, sec.page_height, sec.page_width
+
+    def rtl(par, bold=False, size=10):
+        par.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        par.paragraph_format._element.get_or_add_pPr().append(OxmlElement("w:bidi"))
+        for run in par.runs:
+            run.font.size, run.font.bold = Pt(size), bold
+            rpr = run._element.get_or_add_rPr()
+            rpr.append(OxmlElement("w:rtl"))
+            for tag in ("w:bCs",) if bold else ():
+                rpr.append(OxmlElement(tag))
+            sz = OxmlElement("w:szCs")
+            sz.set(qn("w:val"), str(size * 2))
+            rpr.append(sz)
+
+    for t in tables:
+        rtl(doc.add_paragraph(t["title"]), True, 13)
+        ncol = sum(h["cs"] for h in t["head"][0])
+        body = t["rows"] + ([t["total"]] if t["total"] else [])
+        tb = doc.add_table(rows=len(t["head"]) + len(body), cols=ncol)
+        tb.style, tb.alignment = "Table Grid", WD_TABLE_ALIGNMENT.CENTER
+        tb._tbl.tblPr.append(OxmlElement("w:bidiVisual"))
+        taken = set()
+        for r, hr in enumerate(t["head"]):
+            c = 0
+            for h in hr:
+                while (r, c) in taken:
+                    c += 1
+                cell = tb.cell(r, c)
+                if h["cs"] > 1 or h["rs"] > 1:
+                    cell = cell.merge(tb.cell(r + h["rs"] - 1, c + h["cs"] - 1))
+                cell.text = h["t"]
+                rtl(cell.paragraphs[0], True)
+                taken.update((rr, cc) for rr in range(r, r + h["rs"]) for cc in range(c, c + h["cs"]))
+                c += h["cs"]
+        for i, row in enumerate(body, len(t["head"])):
+            for c, v in enumerate(row):
+                cell = tb.cell(i, c)
+                cell.text = str(v["v"] if isinstance(v, dict) else v)
+                rtl(cell.paragraphs[0], row is t["total"])
+        if t["note"]:
+            rtl(doc.add_paragraph(t["note"]), False, 9)
+        doc.add_paragraph()
+    buf = io.BytesIO()
+    doc.save(buf)
+    buf.seek(0)
+    return StreamingResponse(buf, media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                             headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote('نماذج التقرير السنوي ' + export_stamp())}.docx"})

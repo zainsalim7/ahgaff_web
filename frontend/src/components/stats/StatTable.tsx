@@ -14,7 +14,7 @@ const span = (rows: any[][], i: number, col: number) => {
   return n;
 };
 
-export const StatTable = ({ t, onExcel, onCell }: { t: Tbl; onExcel: () => void; onCell?: (f: any, label: string) => void }) => {
+export const StatTable = ({ t, onExcel, onCell }: { t: Tbl; onExcel?: () => void; onCell?: (f: any, label: string) => void }) => {
   const box = useRef<any>(null);
   const merge = Math.max(t.labels - 1, 0);
   const print = () => {
@@ -26,9 +26,11 @@ export const StatTable = ({ t, onExcel, onCell }: { t: Tbl; onExcel: () => void;
     <View style={{ backgroundColor: '#fff', borderRadius: 14, padding: 16, marginBottom: 14, borderWidth: 1, borderColor: '#e2e8f0' }} testID={`stc-table-${t.key}`}>
       <View style={{ flexDirection: 'row-reverse', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 10 }}>
         <Text style={{ textAlign: 'right', fontWeight: '800', color: '#1a2540', fontSize: 15, flex: 1 }}>{t.title}</Text>
-        <TouchableOpacity onPress={onExcel} testID={`stc-excel-${t.key}`} style={{ flexDirection: 'row-reverse', gap: 5, alignItems: 'center', borderWidth: 1, borderColor: '#0f766e', borderRadius: 999, paddingVertical: 6, paddingHorizontal: 12 }}>
+        {onExcel && (
+          <TouchableOpacity onPress={onExcel} testID={`stc-excel-${t.key}`} style={{ flexDirection: 'row-reverse', gap: 5, alignItems: 'center', borderWidth: 1, borderColor: '#0f766e', borderRadius: 999, paddingVertical: 6, paddingHorizontal: 12 }}>
           <Ionicons name="download-outline" size={14} color="#0f766e" /><Text style={{ color: '#0f766e', fontWeight: '800', fontSize: 12.5 }}>Excel</Text>
         </TouchableOpacity>
+        )}
         <TouchableOpacity onPress={print} testID={`stc-print-${t.key}`} style={{ flexDirection: 'row-reverse', gap: 5, alignItems: 'center', backgroundColor: '#1a2540', borderRadius: 999, paddingVertical: 6, paddingHorizontal: 12 }}>
           <Ionicons name="print-outline" size={14} color="#fff" /><Text style={{ color: '#fff', fontWeight: '800', fontSize: 12.5 }}>طباعة / PDF</Text>
         </TouchableOpacity>
