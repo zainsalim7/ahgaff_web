@@ -59,12 +59,15 @@ def _times(txt):
     m = re.findall(r"(\d{1,2})\s*[:.]\s*(\d{2})", _digits(txt))
     if len(m) < 2:
         return None, None
-    s, e = (int(m[0][0]) * 60 + int(m[0][1]), int(m[1][0]) * 60 + int(m[1][1]))
-    if s < 7 * 60:
-        s += 720
-    while e <= s:
-        e += 720
-    return _ss._hm(s), _ss._hm(e)
+    raw = [int(m[0][0]) * 60 + int(m[0][1]), int(m[1][0]) * 60 + int(m[1][1])]
+    for s, e in (raw, raw[::-1]):  # النص العربي المستخرج من PDF قد يعكس ترتيب الوقتين
+        if s < 7 * 60:
+            s += 720
+        while e <= s:
+            e += 720
+        if e - s <= 240:
+            return _ss._hm(s), _ss._hm(e)
+    return None, None
 
 
 def _level(txt) -> Optional[int]:
@@ -110,6 +113,13 @@ def _parse_sheet(ws) -> dict:
         periods.append({"col": c, "label": " ".join(t.split()), "start": s, "end": e, "ordinal": n})
     if not periods:
         return {"meta": meta, "error": "لا توجد أعمدة فترات في صف العناوين"}
+    order = sorted(periods, key=lambda x: x["ordinal"]) if all(x["ordinal"] for x in periods) else (periods[::-1] if daycol > periods[-1]["col"] else periods)
+    last = 0
+    for x in order:  # الفترات المسائية تُكتب بلا «م»: 7:30 بعد فترة تنتهي 7:15 مساءً = 19:30
+        a0, a1 = _m(x["start"]), _m(x["end"])
+        if a0 is not None and a0 < last and a0 + 720 >= last:
+            x["start"], x["end"] = _ss._hm(a0 + 720), _ss._hm(a1 + 720)
+        last = _m(x["end"]) or last
     cells, day = {}, ""
     for r in range(hdr + 1, maxr + 1):
         d = _norm_day(_cell(ws, r, daycol).replace("يوم", "").strip())
@@ -518,7 +528,7 @@ async def create_batch(faculty_id: str = Form(...), file: UploadFile = File(...)
     da = {a["key"]: a["target_id"] async for a in db.schedule_upload_aliases.find({"faculty_id": faculty_id, "kind": "department"})}
     sheets, rows, errors = [], [], []
     for ws in wb.worksheets:
-        if _norm(ws.title) == _norm("تعليمات"):
+        if _norm(ws.title) in (_norm("تعليمات"), _norm("ملاحظات القراءة")):
             continue
         p = _parse_sheet(ws)
         meta = p.get("meta") or {}

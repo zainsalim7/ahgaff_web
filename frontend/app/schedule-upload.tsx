@@ -34,6 +34,24 @@ export default function ScheduleUpload() {
     api.post('/schedule-upload/batches', fd, { headers: { 'Content-Type': 'multipart/form-data' } }).then((r) => { setFile(null); setOpen(r.data.id); })
       .catch((e) => fail(e, 'تعذر رفع الملف')).finally(() => setBusy(false));
   };
+  const [job, setJob] = useState<any>(null);
+  const pickPdf = () => {
+    const i = document.createElement('input'); i.type = 'file'; i.accept = '.pdf';
+    i.onchange = (ev: any) => {
+      const f = ev.target.files?.[0]; if (!f) return;
+      const fd = new FormData(); fd.append('file', f); fd.append('faculty_id', fac);
+      setErr(''); setJob({ status: 'running', progress: { done: 0, total: 0 } });
+      api.post('/schedule-upload/pdf', fd, { headers: { 'Content-Type': 'multipart/form-data' } }).then((r) => setJob({ id: r.data.id, status: 'running', progress: { done: 0, total: r.data.pages } }))
+        .catch((e) => { setJob(null); fail(e, 'تعذر رفع الملف'); });
+    };
+    i.click();
+  };
+  useEffect(() => {
+    if (!job?.id || job.status !== 'running') return;
+    const t = setInterval(() => api.get(`/schedule-upload/pdf/${job.id}`).then((r) => setJob(r.data)).catch(() => {}), 3000);
+    return () => clearInterval(t);
+  }, [job?.id, job?.status]);
+  const pdfXlsx = () => api.get(`/schedule-upload/pdf/${job.id}/download`, { responseType: 'blob' }).then((r) => downloadBlob(r.data, `${String(job.filename || 'schedule').replace(/\.pdf$/i, '')} (للمراجعة).xlsx`)).catch((e) => fail(e, 'تعذر التنزيل'));
   const depOpts: Opt[] = deps.filter((x) => x.faculty_id === fac).map((x) => ({ id: x.id || x._id, name: x.name }));
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: '#f4f6fb' }} edges={['bottom']}>
@@ -62,6 +80,25 @@ export default function ScheduleUpload() {
                 </TouchableOpacity>
               </View>
               {!!err && <Text style={{ color: '#b91c1c', textAlign: 'right', marginTop: 10 }} testID="su-error">{err}</Text>}
+            </View>
+            <View style={card} testID="su-pdf-card">
+              <Text style={{ textAlign: 'right', fontWeight: '800', color: '#1a2540', fontSize: 15, marginBottom: 6 }}>عندك الجدول ملف PDF؟</Text>
+              <Text style={{ textAlign: 'right', color: '#64748b', fontSize: 12.5, lineHeight: 20, marginBottom: 10 }}>
+                يُقرأ الملف ويُحوَّل إلى Excel بالنموذج نفسه. راجعه على الأصل وصحّح ما يلزم (الخانات غير المؤكدة مظللة بالأصفر)، ثم ارفعه من الأعلى. الصفحات الممسوحة ضوئياً تُقرأ بالذكاء الاصطناعي وتستهلك من رصيد المفتاح الموحّد، وقراءتها ليست مضمونة 100%.
+              </Text>
+              <View style={{ flexDirection: 'row-reverse', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+                <TouchableOpacity onPress={pickPdf} disabled={!fac || job?.status === 'running'} style={[pill, { borderWidth: 1, borderColor: '#b91c1c', opacity: fac && job?.status !== 'running' ? 1 : 0.45 }]} testID="su-pdf-pick-btn">
+                  <Ionicons name="document-text-outline" size={16} color="#b91c1c" /><Text style={{ color: '#b91c1c', fontWeight: '800' }}>اختر ملف PDF وحوّله</Text>
+                </TouchableOpacity>
+                {job?.status === 'running' && <><ActivityIndicator size="small" /><Text style={{ color: '#475569', fontSize: 12.5 }} testID="su-pdf-progress">جارٍ القراءة: صفحة {Math.min((job.progress?.done || 0) + 1, job.progress?.total || 1)} من {job.progress?.total || '…'} — قد تستغرق كل صفحة نصف دقيقة</Text></>}
+                {job?.status === 'done' && (
+                  <TouchableOpacity onPress={pdfXlsx} style={[pill, { backgroundColor: '#0f766e' }]} testID="su-pdf-download-btn">
+                    <Ionicons name="download-outline" size={16} color="#fff" /><Text style={{ color: '#fff', fontWeight: '800' }}>نزّل ملف Excel للمراجعة</Text>
+                  </TouchableOpacity>
+                )}
+              </View>
+              {job?.summary && <Text style={{ textAlign: 'right', color: '#0f766e', fontSize: 12.5, marginTop: 8 }} testID="su-pdf-summary">قُرئت {job.summary.cells} خانة من {job.summary.pages} صفحة{job.summary.unsure ? ` — ${job.summary.unsure} خانة غير مؤكدة` : ''}.</Text>}
+              {(job?.errors || []).map((x: string, i: number) => <Text key={i} style={{ textAlign: 'right', color: '#b45309', fontSize: 12.5, marginTop: 4 }} testID={`su-pdf-error-${i}`}>• {x}</Text>)}
             </View>
             {!!fac && (
               <View style={card} testID="su-list-card">
