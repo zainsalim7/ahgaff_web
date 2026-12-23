@@ -13,7 +13,15 @@ export const StaffData = () => {
   const router = useRouter();
   const [rows, setRows] = useState<any[] | null>(null); const [err, setErr] = useState('');
   const [q, setQ] = useState(''); const [cat, setCat] = useState(''); const [unit, setUnit] = useState(''); const [openG, setOpenG] = useState(''); const [only, setOnly] = useState(true);
-  useEffect(() => { api.get('/stats-center/staff/list').then((r) => setRows(r.data.rows)).catch((e) => setErr(e?.response?.data?.detail || 'تعذر التحميل')); }, []);
+  const [canManage, setCanManage] = useState(false); const [msg, setMsg] = useState(''); const [busy, setBusy] = useState(false);
+  const remind = async () => {
+    setBusy(true); setMsg('');
+    const d = await api.post('/stats-center/staff/remind', null, { params: { dry: true } }).then((r) => r.data).catch(() => null);
+    if (!d) { setBusy(false); return setMsg('تعذر الإرسال'); }
+    if (!d.reminded) { setBusy(false); return setMsg(`لا أحد يصله التذكير — ${d.no_account} ناقصو البيانات بلا حساب دخول أو لديهم طلب معلّق`); }
+    if (!window.confirm(`سيُرسل إشعار إلى ${d.reminded} موظفاً ليكملوا بياناتهم من التطبيق${d.no_account ? ` (${d.no_account} بلا حساب دخول لن يصلهم)` : ''}. متابعة؟`)) return setBusy(false);
+    api.post('/stats-center/staff/remind').then((r) => setMsg(r.data.message)).catch((e) => setMsg(e?.response?.data?.detail || 'تعذر الإرسال')).finally(() => setBusy(false)); };
+  useEffect(() => { api.get('/stats-center/staff/list').then((r) => { setCanManage(!!r.data.can_manage); setRows(r.data.rows); }).catch((e) => setErr(e?.response?.data?.detail || 'تعذر التحميل')); }, []);
   if (!rows) return <View style={card}>{err ? <Text style={{ color: '#b91c1c', textAlign: 'right' }} testID="stc-staff-error">{err}</Text> : <ActivityIndicator />}</View>;
   const cats: string[] = Array.from(new Set(rows.map((e) => e.category_ar)));
   const units: string[] = Array.from(new Set(rows.filter((e) => !cat || e.category_ar === cat).map((e) => e.faculty))).sort();
@@ -28,6 +36,12 @@ export const StaffData = () => {
         <Text style={{ textAlign: 'right', fontWeight: '800', color: '#1a2540', fontSize: 15, marginBottom: 6 }}>اكتمال بيانات الكادر</Text>
         <Text style={p}>بيانات الكادر تُدخَل في مكان واحد: «سجل الموظفين» في الشؤون الإدارية (درجة المؤهل، اللقب العلمي، صفة الانتماء، الحالة، وغيرها). مركز الإحصاء يقرأ منه فقط. هذه الصفحة تبيّن من ينقصه ماذا؛ اضغط على الاسم لفتح ملفه في سجل الموظفين وتعبئته، أو استعمل «استيراد» في سجل الموظفين للتعبئة الجماعية من Excel.</Text>
         <Text style={{ textAlign: 'right', color: incomplete ? '#b45309' : '#0f766e', fontWeight: '800', marginTop: 8 }} testID="stc-staff-summary">{incomplete} من {rows.length} موظفاً بياناتهم الإحصائية ناقصة</Text>
+        {canManage && incomplete > 0 && (
+          <TouchableOpacity onPress={remind} disabled={busy} testID="stc-staff-remind" style={{ alignSelf: 'flex-end', marginTop: 10, backgroundColor: '#1a2540', borderRadius: 999, paddingVertical: 9, paddingHorizontal: 16, flexDirection: 'row-reverse', gap: 8, alignItems: 'center', opacity: busy ? 0.6 : 1 }}>
+            <Ionicons name="notifications" size={16} color="#fff" /><Text style={{ color: '#fff', fontWeight: '800', fontSize: 13 }}>ذكّر الناقصين بإكمال بياناتهم من التطبيق</Text>
+          </TouchableOpacity>
+        )}
+        {!!msg && <Text style={[p, { marginTop: 8, color: '#1a2540', fontWeight: '700' }]} testID="stc-staff-remind-msg">{msg}</Text>}
       </View>
       <View style={card}>
         <View style={{ flexDirection: 'row-reverse', gap: 10, flexWrap: 'wrap', alignItems: 'flex-end' }}>
