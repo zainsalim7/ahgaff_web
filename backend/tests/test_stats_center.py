@@ -43,7 +43,7 @@ class TestStudents:
         d = r.json()
         assert "tables" in d and "completeness" in d
         keys = [t["key"] for t in d["tables"]]
-        assert keys == ["s_discipline", "s_gender", "s_foreign", "s_accepted", "s_graduates"]
+        assert keys == ["s_discipline", "s_status", "s_gender", "s_foreign", "s_accepted", "s_graduates"]
         for t in d["tables"]:
             assert "head" in t and "rows" in t
         assert isinstance(d["completeness"].get("total"), int)

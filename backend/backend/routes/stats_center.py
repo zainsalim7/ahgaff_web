@@ -92,6 +92,7 @@ async def _student_ctx(db, user, faculty_id: str = ""):
 
 
 BUCKETS = {"enrolled": lambda s: s["_st"] in ENROLLED, "regular": lambda s: s["_st"] in REGULAR, "dropped": lambda s: s["_st"] in DROPPED, "frozen": lambda s: s["_st"] == "frozen",
+           "st_active": lambda s: s["_st"] == "active", "st_repeat": lambda s: s["_st"] == "repeat", "st_expelled": lambda s: s["_st"] == "expelled", "st_withdrawn": lambda s: s["_st"] == "withdrawn",
            "male": lambda s: s["_st"] in ENROLLED and s["_g"] == "m", "female": lambda s: s["_st"] in ENROLLED and s["_g"] == "f",
            "nogender": lambda s: s["_st"] in ENROLLED and not s["_g"], "foreign": lambda s: s["_st"] in ENROLLED and _foreign(s.get("nationality")),
            "yemeni": lambda s: s["_st"] in ENROLLED and not _foreign(s.get("nationality"))}
@@ -137,6 +138,11 @@ async def _student_tables(db, user, faculty_id: str, with_results: bool) -> list
     out.append(_table("s_discipline", "انضباط الطلبة على مستوى الكليات والأقسام والمستويات", head, rows, 3,
                       "المقيدون = مستمر + إعادة + مجمَّد · منتظمون = مستمر + إعادة · منقطعون = مفصول (ومنسحب إن وُجد) · موقفو قيد = مجمَّد."
                       + (" الناجحون والراسبون من مركز النتائج للفصل النشط؛ «—» = لا نتائج لهذا المستوى." if with_results else "")))
+    # 1ب) حسب الحالة المسجَّلة
+    rows = [[fac, dep, ORD.get(lvl, str(lvl) if lvl else NA)] + [_cell(sum(1 for s in lst if BUCKETS[b](s)), department_id=did, level=lvl, bucket=b) for b in ("enrolled", "st_active", "st_repeat", "frozen", "st_expelled", "st_withdrawn")]
+            for (fac, dep, lvl, did), lst in sorted(grp.items(), key=lambda x: x[0][:3])]
+    out.append(_table("s_status", "الطلبة حسب الحالة على مستوى الكليات والأقسام والمستويات", [[_h("الكلية"), _h("القسم / التخصص"), _h("المستوى"), _h("المقيدون"), _h("مستمر"), _h("إعادة"), _h("مجمَّد"), _h("مفصول"), _h("منسحب")]], rows, 3,
+                      "المقيدون = مستمر + إعادة + مجمَّد. المتخرجون غير محسوبين. الأعداد من حالة الطالب المسجَّلة في النظام لحظة فتح الجدول."))
     # 2) المقيدون حسب الجنس والجنسية
     grp = {}
     for s in live:
@@ -676,7 +682,7 @@ async def brand_get(lid: str, current_user: dict = Depends(get_current_user)):
 
 
 CATALOG = {
-    "students": [("s_discipline", "انضباط الطلبة على مستوى الكليات والأقسام والمستويات"), ("s_gender", "الطلبة المقيدون حسب الجنس والجنسية"), ("s_foreign", "الطلبة الوافدون المقيدون حسب الجنسية"),
+    "students": [("s_discipline", "انضباط الطلبة على مستوى الكليات والأقسام والمستويات"), ("s_status", "الطلبة حسب الحالة على مستوى الكليات والأقسام والمستويات"), ("s_gender", "الطلبة المقيدون حسب الجنس والجنسية"), ("s_foreign", "الطلبة الوافدون المقيدون حسب الجنسية"),
                  ("s_accepted", "الطلبة حسب سنة الالتحاق (آخر أربع سنوات مسجَّلة)"), ("s_graduates", "الطلبة المتخرجون حسب سنة التخرج")],
     "staff": [("t_qual", "الكادر الأكاديمي حسب المؤهل والجنس"), ("t_contract", "الكادر الأكاديمي حسب نوع عقد العمل"), ("t_title", "الكادر الأكاديمي حسب اللقب العلمي"), ("t_affil", "الكادر الأكاديمي حسب صفة الانتماء"),
               ("t_job", "الحالات الوظيفية لأعضاء هيئة التدريس"), ("t_foreign", "الكادر الأكاديمي غير اليمني حسب الجنسية"), ("t_admin", "الكادر الإداري والفني والخدمي حسب المؤهل ونوع العقد والجنس")],

@@ -17,7 +17,7 @@ ORD = {1: "الأول", 2: "الثاني", 3: "الثالث", 4: "الرابع",
 
 
 async def _build(db, user: dict, faculty_id: str = "") -> dict:
-    if user.get("role") != "admin" and not any(has_permission(user, p) for p in ("view_reports", "view_students", "manage_students")):
+    if user.get("role") != "admin" and not any(has_permission(user, p) for p in ("view_stats_center", "manage_stats_center")):
         raise HTTPException(status_code=403, detail="غير مصرح لك")
     scope = await _server().get_user_scope_filter(user, "students")
     q = {"$and": [scope, {"faculty_id": faculty_id}]} if (scope and faculty_id) else (scope or ({"faculty_id": faculty_id} if faculty_id else {}))
