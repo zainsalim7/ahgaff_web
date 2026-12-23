@@ -153,7 +153,7 @@ def _draft(b: dict):
 
 async def _tpl(db, faculty_id: str):
     st = await db.schedule_settings.find_one({"_id": f"faculty_{faculty_id}"}) or await db.schedule_settings.find_one({"_id": "global"}) or {}
-    return {s["slot_number"]: (s.get("start_time", ""), s.get("end_time", "")) for s in st.get("time_slots", [])}, st.get("working_days") or []
+    return {s["slot_number"]: (s.get("start_time", ""), s.get("end_time", "")) for s in st.get("time_slots", [])}, W.canon_days(st.get("working_days") or [])
 
 
 # ───────────────────────── التحليل (قراءة فقط) ─────────────────────────
