@@ -28,6 +28,7 @@ export default function StudentCounts() {
   }, [fac]);
   useEffect(() => { load(); }, [load]);
   const excel = () => api.get('/reports/student-counts/export', { params: { faculty_id: fac }, responseType: 'blob' }).then((r) => downloadBlob(r.data, 'إحصائية الطلبة.xlsx')).catch(() => setErr('تعذر التصدير'));
+  const pdf = () => api.get('/reports/student-counts/export-pdf', { params: { faculty_id: fac }, responseType: 'blob' }).then((r) => downloadBlob(r.data, 'إحصائية الطلبة.pdf')).catch(() => setErr('تعذر التصدير'));
   const print = () => {
     const w = window.open('', '_blank'); if (!w || !box.current) return;
     w.document.write(`<html dir="rtl"><head><title>${TITLE}</title><style>body{font-family:Tahoma,Arial;padding:16px}h3{text-align:center}table{border-collapse:collapse;width:100%}</style></head><body><h3>${TITLE}</h3>${box.current.innerHTML}</body></html>`);
@@ -44,6 +45,9 @@ export default function StudentCounts() {
             <PickerField label="الكلية" options={facs} value={fac} onChange={setFac} testID="sc-faculty" allLabel="كل الكليات" maxWidth={300} />
             <TouchableOpacity onPress={excel} disabled={!d} style={[pill, { borderColor: '#0f766e' }]} testID="sc-excel-btn">
               <Ionicons name="download-outline" size={16} color="#0f766e" /><Text style={{ color: '#0f766e', fontWeight: '800' }}>تصدير Excel</Text>
+            </TouchableOpacity>
+            <TouchableOpacity onPress={pdf} disabled={!d} style={[pill, { borderColor: '#b91c1c' }]} testID="sc-pdf-btn">
+              <Ionicons name="document-text-outline" size={16} color="#b91c1c" /><Text style={{ color: '#b91c1c', fontWeight: '800' }}>تصدير PDF</Text>
             </TouchableOpacity>
             <TouchableOpacity onPress={print} disabled={!d} style={[pill, { borderColor: '#1a2540', backgroundColor: '#1a2540' }]} testID="sc-print-btn">
               <Ionicons name="print-outline" size={16} color="#fff" /><Text style={{ color: '#fff', fontWeight: '800' }}>طباعة</Text>

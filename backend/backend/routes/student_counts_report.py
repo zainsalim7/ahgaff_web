@@ -97,3 +97,20 @@ async def student_counts_export(faculty_id: str = "", current_user: dict = Depen
     buf.seek(0)
     return StreamingResponse(buf, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                              headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote('إحصائية الطلبة ' + export_stamp())}.xlsx"})
+
+
+@router.get("/reports/student-counts/export-pdf")
+async def student_counts_pdf(faculty_id: str = "", current_user: dict = Depends(get_current_user)):
+    from .deps import export_filename, export_headers
+    from .report_pdf import build_report_pdf
+    d = await _build(get_db(), current_user, faculty_id)
+    cols = d["columns"]
+    rows, prev = [["الكلية", "القسم / التخصص", "المستوى"] + [c["label"] for c in cols]], (None, None)
+    for r in d["rows"]:
+        rows.append(["" if r["faculty"] == prev[0] else r["faculty"], "" if (r["faculty"], r["department"]) == prev else r["department"], r["level_name"]] + [r[c["key"]] for c in cols])
+        prev = (r["faculty"], r["department"])
+    rows.append(["الإجمالي العام", "", ""] + [d["total"][c["key"]] for c in cols])
+    buf = build_report_pdf("إحصائية الطلبة على مستوى الكليات والأقسام والمستويات", "الطلاب الحاليون حسب حالة الطالب المسجَّلة في النظام",
+                           sections=[{"title": "", "rows": rows, "widths_mm": [62, 62, 28] + [24] * len(cols), "bold_last": True, "show_empty": True}],
+                           footer=d["note"], generated_by=current_user.get("full_name", ""))
+    return StreamingResponse(buf, media_type="application/pdf", headers=export_headers(export_filename("إحصائية الطلبة", ext="pdf")))
