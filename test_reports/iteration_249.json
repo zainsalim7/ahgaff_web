@@ -1,0 +1,26 @@
+{
+  "summary": "Tested مركز الإحصاء (Statistics Center): 19 pytest backend tests (students tables, names drill-down, staff tables, staff list, permission 403 guard on all /stats-center/* endpoints incl. sheet + export + PUT, permissions list contains view_stats_center + manage_stats_center under «مركز الإحصاء», xlsx export for s_discipline + t_qual, unknown-key→404, PUT staff profile create+persist, invalid list value→400, unknown employee→404, Excel sheet download+upload round-trip with 1 valid row saved and bad-value + unknown-employee reported as row errors, and regression check that /api/students, /api/student-counts, /api/employees still load). All 19 PASSED. Then verified React-Native-Web UI as admin: logged in, navigated to /stats-center, confirmed 3 tabs (stc-tab-students/staff/data), all 5 student tables + 7 staff tables render with their data-testids, completeness card visible, درج/درول drill-down opens the names panel (stc-names) with the expected title and count, faculty picker + stc-results-toggle present, staff data tab shows sheet/upload buttons, employee rows and edit card with all pickers (qualification_level, academic_title, affiliation, job_status) + text inputs + save/cancel. Side menu wiring to /stats-center confirmed in SideMenu.tsx with both permissions. No side effects: `employees` and `students` collections untouched; cleaned the single `stats_staff_profiles` doc created during tests (final count = 0).",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "global", "issues": ["Noisy console warnings pre-existing (shadow* deprecated, pointerEvents deprecated, Require cycle EmployeeFormModal <-> HrSelect) — not related to stats-center but worth cleaning up"]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_stats_center.py", "/app/test_reports/pytest/stats_center.xml"],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "stats_center.py uses `from .assistant_tools import _server` for scope filter — fragile indirect import; consider extracting scope helper into deps.",
+    "`_table` total row recomputes column-type per column across rows using nested comprehensions that are hard to read; works but is a hotspot for future bugs.",
+    "In `staff_sheet_import`, the formula `str(int(raw) if isinstance(raw, float) and raw.is_integer() else raw or '')` becomes `'0'` when raw is None (because of truthiness of int(0)); currently harmless because such rows are skipped via `if not no`, but the logic is subtle.",
+    "No DELETE endpoint for a stats_staff_profile — a filled profile can only be blanked via PUT with empty values (fine since completeness is computed from empty strings); worth documenting."
+  ],
+  "updated_files": ["/app/backend/tests/test_stats_center.py"],
+  "success_rate": {"backend": "100%", "frontend": "100%"},
+  "test_credentials": "admin/admin123 (view+manage); teacher180156/teacher123 used for 403 permission tests",
+  "seed_data_creation": "One stats_staff_profiles document was created during PUT/sheet tests then cleared via empty-PUT and finally deleted from MongoDB so the collection is empty (0 docs).",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "Pytest requires PYTHONPATH=/app/backend/tests (so conftest.py can import vp_sig). Running from /app with `PYTHONPATH=/app/backend/tests pytest backend/tests/test_stats_center.py` works. The permission list endpoint is `/api/permissions/all` or `/api/roles/permissions` (first one works). Frontend: login via POST /api/auth/login with username+password, then navigate to /stats-center. The in-app login button text is «تسجيل الدخول»; pressing Enter on the password field also submits."
+}
