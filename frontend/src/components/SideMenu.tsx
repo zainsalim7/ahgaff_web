@@ -146,6 +146,7 @@ export const MENU_ITEMS: MenuItem[] = [
   { id: 'reports', label: 'جميع التقارير', icon: 'document-text', path: '/reports', category: 'academic', permissions: [
     PERMISSIONS.VIEW_REPORTS, PERMISSIONS.EXPORT_REPORTS
   ]},
+  { id: 'stats-center', label: 'مركز الإحصاء', icon: 'stats-chart', path: '/stats-center', category: 'academic', permissions: ['view_stats_center', 'manage_stats_center'] },
   { id: 'student-counts', label: 'إحصائية الطلبة', icon: 'people', path: '/student-counts', category: 'academic', permissions: [PERMISSIONS.VIEW_REPORTS, 'view_students', 'manage_students'] },
   { id: 'report-attendance', label: 'تقرير الحضور', icon: 'checkmark-circle', path: '/report-attendance-overview', category: 'academic', permissions: [
     PERMISSIONS.REPORT_ATTENDANCE_OVERVIEW

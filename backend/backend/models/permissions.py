@@ -242,6 +242,8 @@ class Permission:
     RC_REOPEN_STAGES = "rc_reopen_stages"
     RC_FINAL_LOCK = "rc_final_lock"
     RC_GRACE = "rc_grace"
+    VIEW_STATS_CENTER = "view_stats_center"
+    MANAGE_STATS_CENTER = "manage_stats_center"
     RC_APPROVE_ABSENCE = "rc_approve_absence"
     RC_PUBLISH_ABSENCE = "rc_publish_absence"
     RC_OVERRIDE_ELIGIBILITY = "rc_override_eligibility"
@@ -556,6 +558,8 @@ ALL_PERMISSIONS = [
     {"key": Permission.RC_REOPEN_STAGES, "label": "فتح مرحلة رصد بعد اعتمادها", "category": "مركز النتائج"},
     {"key": Permission.RC_FINAL_LOCK, "label": "الإقفال النهائي لكشوف المستوى وفكّه", "category": "مركز النتائج"},
     {"key": Permission.RC_GRACE, "label": "اعتماد درجات الرأفة والتراجع عنها", "category": "مركز النتائج"},
+    {"key": Permission.VIEW_STATS_CENTER, "label": "دخول مركز الإحصاء وعرض جداوله وتصديرها", "category": "مركز الإحصاء"},
+    {"key": Permission.MANAGE_STATS_CENTER, "label": "تعبئة البيانات الأكاديمية الإضافية للكادر في مركز الإحصاء", "category": "مركز الإحصاء"},
     {"key": Permission.RC_APPROVE_ABSENCE, "label": "اعتماد (تجميد) محصلة الغياب وفكّ اعتمادها", "category": "مركز النتائج"},
     {"key": Permission.RC_PUBLISH_ABSENCE, "label": "نشر محصلة الغياب للطلاب وإيقاف نشرها", "category": "مركز النتائج"},
     {"key": Permission.RC_OVERRIDE_ELIGIBILITY, "label": "استثناءات الأهلية: تجاوز أثر الغياب في القرار (طالب/مقرر/مستوى) — صلاحية عليا", "category": "مركز النتائج"},
