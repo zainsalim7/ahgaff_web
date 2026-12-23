@@ -183,6 +183,7 @@ export default function RootLayout() {
           <Stack.Screen name="result-blocks" options={{ title: 'حجب النتائج' }} />
           <Stack.Screen name="academic-check" options={{ title: 'الفحص الأكاديمي' }} />
           <Stack.Screen name="schedule-upload" options={{ title: 'رفع البرنامج الأسبوعي' }} />
+          <Stack.Screen name="student-counts" options={{ title: 'إحصائية الطلبة' }} />
           <Stack.Screen name="meetings" options={{ title: 'اجتماعات ومجالس الجامعة' }} />
           <Stack.Screen name="schedule" options={{ title: 'جدول المحاضرات' }} />
           <Stack.Screen name="students" options={{ title: 'الطلاب' }} />
