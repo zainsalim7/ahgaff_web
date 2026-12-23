@@ -305,6 +305,40 @@ def _parse(rows: list) -> tuple:
     return s, reg_col, cols
 
 
+def _col_letter(j: int) -> str:
+    from openpyxl.utils import get_column_letter
+    return get_column_letter(j + 1)
+
+
+def _header_warnings(rows: list, s: int, reg_col: int, cols: list, known: set) -> list:
+    """أعمدة فيها درجات ولم تُقرأ (عنوان ناقص) + مقررات ينقصها عمود — تُشرح بدل أن تُتجاهل بصمت"""
+    sub, top = rows[s], rows[s - 1] if s else []
+    nxt = rows[s + 1] if s + 1 < len(rows) else []
+    used, out, cur, seen = {j for j, _, _ in cols}, [], "", {}
+    data = [list(r) for r in rows[s + 1:] if reg_col < len(r) and any(ch.isdigit() for ch in str(r[reg_col] or ""))]
+    for j in range(len(sub)):
+        tp = str(top[j] if j < len(top) and top[j] is not None else "").strip()
+        if tp and not any(w in tp for w in ("القيد", "الاسم", "الرقم", "الشعبة")):
+            cur = tp
+        if not cur or _norm(cur) not in known:
+            continue
+        if j in used:
+            seen.setdefault(cur, set()).add(next(f for jj, _, f in cols if jj == j))
+            continue
+        head = f"{sub[j] or ''} {nxt[j] if j < len(nxt) and nxt[j] is not None else ''}".strip()
+        if j <= reg_col + 1 or any(w in head for w in ("مجموع", "ملاحظ", "تقدير", "نتيج")) or any(w in tp for w in ("ملاحظ",)):
+            continue
+        n = sum(1 for r in data if j < len(r) and isinstance(r[j], (int, float)) or (j < len(r) and str(r[j] or "").strip().replace(".", "", 1).isdigit()))
+        if n:
+            out.append({"course": cur, "text": f"العمود {_col_letter(j)} تحت «{cur}» فيه {n} درجة لكن عنوانه «{head or 'فارغ'}» غير مكتمل، فلم يُقرأ. "
+                                               f"اكتب في عنوانه «أول» أو «ثان» أو «تصفية» (تحت كلمة «دور») ثم أعد الرفع."})
+    for name, fs in seen.items():
+        miss = [SUB_AR[f] for f in ("coursework", "first_exam") if f not in fs]
+        if miss and not any(w["course"] == name for w in out):
+            out.append({"course": name, "text": f"«{name}»: لا يوجد في الملف عمود {' ولا '.join(miss)} — لن تُرصد له."})
+    return out
+
+
 @router.post("/rc/entry-sheet/import")
 async def entry_import(file: UploadFile = File(...), department_id: str = Form(...), level: int = Form(...), semester_id: str = Form(...),
                        commit: str = Form("false"), current_user: dict = Depends(get_current_user)):
@@ -327,7 +361,8 @@ async def entry_import(file: UploadFile = File(...), department_id: str = Form(.
     perms = {f: has_permission(current_user, FIELD_PERM[f]) for f in ORDER}
     can_edit = has_permission(current_user, "rc_edit_marks")
     stats = {"ok": 0, "changed": 0, "unchanged": 0, "rejected": 0, "skipped": 0}
-    problems, plan, unknown_regs, diffs = [], {}, [], []
+    problems, plan, unknown_regs, diffs, skipped = [], {}, [], [], []
+    warnings = _header_warnings(rows, s, reg_col, cols, set(groups))
     from .rc_level_extras import _guard, prior_marks, save_prior_cells
     try:  # النتائج السابقة (غير المسجّلين في المقرر): تحتاج صلاحية الاعتماد وكشفاً غير مقفل
         await _guard(db, current_user, department_id, level, semester_id)
@@ -356,6 +391,9 @@ async def entry_import(file: UploadFile = File(...), department_id: str = Form(.
                 g = groups[key]
                 if st["guest"] or g["excluded"] or not can_prior:
                     stats["skipped"] += 1
+                    why = ("طالب ضيف من قسم/مستوى آخر — يُرصد له في كشف قسمه" if st["guest"] else "المقرر مستثنى من هذا المستوى" if g["excluded"]
+                           else "الطالب غير مسجّل في المقرر هذا الفصل، وحفظها كنتيجة سابقة يحتاج صلاحية الاعتماد وكشفاً غير مقفل")
+                    skipped.append({"reg_no": reg, "name": st["name"], "course": g["name"], "field": "", "reason": why})
                     continue
                 cur, ch = prior_marks(priors.get((st["student_db_id"], key)) or {}), {}
                 for f in ORDER:
@@ -409,6 +447,7 @@ async def entry_import(file: UploadFile = File(...), department_id: str = Form(.
                         block = "تعديل السعي يغيّر أهلية الطالب وقد رُصدت له درجة دور — احذف درجة الدور أولاً"
                 if block and val == 0 and f != "coursework" and cell[f] is None and not cell["hard"][f]:
                     stats["skipped"] += 1  # صفر لطالب لا يدخل هذا الدور = خانة فارغة
+                    skipped.append({"reg_no": reg, "name": st["name"], "course": groups[key]["name"], "field": E.FIELDS[f], "reason": f"صفر لطالب لا يدخل هذا الدور ({block}) — عُدّت خانة فارغة"})
                 elif block:
                     stats["rejected"] += 1
                     problems.append({"reg_no": reg, "name": st["name"], "course": groups[key]["name"], "field": E.FIELDS[f], "reason": block})
@@ -417,7 +456,7 @@ async def entry_import(file: UploadFile = File(...), department_id: str = Form(.
                     diffs.append({"reg_no": reg, "name": st["name"], "course": groups[key]["name"], "field": SUB_AR[f], "old": cell[f], "new": val})
                     plan.setdefault((cell["course_id"], f), []).append({"student_db_id": st["student_db_id"], "value": val})
     diffs.sort(key=lambda x: x["old"] is None)
-    summary = {"stats": stats, "problems": problems[:300], "diffs": diffs[:600], "unknown_courses": unknown_courses, "unknown_regs": unknown_regs[:100],
+    summary = {"stats": stats, "problems": problems[:300], "diffs": diffs[:600], "unknown_courses": unknown_courses, "unknown_regs": unknown_regs[:100], "warnings": warnings, "skipped_list": skipped[:300],
                "matched_courses": len({k for _, k, _ in cols}), "unknown_regs_count": len(unknown_regs)}
     if commit.lower() != "true":
         return {"preview": True, **summary}

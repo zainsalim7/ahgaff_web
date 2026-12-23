@@ -93,6 +93,9 @@ const ImportModal = ({ params, onClose, onDone }: { params: any; onClose: () => 
           <Text style={[rc.td, { fontWeight: '800', marginBottom: 6 }]} testID="rc-es-import-counts">
             مقررات مطابقة: {prev.matched_courses} · خانات جديدة: {s.ok} · تُكتب فوق درجة سابقة: {s.changed} · بلا تغيير: {s.unchanged} · مرفوض: {s.rejected}{s.skipped ? ` · تم تجاوز ${s.skipped} خانة (غير مسجلين في المقرر ولا يمكن رصد سابق لهم)` : ''}
           </Text>
+          {(prev.warnings || []).map((w: any, i: number) => (
+            <Text key={`w${i}`} style={[rc.td, { color: '#c62828', fontWeight: '800', backgroundColor: '#fdecea', padding: 8, borderRadius: 8, marginBottom: 6 }]} testID={`rc-es-warning-${i}`}>⚠ {w.text}</Text>
+          ))}
           {!!prev.unknown_courses.length && <Text style={[rc.td, { color: '#c2410c' }]} testID="rc-es-unknown-courses">مقررات في الملف غير موجودة في هذا المستوى: {prev.unknown_courses.join('، ')}</Text>}
           {!!prev.unknown_regs_count && <Text style={[rc.td, { color: '#c2410c' }]} testID="rc-es-unknown-regs">{prev.unknown_regs_count} رقم قيد غير موجود: {prev.unknown_regs.slice(0, 15).join('، ')}</Text>}
           <Btn icon="checkmark-done" label={busy ? 'جارٍ الحفظ…' : s.changed ? `تأكيد: حفظ ${s.ok + s.changed} درجة (منها ${s.changed} فوق درجة سابقة)` : `حفظ ${s.ok} درجة`} color={s.changed ? '#b45309' : '#2e7d32'} disabled={!(s.ok + s.changed) || busy} testID="rc-es-commit-btn"
@@ -103,6 +106,14 @@ const ImportModal = ({ params, onClose, onDone }: { params: any; onClose: () => 
               <Text style={[rc.td, { flex: 1 }]}>{p.reg_no}</Text><Text style={[rc.td, { flex: 2 }]} numberOfLines={1}>{p.name}</Text>
               <Text style={[rc.td, { flex: 2 }]} numberOfLines={1}>{p.course} · {p.field}</Text>
               <View style={{ flex: 2 }}><Badge text={p.old === null ? `فارغة ← ${p.new}` : `${p.old} ← ${p.new}`} color={p.old === null ? '#2e7d32' : '#b45309'} /></View>
+            </View>
+          ))}
+          {!!prev.skipped_list?.length && <Text style={[rc.td, { fontWeight: '800', marginTop: 10, color: '#b45309' }]}>تم تجاوزها ولن تُحفظ ({prev.skipped_list.length}):</Text>}
+          {(prev.skipped_list || []).map((p: any, i: number) => (
+            <View key={`s${i}`} style={rc.tr} testID={`rc-es-skipped-${i}`}>
+              <Text style={[rc.td, { flex: 1 }]}>{p.reg_no}</Text><Text style={[rc.td, { flex: 2 }]} numberOfLines={1}>{p.name}</Text>
+              <Text style={[rc.td, { flex: 2 }]} numberOfLines={1}>{p.course}{p.field ? ` · ${p.field}` : ''}</Text>
+              <Text style={[rc.td, { flex: 3, color: '#b45309' }]}>{p.reason}</Text>
             </View>
           ))}
           {!!prev.problems.length && <Text style={[rc.td, { fontWeight: '800', marginTop: 10, color: '#c62828' }]}>مرفوضة ولن تُحفظ ({prev.problems.length}):</Text>}
