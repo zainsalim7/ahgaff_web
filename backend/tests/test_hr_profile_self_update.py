@@ -33,8 +33,34 @@ def ctx():
     tid = db.teachers.insert_one({"teacher_id": f"{TAG}-T", "full_name": f"{TAG} معلم", "academic_title": ""}).inserted_id
     eid = db.employees.insert_one({"employee_no": f"{TAG}-1", "full_name": f"{TAG} موظف", "category": "academic", "status": "active", "contract_type": "permanent",
                                    "user_id": user["id"], "teacher_id": str(tid), "phone": "777000111", "nationality": "يمني"}).inserted_id
+    prev = db.hr_profile_campaign.find_one({"_id": "current"})
     yield {"admin": admin, "me": me, "eid": eid, "tid": tid}
+    requests.put(f"{API}/hr/profile-requests/campaign", headers=admin, json={k: (prev or {}).get(k) for k in ("start_date", "end_date")} | {"enabled": bool((prev or {}).get("enabled")), "message": (prev or {}).get("message") or "", "fields": (prev or {}).get("fields") or ["gender", "nationality", "birth_place", "qualification_level", "exact_specialization", "qualification_university", "qualification_country", "qualification_date", "academic_rank"]})
     _clean()
+
+
+def test_campaign_gates_fields(ctx):
+    put = lambda h, **b: requests.put(f"{API}/hr/profile-requests/campaign", headers=h, json=b)
+    my = lambda: requests.get(f"{API}/hr/profile-requests/my", headers=ctx["me"]).json()
+    assert put(ctx["me"], enabled=True).status_code == 403
+    assert put(ctx["admin"], enabled=False).status_code == 200
+    d = my()
+    assert d["missing"] == [] and "qualification_level" not in d["fields"] and "phone" in d["fields"] and d["campaign"]["active"] is False
+    r = requests.post(f"{API}/hr/profile-requests/my", headers=ctx["me"], json={"changes": {"gender": "ذكر"}})
+    assert r.status_code == 400 and "غير متاح" in r.json()["detail"]
+    assert requests.post(f"{API}/hr/profile-requests/campaign/notify?dry=true", headers=ctx["admin"]).status_code == 400
+    assert put(ctx["admin"], enabled=True, start_date="2020-01-01", end_date="2020-02-01").json()["state"] == "انتهت مدتها"
+    assert my()["campaign"]["active"] is False
+    assert put(ctx["admin"], enabled=True, start_date="2999-01-01").json()["state"] == "لم تبدأ بعد"
+    assert put(ctx["admin"], enabled=True, start_date="2020-02-01", end_date="2020-01-01").status_code == 400
+    assert put(ctx["admin"], enabled=True, fields=["gender"]).json()["active"] is True
+    d = my()
+    assert d["missing"] == ["gender"] and "qualification_level" not in d["fields"] and "gender" in d["fields"]
+    assert put(ctx["admin"], enabled=True, end_date="2999-12-31", message="قبل نهاية الفصل").json()["active"] is True
+    d = my()
+    assert d["campaign"]["message"] == "قبل نهاية الفصل" and "qualification_level" in d["fields"]
+    n = requests.post(f"{API}/hr/profile-requests/campaign/notify?dry=true", headers=ctx["admin"])
+    assert n.status_code == 200 and n.json()["reminded"] >= 1
 
 
 def test_meta_and_my(ctx):

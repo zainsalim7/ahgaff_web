@@ -11,7 +11,7 @@ from pydantic import BaseModel
 
 from .deps import get_db, get_current_user, log_activity
 from .hr import ACADEMIC_RANKS, CATEGORIES, CONTRACT_TYPES, QUAL_LEVELS, STATUSES as EMP_STATUSES, _push_rank
-from .hr_common import P_MANAGE, _now, _oid, _ser, _can_view, _guard, find_my_employee, employee_user_ids, notify_users, hr_manager_user_ids, enrich_employee_refs
+from .hr_common import P_MANAGE, _now, _today, _oid, _ser, _can_view, _guard, find_my_employee, employee_user_ids, notify_users, hr_manager_user_ids, enrich_employee_refs
 
 router = APIRouter(prefix="/hr/profile-requests", tags=["شؤون الموظفين - تعديل البيانات"])
 
@@ -25,6 +25,7 @@ ACADEMIC_ONLY = ("academic_rank",)
 ATTACH_REQUIRED = ("academic_rank",)
 REQUIRED = ("gender", "nationality", "qualification_level", "academic_rank")  # ما يعتمد عليه مركز الإحصاء
 RECOMMENDED = ("birth_place", "exact_specialization", "qualification_university", "qualification_country", "qualification_date")
+CAMPAIGN_FIELDS = ("gender", "nationality", "birth_place", "qualification_level", "exact_specialization", "qualification_university", "qualification_country", "qualification_date", "academic_rank")
 ALLOWED = {"application/pdf": "pdf", "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp"}
 MAX_MB = 10
 
@@ -41,18 +42,39 @@ class DecisionIn(BaseModel):
     rejected: Optional[dict] = None  # {field: سبب} — حقول تُرفض ويُعتمد الباقي
 
 
-def _fields_for(emp: dict) -> dict:
-    return {k: v for k, v in EDITABLE_FIELDS.items() if k not in ACADEMIC_ONLY or emp.get("category") == "academic"}
+class CampaignIn(BaseModel):
+    enabled: bool = False
+    start_date: Optional[str] = None
+    end_date: Optional[str] = None
+    message: str = ""
+    fields: List[str] = list(CAMPAIGN_FIELDS)
 
 
-def missing_fields(emp: dict, keys=REQUIRED) -> list:
-    return [k for k in keys if k in _fields_for(emp) and not str(emp.get(k) or "").strip()]
+async def get_campaign(db) -> dict:
+    """حملة «تحديث البيانات» التي تفتحها الشؤون الإدارية: خارجها لا تظهر الحقول الإحصائية للموظف"""
+    c = await db.hr_profile_campaign.find_one({"_id": "current"}) or {}
+    today = _today()
+    c = {"enabled": bool(c.get("enabled")), "start_date": c.get("start_date") or None, "end_date": c.get("end_date") or None, "message": c.get("message") or "",
+         "fields": [k for k in (c.get("fields") or CAMPAIGN_FIELDS) if k in CAMPAIGN_FIELDS], "updated_by_name": c.get("updated_by_name", ""), "updated_at": c.get("updated_at", "")}
+    c["active"] = c["enabled"] and (not c["start_date"] or c["start_date"] <= today) and (not c["end_date"] or today <= c["end_date"])
+    c["state"] = "مفتوحة" if c["active"] else "مغلقة" if not c["enabled"] else "لم تبدأ بعد" if c["start_date"] and today < c["start_date"] else "انتهت مدتها"
+    return c
 
 
-def _check(changes: dict, emp: dict):
+def _fields_for(emp: dict, camp: Optional[dict] = None) -> dict:
+    """camp=None ⇒ كل الحقول (للاعتماد من الشؤون الإدارية)؛ وإلا تُحجب حقول الحملة غير المفتوحة"""
+    opened = None if camp is None else (camp["fields"] if camp["active"] else [])
+    return {k: v for k, v in EDITABLE_FIELDS.items() if (k not in ACADEMIC_ONLY or emp.get("category") == "academic") and (opened is None or k not in CAMPAIGN_FIELDS or k in opened)}
+
+
+def missing_fields(emp: dict, keys=REQUIRED, camp: Optional[dict] = None) -> list:
+    return [k for k in keys if k in _fields_for(emp, camp) and not str(emp.get(k) or "").strip()]
+
+
+def _check(changes: dict, emp: dict, camp: Optional[dict] = None):
     for k, v in changes.items():
-        if k not in _fields_for(emp):
-            raise HTTPException(status_code=400, detail=f"«{EDITABLE_FIELDS.get(k, k)}» لا يُعدَّل لهذا الموظف")
+        if k not in _fields_for(emp, camp):
+            raise HTTPException(status_code=400, detail=f"«{EDITABLE_FIELDS.get(k, k)}» غير متاح للتعديل حالياً — تفتحه الشؤون الإدارية عند طلب تحديث البيانات" if k in _fields_for(emp) else f"«{EDITABLE_FIELDS.get(k, k)}» لا يُعدَّل لهذا الموظف")
         if k in OPTIONS and v and v not in OPTIONS[k]:
             raise HTTPException(status_code=400, detail=f"قيمة «{EDITABLE_FIELDS[k]}» ليست من القائمة المعتمدة")
         if k.endswith("_date") and v:
@@ -87,6 +109,69 @@ async def meta(current_user: dict = Depends(get_current_user)):
             "required": list(REQUIRED), "recommended": list(RECOMMENDED), "attachment_types": list(ALLOWED), "attachment_max_mb": MAX_MB}
 
 
+@router.get("/campaign")
+async def campaign_get(current_user: dict = Depends(get_current_user)):
+    if not _can_view(current_user):
+        raise HTTPException(status_code=403, detail="غير مصرح")
+    return {**await get_campaign(get_db()), "all_fields": {k: EDITABLE_FIELDS[k] for k in CAMPAIGN_FIELDS}}
+
+
+@router.put("/campaign")
+async def campaign_set(data: CampaignIn, current_user: dict = Depends(get_current_user)):
+    _guard(current_user, P_MANAGE)
+    for v, lab in ((data.start_date, "تاريخ البداية"), (data.end_date, "تاريخ النهاية")):
+        if v:
+            try:
+                datetime.strptime(v, "%Y-%m-%d")
+            except ValueError:
+                raise HTTPException(status_code=400, detail=f"صيغة {lab} غير صحيحة (YYYY-MM-DD)")
+    if data.start_date and data.end_date and data.end_date < data.start_date:
+        raise HTTPException(status_code=400, detail="تاريخ النهاية قبل تاريخ البداية")
+    fields = [k for k in CAMPAIGN_FIELDS if k in data.fields]
+    if data.enabled and not fields:
+        raise HTTPException(status_code=400, detail="اختر حقلاً واحداً على الأقل")
+    db = get_db()
+    await db.hr_profile_campaign.update_one({"_id": "current"}, {"$set": {"enabled": data.enabled, "start_date": data.start_date or None, "end_date": data.end_date or None, "message": data.message.strip(),
+                                                                         "fields": fields, "updated_by_name": current_user.get("full_name", ""), "updated_at": _now()}}, upsert=True)
+    await log_activity(current_user, "hr_profile_campaign", "settings", "current", "حملة تحديث البيانات", {"enabled": data.enabled, "start_date": data.start_date, "end_date": data.end_date, "fields": fields})
+    c = await get_campaign(db)
+    return {**c, "message_text": f"حُفظ — الحملة الآن: {c['state']}"}
+
+
+@router.post("/campaign/notify")
+async def campaign_notify(dry: bool = False, current_user: dict = Depends(get_current_user)):
+    """إشعار من تنقصه حقول الحملة المفتوحة ليكملها من تطبيقه"""
+    _guard(current_user, P_MANAGE)
+    return await send_reminders(get_db(), current_user, None, dry)
+
+
+async def send_reminders(db, current_user: dict, only_ids: Optional[set], dry: bool) -> dict:
+    from datetime import timedelta, timezone
+    camp = await get_campaign(db)
+    if not camp["active"]:
+        raise HTTPException(status_code=400, detail=f"حملة تحديث البيانات {camp['state']} — افتحها من «طلبات تعديل البيانات» في الشؤون الإدارية أولاً")
+    now = datetime.now(timezone.utc)
+    last = await db.hr_profile_reminders.find_one(sort=[("at", -1)])
+    if not dry and last and last["at"] > (now - timedelta(hours=12)).isoformat():
+        raise HTTPException(status_code=400, detail="أُرسل تذكير خلال آخر 12 ساعة — انتظر قبل إعادة الإرسال")
+    pending = {r["employee_id"] async for r in db.hr_profile_requests.find({"status": "pending"}, {"employee_id": 1})}
+    lacking = {}
+    async for e in db.employees.find({"is_deleted": {"$ne": True}, "status": {"$ne": "ended"}}):
+        m = missing_fields(e, camp["fields"], camp)
+        if m and (only_ids is None or str(e["_id"]) in only_ids) and str(e["_id"]) not in pending:
+            lacking[str(e["_id"])] = m
+    users = await employee_user_ids(db, list(lacking))
+    out = {"reminded": len(users), "no_account": len(lacking) - len(users)}
+    if dry:
+        return out
+    tail = (f" حتى {camp['end_date']}." if camp["end_date"] else ".") + (f" {camp['message']}" if camp["message"] else "")
+    for eid, uid in users.items():
+        await notify_users(db, [uid], "أكمل بياناتك", "تطلب الشؤون الإدارية إكمال: " + "، ".join(EDITABLE_FIELDS[k] for k in lacking[eid]) + " من «طلب تعديل بياناتي»" + tail,
+                           "hr_profile", {"data": {"route": "/hr-profile-requests", "kind": "profile_incomplete"}})
+    await db.hr_profile_reminders.insert_one({"at": now.isoformat(), "by": current_user.get("full_name", ""), **out})
+    return {**out, "message": f"أُرسل التذكير إلى {len(users)} موظفاً" + (f" — {out['no_account']} بلا حساب دخول لم يصلهم" if out["no_account"] else "")}
+
+
 @router.get("/my")
 async def my_requests(current_user: dict = Depends(get_current_user)):
     db = get_db()
@@ -94,7 +179,8 @@ async def my_requests(current_user: dict = Depends(get_current_user)):
     if not emp:
         return {"profile": None, "items": [], "current": {}}
     items = [_view(r) for r in await db.hr_profile_requests.find({"employee_id": str(emp["_id"])}).sort("created_at", -1).to_list(100)]
-    fields = _fields_for(emp)
+    camp = await get_campaign(db)
+    fields = _fields_for(emp, camp)
     pending = next((r for r in items if r["status"] == "pending"), None)
     field_status = {}
     for r in reversed(items):  # الأحدث يغلب
@@ -108,7 +194,8 @@ async def my_requests(current_user: dict = Depends(get_current_user)):
                                                               ("الحالة الوظيفية", EMP_STATUSES.get(emp.get("status"))), ("صفة الانتماء", emp.get("affiliation")), ("جهة الانتداب", emp.get("home_institution"))) if val]
     return {"profile": {"id": str(emp["_id"]), "full_name": emp.get("full_name", ""), "category": emp.get("category") or ""}, "current": {k: emp.get(k) or "" for k in fields}, "items": items,
             "has_pending": bool(pending), "pending_fields": [c["field"] for c in pending["changes_view"]] if pending else [], "fields": fields,
-            "missing": missing_fields(emp), "recommended_missing": missing_fields(emp, RECOMMENDED), "field_status": field_status, "readonly": readonly}
+            "missing": missing_fields(emp, REQUIRED, camp), "recommended_missing": missing_fields(emp, RECOMMENDED, camp),
+            "campaign": {k: camp[k] for k in ("active", "message", "start_date", "end_date", "fields")}, "field_status": field_status, "readonly": readonly}
 
 
 @router.post("/my/attachment")
@@ -155,7 +242,7 @@ async def request_change(data: RequestIn, current_user: dict = Depends(get_curre
     changes = {k: str(v).strip() for k, v in (data.changes or {}).items() if k in EDITABLE_FIELDS and str(v or "").strip() != str(emp.get(k) or "").strip()}
     if not changes:
         raise HTTPException(status_code=400, detail="لا توجد تغييرات فعلية على البيانات")
-    _check(changes, emp)
+    _check(changes, emp, await get_campaign(db))
     if await db.hr_profile_requests.count_documents({"employee_id": str(emp["_id"]), "status": "pending"}):
         raise HTTPException(status_code=400, detail="لديك طلب تعديل معلّق — انتظر قراره أو ألغِه أولاً")
     aids = [ObjectId(a) for a in data.attachment_ids if ObjectId.is_valid(a)]

@@ -632,3 +632,9 @@
 - وثيقة وكيل التطبيق: `/app/memory/TEACHER_APP_PROFILE_API.md`.
 - اختبارات: `backend/tests/test_hr_profile_self_update.py` (4 ناجحة) + مركز الإحصاء والمصدر الموحد (21 ناجحاً معاً).
 - لم يُختبر: زر التذكير الفعلي (جُرّب dry فقط)، فتح المرفق من المتصفح، وصول إشعار الدفع للتطبيق.
+
+## 2026-12-24 — حملة «طلب تحديث البيانات» تفتحها الإدارة
+- `hr_profile_campaign` (وثيقة واحدة `_id=current`): enabled + start/end + message + fields. المسارات: GET/PUT `/hr/profile-requests/campaign`، POST `/campaign/notify` (+dry).
+- الحقول الإحصائية (CAMPAIGN_FIELDS) لا تظهر للموظف ولا تُقبل منه إلا والحملة مفتوحة؛ الافتراضي مغلق. الحقول القديمة (هاتف/بريد/عنوان…) بلا تغيير. الاعتماد من HR لا يتأثر بإغلاق الحملة.
+- لوحة الإعداد أعلى صفحة «طلبات تعديل البيانات». زر تذكير مركز الإحصاء يستعمل المنطق نفسه (يتطلب حملة مفتوحة).
+- الوثيقة محدَّثة: `frontend/public/EMPLOYEE_APP_PROFILE_COMPLETION.md`. الاختبارات: 22 ناجحاً (self_update + stats_center + unified_source).

@@ -305,29 +305,9 @@ async def staff_list(current_user: dict = Depends(get_current_user)):
 async def staff_remind(dry: bool = False, current_user: dict = Depends(get_current_user)):
     """تذكير من تنقصه بيانات إحصائية بإكمالها من تطبيقه (طلب تعديل بيانات تعتمده الشؤون الإدارية)"""
     _need(current_user, MANAGE)
-    from datetime import datetime, timedelta, timezone
-    from .hr_common import employee_user_ids, notify_users
-    from .hr_profile_requests import EDITABLE_FIELDS, missing_fields
+    from .hr_profile_requests import send_reminders
     db = get_db()
-    now = datetime.now(timezone.utc)
-    last = await db.hr_profile_reminders.find_one(sort=[("at", -1)])
-    if not dry and last and last["at"] > (now - timedelta(hours=12)).isoformat():
-        raise HTTPException(status_code=400, detail="أُرسل تذكير خلال آخر 12 ساعة — انتظر قبل إعادة الإرسال")
-    ids = {e["id"] for e in await _staff(db, current_user)}
-    pending = {r["employee_id"] async for r in db.hr_profile_requests.find({"status": "pending"}, {"employee_id": 1})}
-    lacking = {}
-    async for e in db.employees.find({"is_deleted": {"$ne": True}, "status": {"$ne": "ended"}}):
-        m = missing_fields(e)
-        if m and str(e["_id"]) in ids and str(e["_id"]) not in pending:
-            lacking[str(e["_id"])] = m
-    users = await employee_user_ids(db, list(lacking))
-    if dry:
-        return {"reminded": len(users), "no_account": len(lacking) - len(users)}
-    for eid, uid in users.items():
-        await notify_users(db, [uid], "أكمل بياناتك", "ينقص ملفك الإداري: " + "، ".join(EDITABLE_FIELDS[k] for k in lacking[eid]) + ". عبّئها من «طلب تعديل بياناتي».",
-                           "hr_profile", {"data": {"route": "/hr-profile-requests", "kind": "profile_incomplete"}})
-    await db.hr_profile_reminders.insert_one({"at": now.isoformat(), "by": current_user.get("full_name", ""), "reminded": len(users), "no_account": len(lacking) - len(users)})
-    return {"reminded": len(users), "no_account": len(lacking) - len(users), "message": f"أُرسل التذكير إلى {len(users)} موظفاً" + (f" — {len(lacking) - len(users)} بلا حساب دخول لم يصلهم" if len(lacking) > len(users) else "")}
+    return await send_reminders(db, current_user, {e["id"] for e in await _staff(db, current_user)}, dry)
 
 
 # ───────────────────────── التصدير ─────────────────────────

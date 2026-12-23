@@ -39,6 +39,7 @@ const RequestForm: React.FC<{ meta: any; onClose: () => void; onDone: (m: string
   return (
     <Modal title="طلب تعديل بياناتي" onClose={onClose} width={620} testID="profile-request-form" busy={busy}>
       <div style={{ fontSize: 12, color: '#64748b', marginBottom: 10 }}>عدّل الحقول التي تريد تغييرها فقط — تُحفظ بعد اعتماد شؤون الموظفين.</div>
+      {my.campaign?.active && <div style={{ fontSize: 12.5, color: '#1565c0', fontWeight: 700, marginBottom: 8 }} data-testid="profile-campaign-banner">الشؤون الإدارية تطلب تحديث بياناتك{my.campaign.end_date ? ` حتى ${my.campaign.end_date}` : ''}{my.campaign.message ? ` — ${my.campaign.message}` : ''}</div>}
       {(my.missing || []).length > 0 && <div style={{ fontSize: 12.5, color: '#b45309', fontWeight: 700, marginBottom: 10 }} data-testid="profile-missing-banner">ينقص ملفك: {(my.missing || []).map((k: string) => fields[k]).join('، ')} — الحقول الناقصة معروضة أولاً.</div>}
       {(my.readonly || []).length > 0 && <div style={{ fontSize: 12, color: '#475569', background: '#f8fafc', borderRadius: 8, padding: '8px 10px', marginBottom: 10 }} data-testid="profile-readonly">بيانات تديرها الشؤون الإدارية (للعرض فقط): {(my.readonly || []).map((x: any) => `${x.label}: ${x.value}`).join(' · ')}</div>}
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
@@ -104,6 +105,58 @@ const DecisionModal: React.FC<{ r: any; onClose: () => void; onDone: (m: string)
   );
 };
 
+/** حملة تحديث البيانات: الإدارة تفتحها (دائماً أو لمدة) فتظهر الحقول الإحصائية للموظف في تطبيقه، وتغلقها فتختفي */
+const CampaignPanel: React.FC<{ canManage: boolean }> = ({ canManage }) => {
+  const [c, setC] = useState<any>(null); const [open, setOpen] = useState(false); const [busy, setBusy] = useState(false);
+  const load = () => hrAPI.profileCampaign().then((r) => setC(r.data)).catch(() => {});
+  useEffect(() => { load(); }, []);
+  if (!c) return null;
+  const set = (k: string, v: any) => setC((p: any) => ({ ...p, [k]: v }));
+  const save = async () => { setBusy(true); try { const r = await hrAPI.profileCampaignSave({ enabled: c.enabled, start_date: c.start_date || null, end_date: c.end_date || null, message: c.message, fields: c.fields }); window.alert(r.data.message_text); await load(); } catch (e) { alertErr(e); } finally { setBusy(false); } };
+  const notify = async () => {
+    setBusy(true);
+    try {
+      const d = (await hrAPI.profileCampaignNotify(true)).data;
+      if (!d.reminded) window.alert(`لا أحد يصله الإشعار — ${d.no_account} ناقصو البيانات بلا حساب دخول`);
+      else if (window.confirm(`سيُرسل إشعار إلى ${d.reminded} موظفاً تنقصهم حقول الحملة${d.no_account ? ` (${d.no_account} بلا حساب دخول لن يصلهم)` : ''}. متابعة؟`)) window.alert((await hrAPI.profileCampaignNotify()).data.message);
+    } catch (e) { alertErr(e); } finally { setBusy(false); }
+  };
+  const color = c.active ? '#16a34a' : c.enabled ? '#f97316' : '#64748b';
+  return (
+    <div style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 12, padding: 14, marginBottom: 12, direction: 'rtl' }} data-testid="profile-campaign-panel">
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer', flexWrap: 'wrap' }} onClick={() => setOpen(!open)} data-testid="profile-campaign-toggle">
+        <b style={{ color: '#0f2440', fontSize: 14 }}>طلب تحديث البيانات من الموظفين</b>
+        <Badge color={color}>{c.state}</Badge>
+        <span style={{ fontSize: 12, color: '#64748b', flex: 1 }} data-testid="profile-campaign-summary">{c.active ? `تظهر للموظف في تطبيقه ${c.end_date ? `حتى ${c.end_date}` : 'بلا تاريخ انتهاء'} · ${c.fields.length} حقلاً` : 'الحقول الإحصائية مخفية عن الموظف — طلبات الهاتف والعنوان ونحوها تعمل كالمعتاد'}</span>
+        <span style={{ fontSize: 12, color: '#1565c0', fontWeight: 700 }}>{open ? 'إخفاء' : canManage ? 'إعداد' : 'عرض'}</span>
+      </div>
+      {open && (
+        <div style={{ marginTop: 12 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 10 }}>
+            <Field label="الإظهار للموظف"><select disabled={!canManage} value={c.enabled ? '1' : '0'} onChange={(e) => set('enabled', e.target.value === '1')} style={inp} data-testid="profile-campaign-enabled"><option value="0">مخفي (مغلق)</option><option value="1">ظاهر (مفتوح)</option></select></Field>
+            <Field label="من تاريخ (اختياري)"><input disabled={!canManage} type="date" value={c.start_date || ''} onChange={(e) => set('start_date', e.target.value)} style={inp} data-testid="profile-campaign-start" /></Field>
+            <Field label="إلى تاريخ (اختياري — يُغلق بعده تلقائياً)"><input disabled={!canManage} type="date" value={c.end_date || ''} onChange={(e) => set('end_date', e.target.value)} style={inp} data-testid="profile-campaign-end" /></Field>
+          </div>
+          <div style={{ marginTop: 10 }}><Field label="رسالة للموظف (اختياري)"><input disabled={!canManage} value={c.message || ''} onChange={(e) => set('message', e.target.value)} style={inp} data-testid="profile-campaign-message" /></Field></div>
+          <div style={{ fontSize: 11.5, fontWeight: 700, color: '#333', margin: '10px 0 4px' }}>الحقول المطلوبة من الموظف</div>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
+            {Object.entries(c.all_fields || {}).map(([k, label]: any) => (
+              <label key={k} style={{ fontSize: 12.5, color: '#0f2440' }}><input disabled={!canManage} type="checkbox" checked={c.fields.includes(k)} onChange={(e) => set('fields', e.target.checked ? [...c.fields, k] : c.fields.filter((x: string) => x !== k))} data-testid={`profile-campaign-field-${k}`} /> {label}</label>
+            ))}
+          </div>
+          {canManage && (
+            <div style={{ display: 'flex', gap: 8, marginTop: 12, flexWrap: 'wrap' }}>
+              <button disabled={busy} onClick={save} style={btn('#1565c0')} data-testid="profile-campaign-save">حفظ</button>
+              {c.active && <button disabled={busy} onClick={notify} style={btn('#0f2440')} data-testid="profile-campaign-notify">إشعار من تنقصهم البيانات</button>}
+            </div>
+          )}
+          {c.updated_by_name && <div style={{ fontSize: 11.5, color: '#94a3b8', marginTop: 8 }}>آخر تعديل: {c.updated_by_name} · {(c.updated_at || '').slice(0, 10)}</div>}
+        </div>
+      )}
+    </div>
+  );
+};
+
 export default function HrProfileRequests() {
   const { hasPermission, user } = useAuth();
   const isHr = user?.role === 'admin' || hasPermission('hr_view_employees') || hasPermission('hr_manage_employees');
@@ -133,6 +186,7 @@ export default function HrProfileRequests() {
       <ScrollView contentContainerStyle={reportPage.content}>
         <ReportHero kicker="شؤون الموظفين" title="طلبات تعديل البيانات" subtitle="الموظف يطلب تعديل هاتفه أو عنوانه أو مؤهله من التطبيق، ويُحفظ التعديل في ملفه بعد اعتماد شؤون الموظفين" onBack={() => goBack()} canExport={false} testID="hr-profile-hero" />
         {isHr && <ReportKpis items={[{ label: 'بانتظار الاعتماد', value: c.pending || 0, color: '#f97316', icon: 'hourglass', testID: 'kpi-pending', active: tab === 'pending', onPress: () => setTab(tab === 'pending' ? 'all' : 'pending') }, { label: 'معتمدة', value: c.approved || 0, color: '#16a34a', icon: 'checkmark-done', testID: 'kpi-approved', active: tab === 'approved', onPress: () => setTab(tab === 'approved' ? 'all' : 'approved') }, { label: 'مرفوضة', value: c.rejected || 0, color: '#dc2626', icon: 'close-circle', testID: 'kpi-rejected', active: tab === 'rejected', onPress: () => setTab(tab === 'rejected' ? 'all' : 'rejected') }]} />}
+        {isHr && <CampaignPanel canManage={canManage} />}
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', direction: 'rtl', flexWrap: 'wrap', gap: 8 }}>
           <Tabs tabs={tabs} value={tab} onChange={setTab} testID="hr-profile-tabs" />
           <button onClick={() => setForm(true)} style={btn('#1565c0', '#fff', { marginBottom: 12 })} data-testid="profile-request-btn">✏️ طلب تعديل بياناتي</button>
