@@ -2,6 +2,7 @@ import React, { useRef } from 'react';
 import { View, Text, ScrollView, TouchableOpacity } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 
+export type Brand = { id: string; name: string; org_name: string; org_name_en: string; office_name: string; logo: string; header: string; footer: string; contact: string };
 export type Tbl = { key: string; title: string; head: { t: string; cs: number; rs: number }[][]; rows: any[][]; labels: number; total: any[] | null; note: string };
 const th: React.CSSProperties = { border: '1px solid #64748b', padding: '6px 9px', background: '#475569', color: '#fff', fontWeight: 800, fontSize: 12.5, textAlign: 'center' };
 const td: React.CSSProperties = { border: '1px solid #94a3b8', padding: '5px 9px', fontSize: 12.5, textAlign: 'center', color: '#1a2540' };
@@ -14,18 +15,28 @@ const span = (rows: any[][], i: number, col: number) => {
   return n;
 };
 
-export const StatTable = ({ t, onExcel, onCell }: { t: Tbl; onExcel?: () => void; onCell?: (f: any, label: string) => void }) => {
+export const brandHtml = (b?: Brand | null) => {
+  if (!b) return { head: '', foot: '' };
+  const head = b.header ? `<img src="${b.header}" style="width:100%;display:block;margin-bottom:10px"/>`
+    : `<div style="display:flex;align-items:center;justify-content:space-between;border-bottom:3px double #1a2540;padding-bottom:8px;margin-bottom:12px"><div style="text-align:right"><div style="font-size:19px;font-weight:800">${b.org_name}</div><div style="font-size:13px">${b.office_name || ''}</div></div>${b.logo ? `<img src="${b.logo}" style="height:78px"/>` : ''}<div style="text-align:left;direction:ltr;font-size:14px;font-weight:700">${b.org_name_en || ''}</div></div>`;
+  const foot = b.footer ? `<img src="${b.footer}" style="width:100%;display:block"/>` : b.contact ? `<div style="border-top:1px solid #64748b;padding-top:4px;font-size:11px;text-align:center">${b.contact}</div>` : '';
+  return { head, foot };
+};
+
+export const StatTable = ({ t, onExcel, onCell, brand, hideTitle }: { t: Tbl; onExcel?: () => void; onCell?: (f: any, label: string) => void; brand?: Brand | null; hideTitle?: boolean }) => {
   const box = useRef<any>(null);
   const merge = Math.max(t.labels - 1, 0);
   const print = () => {
     const w = window.open('', '_blank'); if (!w || !box.current) return;
-    w.document.write(`<html dir="rtl"><head><title>${t.title}</title><style>body{font-family:Tahoma,Arial;padding:16px}h3{text-align:center}table{border-collapse:collapse;width:100%}button{all:unset}</style></head><body><h3>${t.title}</h3>${box.current.innerHTML}<p style="font-size:12px">${t.note}</p></body></html>`);
-    w.document.close(); w.focus(); w.print();
+    const { head, foot } = brandHtml(brand);
+    const date = new Date().toLocaleDateString('ar-EG-u-nu-latn', { year: 'numeric', month: 'long', day: 'numeric' });
+    w.document.write(`<html dir="rtl"><head><title>${t.title}</title><style>@page{size:A4 landscape;margin:10mm}body{font-family:Tahoma,Arial;margin:0;-webkit-print-color-adjust:exact;print-color-adjust:exact}h3{text-align:center;margin:8px 0 12px}table{border-collapse:collapse;width:100%}button{all:unset}thead{display:table-header-group}tr{page-break-inside:avoid}.foot{margin-top:18px}</style></head><body>${head}<h3>${t.title}</h3>${box.current.innerHTML}<p style="font-size:11.5px">${t.note}</p><p style="font-size:11px;color:#475569">تاريخ الإصدار: ${date}</p><div class="foot">${foot}</div></body></html>`);
+    w.document.close(); w.focus(); setTimeout(() => w.print(), 400);
   };
   return (
-    <View style={{ backgroundColor: '#fff', borderRadius: 14, padding: 16, marginBottom: 14, borderWidth: 1, borderColor: '#e2e8f0' }} testID={`stc-table-${t.key}`}>
+    <View style={hideTitle ? { paddingTop: 12 } : { backgroundColor: '#fff', borderRadius: 14, padding: 16, marginBottom: 14, borderWidth: 1, borderColor: '#e2e8f0' }} testID={`stc-table-${t.key}`}>
       <View style={{ flexDirection: 'row-reverse', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 10 }}>
-        <Text style={{ textAlign: 'right', fontWeight: '800', color: '#1a2540', fontSize: 15, flex: 1 }}>{t.title}</Text>
+        <Text style={{ textAlign: 'right', fontWeight: '800', color: '#1a2540', fontSize: 15, flex: 1 }}>{hideTitle ? '' : t.title}</Text>
         {onExcel && (
           <TouchableOpacity onPress={onExcel} testID={`stc-excel-${t.key}`} style={{ flexDirection: 'row-reverse', gap: 5, alignItems: 'center', borderWidth: 1, borderColor: '#0f766e', borderRadius: 999, paddingVertical: 6, paddingHorizontal: 12 }}>
           <Ionicons name="download-outline" size={14} color="#0f766e" /><Text style={{ color: '#0f766e', fontWeight: '800', fontSize: 12.5 }}>Excel</Text>

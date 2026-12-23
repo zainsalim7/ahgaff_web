@@ -181,10 +181,10 @@ async def _student_tables(db, user, faculty_id: str, with_results: bool) -> list
 
 
 @router.get("/stats-center/students")
-async def students_tables(faculty_id: str = "", results: bool = False, current_user: dict = Depends(get_current_user)):
+async def students_tables(faculty_id: str = "", results: bool = False, key: str = "", current_user: dict = Depends(get_current_user)):
     _need(current_user)
-    tables, comp = await _student_tables(get_db(), current_user, faculty_id, results)
-    return {"tables": tables, "completeness": comp}
+    tables, comp = await _student_tables(get_db(), current_user, faculty_id, results and key in ("", "s_discipline"))
+    return {"tables": [t for t in tables if not key or t["key"] == key], "completeness": comp}
 
 
 @router.get("/stats-center/students/names")
@@ -272,13 +272,13 @@ def _staff_tables(staff: list) -> list:
 
 
 @router.get("/stats-center/staff")
-async def staff_tables(current_user: dict = Depends(get_current_user)):
+async def staff_tables(key: str = "", current_user: dict = Depends(get_current_user)):
     _need(current_user)
     staff = await _staff(get_db(), current_user)
     ac = [e for e in staff if e["category"] == "academic"]
     miss = {lab: sum(1 for e in ac if not e[k]) for k, lab, lst in PROFILE if lst}
     miss["الجنس"] = sum(1 for e in ac if not e["gender"])
-    return {"tables": _staff_tables(staff), "completeness": {"total": len(ac), "missing": miss}}
+    return {"tables": [t for t in _staff_tables(staff) if not key or t["key"] == key], "completeness": {"total": len(ac), "missing": miss}}
 
 
 @router.get("/stats-center/staff/list")
@@ -399,12 +399,12 @@ async def staff_sheet_import(file: UploadFile = File(...), current_user: dict = 
 
 # ───────────────────────── التصدير ─────────────────────────
 @router.get("/stats-center/export")
-async def export_table(key: str, faculty_id: str = "", results: bool = False, current_user: dict = Depends(get_current_user)):
+async def export_table(key: str, faculty_id: str = "", results: bool = False, letterhead_id: str = "", current_user: dict = Depends(get_current_user)):
     _need(current_user)
     from openpyxl import Workbook
     from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
     db = get_db()
-    tables = (await _ministry(db, current_user)) if key.startswith("m_") else (await _student_tables(db, current_user, faculty_id, results))[0] if key.startswith("s_") else _staff_tables(await _staff(db, current_user))
+    tables = (await _ministry(db, current_user, key)) if key.startswith("m_") else (await _student_tables(db, current_user, faculty_id, results))[0] if key.startswith("s_") else _staff_tables(await _staff(db, current_user))
     t = next((x for x in tables if x["key"] == key), None)
     if not t:
         raise HTTPException(status_code=404, detail="الجدول غير موجود")
@@ -414,10 +414,30 @@ async def export_table(key: str, faculty_id: str = "", results: bool = False, cu
     thin = Side(style="thin", color="64748B")
     box, mid, dark = Border(left=thin, right=thin, top=thin, bottom=thin), Alignment(horizontal="center", vertical="center", wrap_text=True), PatternFill("solid", fgColor="475569")
     ncol = len(t["rows"][0]) if t["rows"] else sum(h["cs"] for h in t["head"][0])
-    ws.merge_cells(start_row=1, start_column=1, end_row=1, end_column=ncol)
-    ws.cell(row=1, column=1, value=t["title"]).font = Font(bold=True, size=13)
-    ws.cell(row=1, column=1).alignment = mid
-    taken, r = set(), 2
+    b = await _brand(db, current_user, letterhead_id)
+    off = 0
+    for txt, size in ((b["org_name"], 14), (" — ".join(x for x in (b["org_name_en"], b["office_name"]) if x), 11)):
+        if txt:
+            off += 1
+            ws.merge_cells(start_row=off, start_column=1, end_row=off, end_column=ncol)
+            ws.cell(row=off, column=1, value=txt).font = Font(bold=True, size=size)
+            ws.cell(row=off, column=1).alignment = mid
+            ws.row_dimensions[off].height = 26
+    img = _img_bytes(b["logo"])
+    if img and off:
+        try:
+            from openpyxl.drawing.image import Image as XImg
+            pic = XImg(io.BytesIO(img))
+            pic.width, pic.height = 64, 64
+            ws.add_image(pic, "A1")
+        except Exception:  # noqa: BLE001
+            pass
+    off += 1
+    ws.merge_cells(start_row=off, start_column=1, end_row=off, end_column=ncol)
+    ws.cell(row=off, column=1, value=t["title"]).font = Font(bold=True, size=13)
+    ws.cell(row=off, column=1).alignment = mid
+    taken, r = set(), off + 1
+    head_row = r
     for hr in t["head"]:
         c = 1
         for h in hr:
@@ -441,7 +461,7 @@ async def export_table(key: str, faculty_id: str = "", results: bool = False, cu
                 x.font, x.fill = Font(bold=True, color="FFFFFF"), dark
         r += 1
     for c in range(1, ncol + 1):
-        ws.column_dimensions[ws.cell(row=2 + len(t["head"]), column=c).column_letter].width = 24 if c <= t["labels"] else 12
+        ws.column_dimensions[ws.cell(row=head_row + len(t["head"]), column=c).column_letter].width = 24 if c <= t["labels"] else 12
     if t["note"]:
         ws.cell(row=r + 1, column=1, value=t["note"])
     buf = io.BytesIO()
@@ -560,7 +580,7 @@ def _g3(lst, pred=lambda e: True):
     return [sum(1 for e in lst if pred(e) and e["gender"] == "m"), sum(1 for e in lst if pred(e) and e["gender"] == "f"), sum(1 for e in lst if pred(e))]
 
 
-async def _ministry(db, user) -> list:
+async def _ministry(db, user, want: str = "") -> list:
     staff = await _staff(db, user)
     ac_all = [e for e in staff if e["category"] == "academic"]
     ac = [e for e in ac_all if e["job_status"] not in ("متقاعد", "متوفى", "إنهاء خدمة")]
@@ -605,8 +625,8 @@ async def _ministry(db, user) -> list:
         rows.append([f, d, len(lst)] + r)
     out.append(_table("m_41", "إحصائية بالحالات الوظيفية لأعضاء هيئة التدريس", [[_h(F, rs=2), _h(D, rs=2), _h("إجمالي عدد أعضاء هيئة التدريس", rs=2)] + [_h(n, cs=2) for n in names],
                       [_h(x) for _ in names for x in ("عدد", "%")]], rows, 2, "من لم تُسجَّل حالته الوظيفية يدخل في الإجمالي فقط."))
-    stud = (await _student_tables(db, user, "", True))[0][0]
-    rows = [[r[0], r[1], r[2]] + [c["v"] if isinstance(c, dict) else c for c in r[3:7]] + r[7:9] for r in stud["rows"]]
+    stud = (await _student_tables(db, user, "", want in ("", "m_51")))[0][0]
+    rows = [[r[0], r[1], r[2]] + [c["v"] if isinstance(c, dict) else c for c in r[3:7]] + (r[7:9] if len(r) > 8 else ["—", "—"]) for r in stud["rows"]]
     out.append(_table("m_51", "انضباط الطلبة على مستوى الكليات والأقسام والتخصصات خلال العام الجامعي", [[_h(F, rs=2), _h("البرنامج / التخصص", rs=2), _h("المستوى الدراسي", rs=2), _h("عدد الطلبة المقيدين", rs=2), _h("خلال العام الدراسي", cs=5)],
                       [_h("منتظمون"), _h("منقطعون"), _h("موقفو قيد"), _h("ناجحون"), _h("راسبون")]], rows, 3, "الناجحون والراسبون من مركز النتائج للفصل النشط؛ «—» = لا نتائج. منقطعون = مفصولون."))
     ad, g3 = [e for e in staff if e["category"] != "academic"], {}
@@ -619,13 +639,13 @@ async def _ministry(db, user) -> list:
 
 
 @router.get("/stats-center/ministry")
-async def ministry(current_user: dict = Depends(get_current_user)):
+async def ministry(key: str = "", current_user: dict = Depends(get_current_user)):
     _need(current_user)
-    return {"tables": await _ministry(get_db(), current_user)}
+    return {"tables": [t for t in await _ministry(get_db(), current_user, key) if not key or t["key"] == key]}
 
 
 @router.get("/stats-center/ministry/docx")
-async def ministry_docx(current_user: dict = Depends(get_current_user)):
+async def ministry_docx(letterhead_id: str = "", current_user: dict = Depends(get_current_user)):
     """ملف Word أفقي بجداول الوزارة — يُنسخ منه إلى التقرير السنوي"""
     _need(current_user)
     from docx import Document
@@ -653,6 +673,31 @@ async def ministry_docx(current_user: dict = Depends(get_current_user)):
             sz.set(qn("w:val"), str(size * 2))
             rpr.append(sz)
 
+    b = await _brand(get_db(), current_user, letterhead_id)
+    from docx.shared import Cm
+    width = sec.page_width - sec.left_margin - sec.right_margin
+    hp = sec.header.paragraphs[0]
+    himg, logo = _img_bytes(b["header"]), _img_bytes(b["logo"])
+    try:
+        if himg:
+            hp.add_run().add_picture(io.BytesIO(himg), width=width)
+        elif logo:
+            hp.add_run().add_picture(io.BytesIO(logo), height=Cm(1.6))
+    except Exception:  # noqa: BLE001
+        pass
+    if not himg and b["org_name"]:
+        hp.add_run(("   " if logo else "") + b["org_name"] + (f"  |  {b['org_name_en']}" if b["org_name_en"] else ""))
+    rtl(hp, True, 13)
+    fimg = _img_bytes(b["footer"])
+    fp = sec.footer.paragraphs[0]
+    try:
+        if fimg:
+            fp.add_run().add_picture(io.BytesIO(fimg), width=width)
+    except Exception:  # noqa: BLE001
+        pass
+    if not fimg and b["contact"]:
+        fp.add_run(b["contact"])
+    rtl(fp, False, 8)
     for t in tables:
         rtl(doc.add_paragraph(t["title"]), True, 13)
         ncol = sum(h["cs"] for h in t["head"][0])
@@ -686,3 +731,64 @@ async def ministry_docx(current_user: dict = Depends(get_current_user)):
     buf.seek(0)
     return StreamingResponse(buf, media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                              headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote('نماذج التقرير السنوي ' + export_stamp())}.docx"})
+
+
+# ───────────────────────── الهوية البصرية (الكليشات) والفهرس ─────────────────────────
+def _data_url(v) -> str:
+    v = str(v or "").strip()
+    return "" if not v else v if v.startswith("data:") else "data:image/png;base64," + v
+
+
+def _img_bytes(data_url: str) -> bytes:
+    import base64
+    try:
+        return base64.b64decode(data_url.split(",", 1)[1]) if data_url else b""
+    except Exception:  # noqa: BLE001
+        return b""
+
+
+async def _brand(db, user: dict, lid: str = "") -> dict:
+    from .letterheads import resolve_letterhead
+    lh = await resolve_letterhead(db, user, lid or None)
+    logo = _data_url(lh.get("logo_base64"))
+    if not logo and not lh.get("header_image_base64"):  # شعار الجامعة الافتراضي إن خلت الكليشة من شعار وترويسة
+        import base64
+        import os
+        fp = os.path.join(os.path.dirname(os.path.dirname(__file__)), "assets", "university_logo.jpeg")
+        if os.path.exists(fp):
+            logo = "data:image/jpeg;base64," + base64.b64encode(open(fp, "rb").read()).decode()
+    return {"id": str(lh.get("_id") or ""), "name": lh.get("name") or "", "org_name": lh.get("org_name") or "", "org_name_en": lh.get("org_name_en") or "", "office_name": lh.get("office_name") or "",
+            "logo": logo, "header": _data_url(lh.get("header_image_base64")), "footer": _data_url(lh.get("footer_image_base64")),
+            "contact": " · ".join(str(x) for x in (lh.get("address"), lh.get("phones") and f"هاتف: {lh['phones']}", lh.get("website")) if x)}
+
+
+@router.get("/stats-center/letterheads")
+async def brand_list(current_user: dict = Depends(get_current_user)):
+    _need(current_user)
+    from .letterheads import visible_filter
+    db = get_db()
+    q = {**(await visible_filter(db, current_user)), "is_active": {"$ne": False}}
+    return [{"id": str(d["_id"]), "name": d.get("name", ""), "is_default": bool(d.get("is_default"))} async for d in db.letterheads.find(q, {"name": 1, "is_default": 1}).sort([("is_default", -1), ("name", 1)])]
+
+
+@router.get("/stats-center/letterheads/{lid}")
+async def brand_get(lid: str, current_user: dict = Depends(get_current_user)):
+    _need(current_user)
+    return await _brand(get_db(), current_user, "" if lid == "default" else lid)
+
+
+CATALOG = {
+    "students": [("s_discipline", "انضباط الطلبة على مستوى الكليات والأقسام والمستويات"), ("s_gender", "الطلبة المقيدون حسب الجنس والجنسية"), ("s_foreign", "الطلبة الوافدون المقيدون حسب الجنسية"),
+                 ("s_accepted", "الطلبة حسب سنة الالتحاق (آخر أربع سنوات مسجَّلة)"), ("s_graduates", "الطلبة المتخرجون حسب سنة التخرج")],
+    "staff": [("t_qual", "الكادر الأكاديمي حسب المؤهل والجنس"), ("t_contract", "الكادر الأكاديمي حسب نوع عقد العمل"), ("t_title", "الكادر الأكاديمي حسب اللقب العلمي"), ("t_affil", "الكادر الأكاديمي حسب صفة الانتماء"),
+              ("t_job", "الحالات الوظيفية لأعضاء هيئة التدريس"), ("t_foreign", "الكادر الأكاديمي غير اليمني حسب الجنسية"), ("t_admin", "الكادر الإداري والفني والخدمي حسب المؤهل ونوع العقد والجنس")],
+    "ministry": [("m_36", "إحصائية بالكادر الأكاديمي على مستوى الكليات والأقسام العلمية والجنس والمؤهل"), ("m_37", "إحصائية بالكادر الأكاديمي من حملة الدكتوراه حسب عقد العمل"), ("m_38", "إحصائية بهيئة التدريس المساعدة حسب عقد العمل"),
+                 ("m_39", "إحصائية بالكادر الأكاديمي بحسب الدرجة العلمية واللقب العلمي"), ("m_41", "إحصائية بالحالات الوظيفية لأعضاء هيئة التدريس"),
+                 ("m_51", "انضباط الطلبة على مستوى الكليات والأقسام والتخصصات خلال العام الجامعي"), ("m_74", "إحصائية إجمالية بالكادر الإداري والعمالي بحسب المؤهلات والجنس")],
+}
+
+
+@router.get("/stats-center/catalog")
+async def catalog(current_user: dict = Depends(get_current_user)):
+    _need(current_user)
+    return {k: [{"key": a, "title": b} for a, b in v] for k, v in CATALOG.items()}

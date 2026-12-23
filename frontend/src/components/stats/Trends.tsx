@@ -3,12 +3,12 @@ import { View, Text, TouchableOpacity, TextInput, ActivityIndicator } from 'reac
 import { Ionicons } from '@expo/vector-icons';
 import api from '../../services/api';
 import { PickerField } from '../results/resultsUi';
-import { StatTable, Tbl } from './StatTable';
+import { StatTable, Tbl, Brand } from './StatTable';
 
 const card = { backgroundColor: '#fff', borderRadius: 14, padding: 16, marginBottom: 14, borderWidth: 1, borderColor: '#e2e8f0' } as const;
 const p = { textAlign: 'right', color: '#475569', fontSize: 12.5, lineHeight: 20 } as const;
 
-export const Trends = () => {
+export const Trends = ({ brand }: { brand?: Brand | null }) => {
   const [snaps, setSnaps] = useState<{ rows: any[]; can_manage: boolean } | null>(null); const [tables, setTables] = useState<{ key: string; title: string; cols: string[] }[]>([]);
   const [key, setKey] = useState(''); const [col, setCol] = useState('0'); const [t, setT] = useState<Tbl | null>(null);
   const [label, setLabel] = useState(''); const [busy, setBusy] = useState(false); const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
@@ -45,7 +45,7 @@ export const Trends = () => {
         <PickerField label="الجدول" options={tables.map((x) => ({ id: x.key, name: x.title }))} value={key} onChange={(v) => { if (v) { setKey(v); setCol('0'); } }} testID="stc-trend-table" maxWidth={460} />
         <PickerField label="المؤشر" options={(cur?.cols || []).map((c, i) => ({ id: String(i), name: c }))} value={col} onChange={(v) => v && setCol(v)} testID="stc-trend-col" maxWidth={300} />
       </View>
-      {t ? <StatTable t={t} /> : key ? <ActivityIndicator /> : null}
+      {t ? <StatTable t={t} brand={brand} /> : key ? <ActivityIndicator /> : null}
     </View>
   );
 };
