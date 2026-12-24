@@ -207,13 +207,18 @@ def test_feed_off_keeps_manual(env):
     put = lambda **k: requests.put(f"{API}/results/blocks/settings", headers=env["admin"], json={**BASE, **k}, timeout=30)
     assert me(env)[0].get("paused") is True and item(env)["state"] == "arrears"
     r = put(feed_enabled=False)
-    assert r.status_code == 200 and "موقوف" in r.json()["message"]
+    assert r.status_code == 200 and "حجب الوافدين مرفوع" in r.json()["message"]
     d = lst(env)
     assert d["feed_enabled"] is False and d["stale"] is False
     assert not me(env)[0].get("paused") and item(env)["state"] == "arrears_off" and item(env)["blocked"] is False
     assert put().json()["feed_enabled"] is False  # الحفظ بلا الحقل لا يعيد تفعيله
     act(env, "block", [env["sid"]])
     assert me(env)[0].get("paused") is True and me(env)[0]["message"] == MAN and item(env)["state"] == "manual"
+    assert put(manual_enabled=False).json()["manual_enabled"] is False
+    assert not me(env)[0].get("paused") and item(env)["state"] == "manual_off" and item(env)["blocked"] is False
+    assert put(feed_enabled=True).json()["manual_enabled"] is False
+    assert me(env)[0].get("paused") is True and me(env)[0]["message"] == MSG and item(env)["state"] == "arrears"  # رُفع حجب الإدارة فعاد لحكم المتأخرات
+    assert put(manual_enabled=True, feed_enabled=False).status_code == 200 and me(env)[0].get("paused") is True
     act(env, "auto", [env["sid"]])
     assert not me(env)[0].get("paused")
     assert put(feed_enabled=True).json()["feed_enabled"] is True

@@ -14,7 +14,7 @@ const Switch = ({ on, onPress, yes, no, testID }: { on: boolean; onPress: () => 
 );
 
 export const BlocksSettings = ({ d, onSaved }: { d: BData; onSaved: (m: { ok: boolean; text: string }) => void }) => {
-  const [v, setV] = useState({ enabled: d.enabled, feed_enabled: d.feed_enabled, months: String(d.months), message: d.message, manual_message: d.manual_message, notify_message: d.notify_message });
+  const [v, setV] = useState({ enabled: d.enabled, feed_enabled: d.feed_enabled, manual_enabled: d.manual_enabled, months: String(d.months), message: d.message, manual_message: d.manual_message, notify_message: d.notify_message });
   const [key, setKey] = useState('');
   const [url, setUrl] = useState(d.feed_url || '');
   const saveUrl = () => api.put('/results/blocks/key', { url: url.trim() }).then((r) => onSaved({ ok: true, text: r.data.message })).catch(fail);
@@ -24,13 +24,19 @@ export const BlocksSettings = ({ d, onSaved }: { d: BData; onSaved: (m: { ok: bo
   return (
     <View style={rs.card} testID="blocks-settings">
       <View style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-        <Switch on={v.enabled} onPress={() => setV({ ...v, enabled: !v.enabled })} yes="الحجب مفعّل" no="الحجب معطّل" testID="blocks-enabled-toggle" />
-        <Text style={{ fontSize: 12.5, color: '#475569' }}>يُحجب من بلغت متأخراته (أشهر):</Text>
-        <TextInput style={[inp, { width: 60, textAlign: 'center' }]} value={v.months} onChangeText={(x) => setV({ ...v, months: x })} testID="blocks-months" />
+        <Switch on={v.enabled} onPress={() => setV({ ...v, enabled: !v.enabled })} yes="الحجب مفعّل (للكل)" no="الحجب غير مفعّل (للكل)" testID="blocks-enabled-toggle" />
+        <Text style={{ fontSize: 12, color: '#64748b', flex: 1, textAlign: 'right' }}>المفتاح العام: عند إيقافه يرى الجميع نتائجهم مهما كان الخياران أدناه.</Text>
       </View>
-      <View style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginTop: 8 }}>
-        <Switch on={v.feed_enabled} onPress={() => setV({ ...v, feed_enabled: !v.feed_enabled })} yes="حجب متأخرات الوافدين مفعّل" no="حجب متأخرات الوافدين موقوف" testID="blocks-feed-enabled-toggle" />
-        <Text style={{ fontSize: 12, color: '#64748b', flex: 1, textAlign: 'right' }}>عند إيقافه يرى الوافدون نتائجهم مهما بلغت متأخراتهم، ويبقى حجب الإدارة سارياً. المزامنة والقائمة لا تتأثران.</Text>
+      <View style={{ marginTop: 10, paddingRight: 14, borderRightWidth: 3, borderRightColor: '#e2e8f0', opacity: v.enabled ? 1 : 0.45, gap: 8 }} testID="blocks-kinds">
+        <View style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+          <Switch on={v.feed_enabled} onPress={() => setV({ ...v, feed_enabled: !v.feed_enabled })} yes="حجب الوافدين" no="رفع عن الوافدين" testID="blocks-feed-enabled-toggle" />
+          <Text style={{ fontSize: 12.5, color: '#475569' }}>يُحجب من بلغت متأخراته (أشهر):</Text>
+          <TextInput style={[inp, { width: 60, textAlign: 'center' }]} value={v.months} onChangeText={(x) => setV({ ...v, months: x })} testID="blocks-months" />
+        </View>
+        <View style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+          <Switch on={v.manual_enabled} onPress={() => setV({ ...v, manual_enabled: !v.manual_enabled })} yes="حجب من قبل الإدارة" no="رفع الحجب من قبل الإدارة" testID="blocks-manual-enabled-toggle" />
+          <Text style={{ fontSize: 12, color: '#64748b', flex: 1, textAlign: 'right' }}>الرفع هنا مؤقت للجميع: القائمة تبقى كما هي، ويعود الحجب عند إعادة التشغيل.</Text>
+        </View>
       </View>
       <Text style={hint}>رسالة الطالب المحجوب بالمتأخرات — «{'{n}'}» يُستبدل بعدد الأشهر</Text>
       <TextInput style={[inp, { minHeight: 48 }]} multiline value={v.message} onChangeText={(x) => setV({ ...v, message: x })} testID="blocks-message" />
