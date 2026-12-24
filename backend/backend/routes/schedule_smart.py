@@ -49,6 +49,86 @@ async def _ai_match(db, items: list) -> dict:
         return {"matches": {}, "not_courses": set(), "error": "تعذّرت المطابقة بالذكاء الاصطناعي — طُبّقت المطابقة بالقواعد فقط"}
 
 
+TEXT_NOTE = """
+الجدول أدناه مستخرج نصاً من ملف {kind}: كل سطر صف، والأعمدة مفصولة بـ « | »، والخانة الفارغة تُترك فارغة.
+«⏎» فاصل سطر داخل الخانة (غالباً: المقرر ⏎ المدرس ⏎ القاعة). «←» تعني أن الخانة مدموجة مع التي قبلها في الصف نفسه (خانة واحدة ممتدة). اسم الورقة أو الفقرات التي تسبق الجدول قد تحمل القسم والمستوى والشعبة.
+النص:
+"""
+MAXC = 9000
+
+
+def _clean(v) -> str:
+    return re.sub(r"\s*\n\s*", " ⏎ ", str(v if v is not None else "").strip()).replace("|", "/")
+
+
+def _xlsx_blocks(wb) -> list:
+    """ورقة ← نص شبكي (الخانات المدموجة أفقياً تُعلَّم بـ ←)"""
+    out = []
+    for ws in wb.worksheets:
+        if ws.sheet_state != "visible" or ws.max_row < 2:
+            continue
+        cont = {(r, c) for m in ws.merged_cells.ranges for r in range(m.min_row, m.max_row + 1) for c in range(m.min_col + 1, m.max_col + 1)}
+        rows = [[("←" if (r, c) in cont else _clean(ws.cell(row=r, column=c).value)) for c in range(1, min(ws.max_column, 40) + 1)] for r in range(1, min(ws.max_row, 200) + 1)]
+        used = [c for c in range(len(rows[0])) if any(row[c] not in ("", "←") for row in rows)] if rows else []
+        lines = [" | ".join(row[c] for c in used) for row in rows if any(row[c] not in ("", "←") for c in used)]
+        if len(lines) >= 3:
+            out.append((f"ورقة «{ws.title}»", f"اسم الورقة: {ws.title}\n" + "\n".join(lines)))
+    return out
+
+
+def _docx_blocks(raw: bytes) -> list:
+    """كل جدول مع الفقرات التي تسبقه ← نص شبكي؛ الجداول الصغيرة المتتالية تُجمع في طلب واحد"""
+    from docx import Document
+    from docx.table import Table
+    from docx.text.paragraph import Paragraph
+    doc = Document(io.BytesIO(raw))
+    parts, head = [], []
+    for el in doc.element.body.iterchildren():
+        if el.tag.endswith("}p"):
+            t = Paragraph(el, doc).text.strip()
+            if t:
+                head.append(t)
+        elif el.tag.endswith("}tbl"):
+            lines = []
+            for row in Table(el, doc).rows:
+                cells, prev = [], None
+                for c in row.cells:
+                    cells.append("←" if c._tc is prev else _clean(c.text))
+                    prev = c._tc
+                if any(x not in ("", "←") for x in cells):
+                    lines.append(" | ".join(cells))
+            if len(lines) >= 3:
+                parts.append("\n".join(head[-6:] + lines))
+            head = []
+    out, buf = [], ""
+    for ptxt in parts:
+        if buf and len(buf) + len(ptxt) > MAXC:
+            out.append(buf)
+            buf = ""
+        buf += ("\n\n" if buf else "") + ptxt
+    if buf:
+        out.append(buf)
+    return [(f"جدول {i + 1}", t) for i, t in enumerate(out)]
+
+
+async def _read_text(db, kind: str, text: str) -> dict:
+    """قراءة جدول نصي بمفتاح المرشد (الخاص أولاً) — لا تحتاج مفتاحاً يقرأ الصور"""
+    from .assistant import _build_chat, get_settings
+    from emergentintegrations.llm.chat import StreamDone, TextDelta, UserMessage
+    st = await get_settings(db)
+    try:
+        chat = _build_chat(st, str(uuid.uuid4()), "تقرأ جداول المحاضرات وتعيد JSON فقط.", timeout=240).with_params(timeout=240, max_tokens=8000 if st["provider"] == "deepseek" else 32000)
+    except HTTPException as e:
+        raise ValueError(str(e.detail))
+    out = []
+    async for ev in chat.stream_message(UserMessage(text=P.PROMPT + TEXT_NOTE.format(kind=kind) + text[:40000])):
+        if isinstance(ev, TextDelta):
+            out.append(ev.content)
+        elif isinstance(ev, StreamDone):
+            break
+    return P._parse_reply("".join(out))
+
+
 async def _alias(db, fac: str, kind: str, raw: str, ctx: str, target: str, by: str):
     key = U._tkey(raw) if kind == "teacher" else U._ckey(raw)
     tgt = {"target_name": target} if kind == "course" else {"target_id": target}
@@ -124,7 +204,8 @@ def _lvl(nm: dict) -> str:
 def _view(b: dict, an: dict) -> dict:
     sm = b.get("smart") or {}
     rows = [r for r in an["rows"] if r["status"] != "skipped"]
-    gen_only = lambda r: r["status"] == "blocked" and r["issues"] == [GEN]  # noqa: E731
+    acked = {c["key"] for c in an["cases"] if c["acked"]}
+    gen_only = lambda r: r["status"] == "blocked" and r["issues"] == [GEN] and all(k in acked for k in r["cases"])  # noqa: E731
     name_issue = lambda x: "غير مطابق" in x or x == GEN  # noqa: E731
     dec = [{"type": "sheet", "index": s["index"], "text": f"ورقة «{s['name']}»: لم يُعرف {'القسم' if not s['department_id'] else 'المستوى'}" + (f" (المكتوب: {s['department_raw']})" if s["department_raw"] and not s["department_id"] else ""),
             "department_id": s["department_id"], "level": s["level"], "section": s["section"]} for s in an["sheets"] if not s["error"] and s["rows"] and (not s["department_id"] or not s["level"])]
@@ -165,27 +246,52 @@ async def smart_start(faculty_id: str = Form(...), department_id: str = Form("")
     if not sem:
         raise HTTPException(status_code=400, detail="لا يوجد فصل نشط")
     raw = await file.read()
-    import pymupdf
+    name = file.filename or "schedule"
+    ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
+    if ext not in ("pdf", "docx", "xlsx"):
+        raise HTTPException(status_code=400, detail="الصيغ المقبولة: PDF و Word (.docx) و Excel (.xlsx)" + (" — الملف بصيغة قديمة؛ افتحه واحفظه بالصيغة الحديثة" if ext in ("doc", "xls") else ""))
+    if len(raw) > P.MAX_MB * 1024 * 1024:
+        raise HTTPException(status_code=400, detail=f"الحد الأقصى {P.MAX_MB} ميجابايت")
+    units, unit, direct = None, "صفحة", None
     try:
-        n = len(pymupdf.open(stream=raw, filetype="pdf"))
+        if ext == "pdf":
+            import pymupdf
+            n = len(pymupdf.open(stream=raw, filetype="pdf"))
+        else:
+            if ext == "xlsx":
+                from openpyxl import load_workbook
+                wb = load_workbook(io.BytesIO(raw), data_only=True)
+                if str(wb.worksheets[0]["A1"].value or "").strip() == "الكلية":  # نموذج الأداة نفسه: يُقرأ مباشرة بلا ذكاء
+                    direct = raw
+                blocks, unit = _xlsx_blocks(wb), "ورقة"
+            else:
+                blocks, unit = _docx_blocks(raw), "جدول"
+            kind = "Excel" if ext == "xlsx" else "Word"
+            units = [(lambda t=t: _read_text(db, kind, t)) for _, t in blocks]
+            n = len(units)
+    except HTTPException:
+        raise
     except Exception:
-        raise HTTPException(status_code=400, detail="تعذر فتح الملف — تأكد أنه PDF سليم")
-    if len(raw) > P.MAX_MB * 1024 * 1024 or not 0 < n <= P.MAX_PAGES:
-        raise HTTPException(status_code=400, detail=f"الحد الأقصى {P.MAX_PAGES} صفحة و{P.MAX_MB} ميجابايت")
-    name = file.filename or "schedule.pdf"
+        raise HTTPException(status_code=400, detail="تعذر فتح الملف — تأكد أنه سليم وغير محمي بكلمة مرور")
+    if not 0 < n <= P.MAX_PAGES:
+        raise HTTPException(status_code=400, detail="لم يُعثر في الملف على جدول" if not n else f"الحد الأقصى {P.MAX_PAGES} صفحة/ورقة")
     r = await db.schedule_pdf_jobs.insert_one({"faculty_id": faculty_id, "filename": name, "status": "running", "smart": True, "progress": {"done": 0, "total": n},
                                                "created_by": current_user["id"], "created_at": datetime.now(timezone.utc).timestamp()})
 
     async def after(xlsx: bytes) -> dict:
         from openpyxl import load_workbook
         try:
-            made = await U._make_batch(db, current_user, faculty_id, sem, load_workbook(io.BytesIO(xlsx), data_only=True), name, {"source": "smart_pdf"})
+            made = await U._make_batch(db, current_user, faculty_id, sem, load_workbook(io.BytesIO(xlsx), data_only=True), name, {"source": "smart_pdf"})  # المصدر: أي ملف عبر البناء الذكي
             return await _resolve(db, current_user, made["id"], department_id)
         except HTTPException as e:
             return {"status": "failed", "errors": [str(e.detail)]}
 
-    U._spawn(P._run(db, r.inserted_id, raw, after))
-    return {"job_id": str(r.inserted_id), "pages": n}
+    async def run_direct():
+        upd = await after(direct)
+        await db.schedule_pdf_jobs.update_one({"_id": r.inserted_id}, {"$set": {"status": "done", "errors": [], **upd}})
+
+    U._spawn(run_direct() if direct else P._run(db, r.inserted_id, raw, after, units, unit))
+    return {"job_id": str(r.inserted_id), "pages": n, "unit": unit}
 
 
 @router.get("/schedule-upload/smart/{batch_id}")
@@ -226,7 +332,8 @@ async def smart_build(batch_id: str, data: BuildIn, current_user: dict = Depends
     b = await U._batch(db, current_user, batch_id)
     U._draft(b)
     an = await U._analyze(db, b)
-    pre = [r for r in an["rows"] if r["status"] in ("blocked", "warn") and r["issues"] != [GEN]]
+    acked = {c["key"] for c in an["cases"] if c["acked"]}
+    pre = [r for r in an["rows"] if r["status"] in ("blocked", "warn") and not (r["issues"] == [GEN] and all(k in acked for k in r["cases"]))]
     if pre and not data.skip_pending:  # لا يُولَّد شيء قبل حسم القرارات
         raise HTTPException(status_code=409, detail=f"بقيت {len(pre)} خانة تحتاج قراراً — عالجها أو اختر «ابنِ الجاهز واترك الباقي»")
     made = (await U.generate_missing(batch_id, current_user))["created"] if an["missing"] else 0

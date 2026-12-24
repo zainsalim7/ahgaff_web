@@ -785,7 +785,7 @@ function WeeklyScheduleInner({ readOnly }: { readOnly: boolean }) {
       mergeDeptLevels.forEach(l => merge_with.push({ department_id: mergeDept, level: l, section: '' }));
     }
     try {
-      await scheduleAPI.createSlot({
+      const made = await scheduleAPI.createSlot({
         faculty_id: selectedFaculty,
         department_id: selectedDept,
         level: course?.level || 1,
@@ -800,6 +800,7 @@ function WeeklyScheduleInner({ readOnly }: { readOnly: boolean }) {
         ...(merge_with.length ? { merge_with } : {}),
       });
       setShowAddSlot(false);
+      if (made?.data?.warning) { if (Platform.OS === 'web') window.alert(made.data.warning); else Alert.alert('تنبيه', made.data.warning); }
       setAddSlotData({ day: '', slot_number: '', course_id: '', teacher_id: '', room_id: '', slot_type: 'theory', group: '' });
       setMergeLevels([]);
       setMergeSections('');

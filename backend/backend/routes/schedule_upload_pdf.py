@@ -124,15 +124,7 @@ async def _vision_page(page, kv) -> dict:
             out.append(ev.content)
         elif isinstance(ev, StreamDone):
             break
-    m = re.search(r"\{.*\}", "".join(out), re.S)
-    if not m:
-        raise ValueError("لم يُرجع النموذج بيانات مقروءة")
-    try:
-        d = json.loads(m.group())
-    except json.JSONDecodeError:
-        raise ValueError("ردّ القراءة الآلية غير مكتمل — الصفحة مزدحمة؛ قسّمها أو أدخلها بنموذج Excel")
-    secs = d.get("sections") if isinstance(d.get("sections"), list) else ([d] if d.get("rows") else [])
-    return {"is_schedule": bool(d.get("is_schedule")) and bool(secs), "sections": [{**x, "_src": "ai"} for x in secs if isinstance(x, dict) and x.get("rows")]}
+    return _parse_reply("".join(out))
 
 
 def _book(pages: list, notes: list) -> bytes:
@@ -200,18 +192,35 @@ def _book(pages: list, notes: list) -> bytes:
     return buf.getvalue()
 
 
-async def _run(db, job_id, raw: bytes, after=None):
+def _parse_reply(txt: str) -> dict:
+    m = re.search(r"\{.*\}", txt, re.S)
+    if not m:
+        raise ValueError("لم يُرجع النموذج بيانات مقروءة")
+    try:
+        d = json.loads(m.group())
+    except json.JSONDecodeError:
+        raise ValueError("ردّ القراءة الآلية غير مكتمل — الجدول مزدحم؛ قسّمه إلى ملفات أصغر")
+    secs = d.get("sections") if isinstance(d.get("sections"), list) else ([d] if d.get("rows") else [])
+    return {"is_schedule": bool(d.get("is_schedule")) and bool(secs), "sections": [{**x, "_src": "ai"} for x in secs if isinstance(x, dict) and x.get("rows")]}
+
+
+async def _run(db, job_id, raw: bytes, after=None, units=None, unit="صفحة"):
+    """units: قارئات جاهزة (دوال async تعيد صفحة مقروءة) لملفات Word/Excel؛ الافتراضي صفحات PDF"""
     import pymupdf
     pages, notes, cells, unsure, ai = [], [], 0, 0, 0
     kv = await own_vision_key(db)
     try:
-        doc = pymupdf.open(stream=raw, filetype="pdf")
+        doc = units if units is not None else list(pymupdf.open(stream=raw, filetype="pdf"))
         for i, page in enumerate(doc):
             try:
-                pg = _text_page(page)
-                if not pg:
-                    pg = await _vision_page(page, kv)
+                if units is not None:
+                    pg = await page()
                     ai += 1
+                else:
+                    pg = _text_page(page)
+                    if not pg:
+                        pg = await _vision_page(page, kv)
+                        ai += 1
                 secs = pg.get("sections") or ([pg] if pg.get("rows") else [])
                 if pg.get("is_schedule") and secs:
                     for sec in secs:
@@ -220,21 +229,21 @@ async def _run(db, job_id, raw: bytes, after=None):
                         cells += len(cs)
                         unsure += sum(1 for c in cs if c.get("unsure") or not str(c.get("teacher") or "").strip())
                     if len(secs) > 1:
-                        notes.append(f"صفحة {i + 1}: فيها {len(secs)} شعب/مستويات — وُضعت كل واحدة في ورقة مستقلة؛ تأكد أن خانات كل ورقة تخص شعبتها")
+                        notes.append(f"{unit} {i + 1}: فيها {len(secs)} شعب/مستويات — وُضعت كل واحدة في ورقة مستقلة؛ تأكد أن خانات كل ورقة تخص شعبتها")
                 else:
-                    notes.append(f"صفحة {i + 1}: ليست جدول محاضرات — تُخطّيت")
+                    notes.append(f"{unit} {i + 1}: ليست جدول محاضرات — تُخطّيت")
             except Exception as e:  # noqa: BLE001
                 logging.warning(f"[schedule pdf] page {i + 1}: {e}")
                 msg = str(e)
                 if msg == NO_KEY:
-                    notes.append(f"صفحة {i + 1} وما بعدها تحتاج قراءة بالذكاء الاصطناعي: {NO_KEY}")
+                    notes.append(f"{unit} {i + 1} وما بعدها تحتاج قراءة بالذكاء الاصطناعي: {NO_KEY}")
                     break
                 from .assistant import _classify
                 why = _classify(msg)
                 if why != "تعذر الاتصال بالمزوّد" and "مهلة" not in why:
-                    notes.append(f"صفحة {i + 1} وما بعدها: {why} — مفتاحكم الخاص لدى {kv[3]}. راجعه من «مرشد الأحقاف (الذكاء الاصطناعي)» ثم أعد المحاولة")
+                    notes.append(f"{unit} {i + 1} وما بعدها: {why} — {'مفتاح المرشد' if units is not None else 'مفتاحكم الخاص لدى ' + kv[3]}. راجعه من «مرشد الأحقاف (الذكاء الاصطناعي)» ثم أعد المحاولة")
                     break
-                notes.append(f"صفحة {i + 1}: تعذّرت قراءتها ({msg[:120]}) — أدخلها يدوياً")
+                notes.append(f"{unit} {i + 1}: تعذّرت قراءتها ({msg[:120]}) — أدخلها يدوياً")
             await db.schedule_pdf_jobs.update_one({"_id": job_id}, {"$set": {"progress": {"done": i + 1, "total": len(doc)}}})
         upd = {"status": "done" if pages else "failed", "errors": notes, "summary": {"pages": len(pages), "cells": cells, "unsure": unsure, "ai_pages": ai, "ai_key": kv[3] if kv and ai else ""}}
         if pages:

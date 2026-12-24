@@ -182,6 +182,7 @@ async def _analyze(db, b: dict) -> dict:
     teachers = {str(t["_id"]): t.get("full_name", "") async for t in db.teachers.find({"is_active": {"$ne": False}}, {"full_name": 1})}
     rooms = {str(r["_id"]): r.get("name", "") async for r in db.rooms.find({"faculty_id": fac, "is_active": {"$ne": False}}, {"name": 1})}
     prefs = {p["teacher_id"]: p async for p in db.teacher_preferences.find({})}
+    offs = {e["teacher_id"]: e["off_days"] async for e in db.employees.find({"teacher_id": {"$nin": [None, ""]}, "off_days.0": {"$exists": True}}, {"teacher_id": 1, "off_days": 1})}
     alias = {(a["kind"], a["key"], a.get("ctx", "")): a async for a in db.schedule_upload_aliases.find({"faculty_id": fac})}
     existing = await db.weekly_schedule.find({}).to_list(50000)
     acks = set(b.get("acks") or [])
@@ -366,6 +367,8 @@ async def _analyze(db, b: dict) -> dict:
             p = prefs.get(e["t"])
             if p and W._is_period_unavailable(p, e["day"], e["n"]):
                 e["cases"].append({"key": f"unavail:{e['t']}:{e['day']}:{e['n']}", "text": f"{teachers[e['t']]} مسجَّل «غير متاح» يوم {e['day']} الفترة {e['n']}"})
+            if e["day"] in offs.get(e["t"], []):
+                e["cases"].append({"key": f"off:{e['t']}:{e['day']}", "text": f"{teachers[e['t']]}: يوم {e['day']} يوم راحته الأسبوعي (OFF) في الشؤون الإدارية"})
             mx = int((p or {}).get("max_daily_lectures") or 3)
             if p and tday.get((e["t"], e["day"]), 0) > mx:
                 e["cases"].append({"key": f"max:{e['t']}:{e['day']}", "text": f"{teachers[e['t']]} سيصل إلى {tday[(e['t'], e['day'])]} محاضرات يوم {e['day']} وحدّه اليومي {mx}"})

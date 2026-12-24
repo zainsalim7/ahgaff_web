@@ -6,6 +6,7 @@ API=open('/app/frontend/.env').read().split('REACT_APP_BACKEND_URL=')[1].split()
 db=MongoClient(os.environ["MONGO_URL"])[os.environ["DB_NAME"]]
 h={"Authorization":"Bearer "+requests.post(API+"/auth/login",json={"username":"admin","password":"admin123"}).json()["access_token"]}
 T="TEST_SMART"
+FILE=next((a for a in sys.argv[1:] if a.startswith("/")),"/tmp/sched.pdf")
 def clean():
     f=db.faculties.find_one({"name":T})
     if not f: return
@@ -37,7 +38,7 @@ st=db.settings.find_one({"type":"assistant"}) or {}; orig=st.get("provider_keys"
 db.settings.update_one({"type":"assistant"},{"$set":{"provider_keys":{"anthropic":encrypt_key(os.environ["EMERGENT_LLM_KEY"])}}},upsert=True)
 try:
     t0=time.time()
-    r=requests.post(API+"/schedule-upload/smart",headers=h,data={"faculty_id":fid},files={"file":("جدول الدراسات.pdf",open("/tmp/sched.pdf","rb"),"application/pdf")}); print(r.status_code,r.text[:200])
+    r=requests.post(API+"/schedule-upload/smart",headers=h,data={"faculty_id":fid},files={"file":("جدول الدراسات."+FILE.rsplit(".",1)[1],open(FILE,"rb"),"application/octet-stream")}); print(r.status_code,r.text[:200])
     jid=r.json()["job_id"]
     while True:
         j=requests.get(f"{API}/schedule-upload/pdf/{jid}",headers=h).json()

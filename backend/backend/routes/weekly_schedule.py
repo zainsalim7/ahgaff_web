@@ -1482,7 +1482,11 @@ async def create_schedule_slot(
     await log_activity(current_user, "create_schedule_slot", "weekly_schedule", inserted_id, _cn,
                        {"summary": f"إضافة «{_cn}» — {data.day} فترة {data.slot_number}" + (f" (مشتركة عبر {len(targets)} جداول)" if merge_gid else ""),
                         "day": data.day, "slot_number": data.slot_number, "shifted": len(shifted)})
-    return {"id": inserted_id, "merge_group_id": merge_gid, "message": msg, "shifted": shifted}
+    warning = ""
+    emp = await db.employees.find_one({"teacher_id": data.teacher_id, "off_days": data.day}, {"full_name": 1}) if data.teacher_id else None
+    if emp:  # تنبيه لا يمنع: يوم الراحة الأسبوعي للمدرس في الشؤون الإدارية
+        warning = f"تنبيه: يوم {data.day} هو يوم الراحة الأسبوعي (OFF) للمدرس {emp.get('full_name', '')} في الشؤون الإدارية — أُضيفت المحاضرة، فراجع اليوم أو يوم راحته"
+    return {"id": inserted_id, "merge_group_id": merge_gid, "message": msg, "shifted": shifted, "warning": warning}
 
 
 @router.put("/weekly-schedule/{slot_id}")

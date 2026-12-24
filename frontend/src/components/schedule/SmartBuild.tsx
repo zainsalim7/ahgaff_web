@@ -57,18 +57,18 @@ export const SmartBuild = ({ fac, dep, pdfKey, onDetails, resume }: { fac: strin
   useEffect(() => { if (resume) { setJob(null); setErr(''); setId(resume); load(resume); } }, [resume, load]);
   const run = (p: Promise<any>) => { setBusy(true); setErr(''); p.then(() => load(id)).catch((e) => setErr(msg(e, 'تعذر التنفيذ'))).finally(() => setBusy(false)); };
   const pick = () => {
-    const i = document.createElement('input'); i.type = 'file'; i.accept = '.pdf';
+    const i = document.createElement('input'); i.type = 'file'; i.accept = '.pdf,.docx,.xlsx';
     i.onchange = (ev: any) => {
       const f = ev.target.files?.[0]; if (!f) return;
       const fd = new FormData(); fd.append('file', f); fd.append('faculty_id', fac); fd.append('department_id', dep || '');
       setErr(''); setV(null); setId('');
-      api.post('/schedule-upload/smart', fd, { headers: { 'Content-Type': 'multipart/form-data' } }).then((r) => setJob({ id: r.data.job_id, status: 'running', progress: { done: 0, total: r.data.pages } })).catch((e) => setErr(msg(e, 'تعذر رفع الملف')));
+      api.post('/schedule-upload/smart', fd, { headers: { 'Content-Type': 'multipart/form-data' } }).then((r) => setJob({ id: r.data.job_id, status: 'running', unit: r.data.unit, progress: { done: 0, total: r.data.pages } })).catch((e) => setErr(msg(e, 'تعذر رفع الملف')));
     };
     i.click();
   };
   useEffect(() => {
     if (job?.status !== 'running') return;
-    const t = setInterval(() => api.get(`/schedule-upload/pdf/${job.id}`).then((r) => { setJob(r.data); if (r.data.status === 'done' && r.data.batch_id) { setId(r.data.batch_id); load(r.data.batch_id); } }).catch(() => {}), 3000);
+    const t = setInterval(() => api.get(`/schedule-upload/pdf/${job.id}`).then((r) => { setJob((p: any) => ({ ...r.data, unit: p?.unit })); if (r.data.status === 'done' && r.data.batch_id) { setId(r.data.batch_id); load(r.data.batch_id); } }).catch(() => {}), 3000);
     return () => clearInterval(t);
   }, [job?.status, job?.id, load]);
   useEffect(() => {
@@ -83,13 +83,13 @@ export const SmartBuild = ({ fac, dep, pdfKey, onDetails, resume }: { fac: strin
   const c = v?.counts;
   return (
     <div style={{ direction: 'rtl' }} data-testid="smart-build">
-      <div style={{ fontWeight: 800, color: '#1a2540', fontSize: 16 }}>البناء الذكي للجدول من ملف PDF</div>
+      <div style={{ fontWeight: 800, color: '#1a2540', fontSize: 16 }}>البناء الذكي للجدول من ملف PDF أو Word أو Excel</div>
       <div style={{ color: '#64748b', fontSize: 12.5, lineHeight: '20px', margin: '4px 0 10px' }}>
-        ارفع ملف الجدول كما هو. تقرؤه الأداة وتطابق المقررات بالخطة والمدرسين والقاعات بما في النظام، ولا تسألك إلا فيما لم تتأكد منه. ثم زر واحد يولّد المقررات من الخطة ويبني الجدول. لا يُكتب شيء قبل ضغطك، ولا تُولَّد محاضرات.
+        ارفع ملف الجدول كما هو (PDF أو Word ‎.docx أو Excel ‎.xlsx). تقرؤه الأداة وتطابق المقررات بالخطة والمدرسين والقاعات بما في النظام، ولا تسألك إلا فيما لم تتأكد منه. ثم زر واحد يولّد المقررات من الخطة ويبني الجدول. لا يُكتب شيء قبل ضغطك، ولا تُولَّد محاضرات.
       </div>
-      {pdfKey && !pdfKey.ok && <div style={{ color: '#b91c1c', fontSize: 12.5, fontWeight: 700, marginBottom: 8 }} data-testid="smart-key-missing">{pdfKey.message}</div>}
-      <button onClick={pick} disabled={!fac || job?.status === 'running'} style={{ ...b('#1a2540'), padding: '10px 18px', fontSize: 14, opacity: fac && job?.status !== 'running' ? 1 : 0.45 }} data-testid="smart-pick-btn">{fac ? 'اختر ملف PDF' : 'اختر الكلية أولاً'}</button>
-      {job?.status === 'running' && <span style={{ color: '#475569', fontSize: 12.5, marginRight: 10 }} data-testid="smart-progress">{job.stage || `جارٍ القراءة: صفحة ${Math.min((job.progress?.done || 0) + 1, job.progress?.total || 1)} من ${job.progress?.total || '…'}`}…</span>}
+      {pdfKey && !pdfKey.ok && <div style={{ color: '#b45309', fontSize: 12.5, fontWeight: 700, marginBottom: 8 }} data-testid="smart-key-missing">ملفات PDF: {pdfKey.message}. ملفات Word و Excel تُقرأ بمفتاح المرشد الحالي ولا تحتاج ذلك.</div>}
+      <button onClick={pick} disabled={!fac || job?.status === 'running'} style={{ ...b('#1a2540'), padding: '10px 18px', fontSize: 14, opacity: fac && job?.status !== 'running' ? 1 : 0.45 }} data-testid="smart-pick-btn">{fac ? 'اختر ملف الجدول' : 'اختر الكلية أولاً'}</button>
+      {job?.status === 'running' && <span style={{ color: '#475569', fontSize: 12.5, marginRight: 10 }} data-testid="smart-progress">{job.stage || `جارٍ القراءة: ${job.unit || 'صفحة'} ${Math.min((job.progress?.done || 0) + 1, job.progress?.total || 1)} من ${job.progress?.total || '…'}`}…</span>}
       {job?.status === 'failed' && (job.errors || []).map((x: string, i: number) => <div key={i} style={{ color: '#b91c1c', fontSize: 12.5, marginTop: 6 }} data-testid="smart-job-error">• {x}</div>)}
       {!!err && <div style={{ color: '#b91c1c', fontSize: 13, marginTop: 8 }} data-testid="smart-error">{err}</div>}
       {v && c && (
