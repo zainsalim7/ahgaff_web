@@ -232,7 +232,7 @@ export default function CurriculumScreen() {
 
   // 🆕 تعديل مقرر في الخطة (Inline edit للساعات المعتمدة/الأسبوعية)
   const updateCurriculumCourse = async (courseId: string, patch: any) => {
-    await api.put(`/curriculum/courses/${courseId}`, patch);
+    const res = await api.put(`/curriculum/courses/${courseId}`, patch);
     // تحديث متفائل في الـgrid لتفادي إعادة fetch كامل
     setGrid((prev: any) => {
       if (!prev?.grid) return prev;
@@ -244,6 +244,7 @@ export default function CurriculumScreen() {
       }));
       return { ...prev, grid: newGrid };
     });
+    return res.data;
   };
 
   // 🆕 دوال الحذف المتعدد
@@ -1427,6 +1428,36 @@ const TermColumn = ({ label, courses, onDelete, sectionsMap, setSectionsMap, acc
  * 🆕 بطاقة مقرر منفصلة — تدعم تعديل الساعات المعتمدة inline
  * عند الضغط على عدد الساعات يتحوّل لـ TextInput، وعند الخروج (blur) يحفظ التغيير عبر API
  */
+/** نص قابل للتحرير في مكانه (اسم المقرر / رمزه) — مثل تحرير الساعات */
+const InlineText = ({ value, field, courseId, canManage, onSave, textStyle, inputStyle, wrapStyle, lines = 1, ltr = false }: any) => {
+  const [editing, setEditing] = React.useState(false);
+  const [draft, setDraft] = React.useState(String(value || ''));
+  const [saving, setSaving] = React.useState(false);
+  React.useEffect(() => { setDraft(String(value || '')); }, [value]);
+  const commit = async () => {
+    setEditing(false);
+    const v = draft.replace(/\s+/g, ' ').trim();
+    if (!v || v === String(value || '')) { setDraft(String(value || '')); return; }
+    setSaving(true);
+    try {
+      const r = await onSave?.(courseId, { [field]: v });
+      if (r?.synced_offerings || r?.kept_closed) { if (Platform.OS === 'web') window.alert(r.message); else Alert.alert('تم', r.message); }
+    } catch (e: any) {
+      setDraft(String(value || ''));
+      const msg = e?.response?.data?.detail || 'تعذر التعديل';
+      if (Platform.OS === 'web') window.alert(msg); else Alert.alert('فشل التحديث', msg);
+    } finally { setSaving(false); }
+  };
+  if (canManage && editing) {
+    return <TextInput style={inputStyle} value={draft} onChangeText={setDraft} autoFocus onBlur={commit} onSubmitEditing={commit} autoCapitalize={ltr ? 'characters' : 'none'} testID={`${field}-input-${courseId}`} />;
+  }
+  return (
+    <TouchableOpacity onPress={() => canManage && setEditing(true)} disabled={!canManage || saving} style={wrapStyle} testID={`${field}-display-${courseId}`}>
+      {saving ? <ActivityIndicator size="small" color="#1565c0" /> : <Text style={textStyle} numberOfLines={lines}>{value}{canManage ? ' ✎' : ''}</Text>}
+    </TouchableOpacity>
+  );
+};
+
 const CurriculumCourseCard = ({ course: c, index: idx, isSelected, canManage, accentColor, sectionsValue, onToggleSelect, onSetSections, onDelete, onUpdateCourse }: any) => {
   const [editingCredit, setEditingCredit] = React.useState(false);
   const [creditDraft, setCreditDraft] = React.useState(String(c.credit_hours || ''));
@@ -1480,11 +1511,11 @@ const CurriculumCourseCard = ({ course: c, index: idx, isSelected, canManage, ac
         <Text style={[styles.rowNumText, { color: accentColor }]}>{idx + 1}</Text>
       </View>
       <View style={{ flex: 1, minWidth: 0 }}>
-        <Text style={styles.courseName} numberOfLines={2}>{c.name}</Text>
+        <InlineText value={c.name} field="name" courseId={c.id} canManage={canManage} onSave={onUpdateCourse} lines={2}
+          textStyle={styles.courseName} inputStyle={[styles.courseName, styles.inlineInput]} />
         <View style={styles.courseMetaRow}>
-          <View style={styles.codeChip}>
-            <Text style={styles.codeChipText}>{c.code}</Text>
-          </View>
+          <InlineText value={c.code} field="code" courseId={c.id} canManage={canManage} onSave={onUpdateCourse} ltr
+            wrapStyle={styles.codeChip} textStyle={styles.codeChipText} inputStyle={[styles.codeChipText, styles.inlineInput, { minWidth: 80, textAlign: 'center' }]} />
           {/* 🆕 ساعات معتمدة - قابلة للتعديل inline */}
           {canManage && editingCredit ? (
             <View style={styles.creditEditWrap}>
@@ -1643,6 +1674,7 @@ const styles = StyleSheet.create({
   creditText: { fontSize: 11, color: '#5b6678' },
   teacherRow: { flexDirection: 'row-reverse', alignItems: 'center', gap: 4, marginTop: 4 },
   teacherText: { fontSize: 10, color: '#1565c0', flex: 1, textAlign: 'right' },
+  inlineInput: { borderWidth: 1, borderColor: '#1565c0', borderRadius: 6, backgroundColor: '#fff', paddingHorizontal: 6, paddingVertical: 3, outlineStyle: 'none' } as any,
   sectionsBoxWrap: { alignItems: 'center', justifyContent: 'center', gap: 2, paddingHorizontal: 2 },
   sectionsBox: { width: 36, height: 30, borderWidth: 1, borderColor: '#cfd6e1', borderRadius: 6, backgroundColor: '#fff', textAlign: 'center', fontSize: 13, fontWeight: '700', color: '#1565c0', paddingVertical: 0, outlineStyle: 'none' as any },
   sectionsBoxLabel: { fontSize: 9, color: '#8a95a8', fontWeight: '600' },

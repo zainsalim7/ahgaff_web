@@ -339,12 +339,50 @@ async def update_curriculum_course(
     update_data = {k: v for k, v in payload.dict().items() if v is not None}
     if not update_data:
         raise HTTPException(status_code=400, detail="لا توجد بيانات للتحديث")
+    cur = await db.curriculum_courses.find_one({"_id": oid})
+    if not cur:
+        raise HTTPException(status_code=404, detail="المقرر غير موجود")
+    ident = {}
+    for k in ("name", "code"):
+        if k in update_data:
+            update_data[k] = " ".join(str(update_data[k]).split())
+            if not update_data[k]:
+                raise HTTPException(status_code=400, detail="اسم المقرر ورمزه لا يكونان فارغين")
+            if update_data[k] != (cur.get(k) or ""):
+                ident[k] = update_data[k]
+    if "code" in ident and await db.curriculum_courses.find_one({"_id": {"$ne": oid}, "code": ident["code"], "department_id": update_data.get("department_id") or cur.get("department_id"), "is_active": {"$ne": False}}):
+        raise HTTPException(status_code=409, detail=f"الرمز '{ident['code']}' مستخدم لمقرر آخر في خطة هذا القسم")
     update_data["updated_at"] = _now()
     update_data["updated_by"] = current_user.get("id")
-    result = await db.curriculum_courses.update_one({"_id": oid}, {"$set": update_data})
-    if result.matched_count == 0:
-        raise HTTPException(status_code=404, detail="المقرر غير موجود")
-    return {"message": "تم التحديث"}
+    await db.curriculum_courses.update_one({"_id": oid}, {"$set": update_data})
+    out = {"message": "تم التحديث", "synced_offerings": 0, "kept_closed": 0}
+    if ident:
+        out.update(await _sync_offering_identity(db, course_id, cur, ident))
+        from .deps import log_activity
+        await log_activity(current_user, "curriculum_course_rename", "curriculum_course", course_id, ident.get("name") or cur.get("name", ""),
+                           {"before": {k: cur.get(k) for k in ident}, "after": ident, "synced_offerings": out["synced_offerings"]})
+        out["message"] = "تم التعديل" + (f" وسرى إلى {out['synced_offerings']} مقرراً مولَّداً" if out["synced_offerings"] else "") + (
+            f" — {out['kept_closed']} مقرراً في فصول مغلقة بقي باسمه القديم" if out["kept_closed"] else "")
+    return out
+
+
+async def _sync_offering_identity(db, cc_id: str, old: dict, ident: dict) -> dict:
+    """تعديل اسم/رمز مقرر الخطة يسري إلى المقررات المولَّدة منه في الفصول غير المغلقة (المغلقة تبقى كما اعتُمدت)"""
+    closed = {str(s["_id"]) async for s in db.semesters.find({"status": "closed"}, {"_id": 1})}
+    offs = await db.courses.find({"curriculum_course_id": cc_id}, {"semester_id": 1, "department_id": 1, "level": 1, "name": 1}).to_list(2000)
+    live = [c for c in offs if str(c.get("semester_id") or "") not in closed]
+    if live:
+        await db.courses.update_many({"_id": {"$in": [c["_id"] for c in live]}}, {"$set": {**ident, "updated_at": _now()}})
+    if "name" in ident:  # تخصيص لائحة مركز النتائج مربوط باسم المقرر: يُنسخ للاسم الجديد حتى لا يضيع
+        from .results_center import _course_scope_id
+        for dep, lvl, nm in {(str(c.get("department_id") or ""), c.get("level"), c.get("name") or "") for c in live}:
+            if not isinstance(lvl, int):
+                continue
+            src = await db.rc_settings_scoped.find_one({"_id": _course_scope_id(dep, lvl, nm)})
+            new_id = _course_scope_id(dep, lvl, ident["name"])
+            if src and src["_id"] != new_id and not await db.rc_settings_scoped.find_one({"_id": new_id}):
+                await db.rc_settings_scoped.insert_one({**src, "_id": new_id, "course_name": ident["name"], "updated_at": _now()})
+    return {"synced_offerings": len(live), "kept_closed": len(offs) - len(live)}
 
 
 @router.delete("/curriculum/courses/{course_id}")
