@@ -125,6 +125,14 @@ def test_06_excel_roundtrip_writes_prior(env):
     ws.cell(rc, col + 1, 50)
     buf = io.BytesIO()
     wb.save(buf)
+    regc = next(k for k, v in regs.items() if v == rc)
+    tr = lambda reg: requests.post(f"{API}/rc/entry-sheet/import", headers=env["h"], timeout=120, data={**env["P"], "commit": "false", "trace_reg": reg},
+                                   files={"file": ("x.xlsx", buf.getvalue(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")}).json()["trace"]
+    t = tr(regc)
+    c4 = next(c for c in t["courses"] if c["course"] == "TEST_R1_C4")
+    assert t["found"] and t["file_rows"] == 1 and c4["state"].startswith("غير مسجّل") and sum("يُحفظ" in x for x in c4["result"]) == 2, t
+    t = tr("00000000")
+    assert not t["found"] and t["file_rows"] == 0 and "غير موجود" in t["notes"][0]
     for commit in ("false", "true"):
         r = requests.post(f"{API}/rc/entry-sheet/import", headers=env["h"], timeout=120, data={**env["P"], "commit": commit},
                           files={"file": ("x.xlsx", buf.getvalue(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")})

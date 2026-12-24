@@ -342,7 +342,7 @@ def _header_warnings(rows: list, s: int, reg_col: int, cols: list, known: set) -
 
 @router.post("/rc/entry-sheet/import")
 async def entry_import(file: UploadFile = File(...), department_id: str = Form(...), level: int = Form(...), semester_id: str = Form(...),
-                       commit: str = Form("false"), current_user: dict = Depends(get_current_user)):
+                       commit: str = Form("false"), trace_reg: str = Form(""), current_user: dict = Depends(get_current_user)):
     """Excel بنفس شكل التصدير: صف أسماء المقررات + صف (سعي/دور أول/دور ثان/دور تصفية/مجموع) — الخانات الفارغة لا تمسح شيئاً، والمختلفة عن المرصود تُكتب فوقه بعد المعاينة"""
     from .student_results import _text
     db = get_db()
@@ -358,6 +358,7 @@ async def entry_import(file: UploadFile = File(...), department_id: str = Form(.
     by_reg = {r["reg_no"]: r for r in d["rows"]}
     groups = {c["key"]: c for c in d["courses"]}
     unknown_courses = sorted({name for _, name, _ in cols if _norm(name) not in groups})
+    all_cols, trace_reg, t_rows = cols, _text(trace_reg), []
     cols = [(j, _norm(name), f) for j, name, f in cols if _norm(name) in groups]
     perms = {f: has_permission(current_user, FIELD_PERM[f]) for f in ORDER}
     can_edit = has_permission(current_user, "rc_edit_marks")
@@ -377,6 +378,8 @@ async def entry_import(file: UploadFile = File(...), department_id: str = Form(.
         if not reg or not any(ch.isdigit() for ch in reg):
             continue
         st = by_reg.get(reg)
+        if trace_reg and reg == trace_reg:
+            t_rows.append(raw)
         if not st:
             unknown_regs.append(reg)
             continue
@@ -459,6 +462,8 @@ async def entry_import(file: UploadFile = File(...), department_id: str = Form(.
     diffs.sort(key=lambda x: x["old"] is None)
     summary = {"stats": stats, "problems": problems[:300], "diffs": diffs[:600], "unknown_courses": unknown_courses, "unknown_regs": unknown_regs[:100], "warnings": warnings, "skipped_list": skipped[:300],
                "matched_courses": len({k for _, k, _ in cols}), "unknown_regs_count": len(unknown_regs)}
+    if trace_reg:
+        summary["trace"] = _trace(trace_reg, t_rows, all_cols, d, groups, priors, diffs, problems, skipped, can_prior)
     if commit.lower() != "true":
         return {"preview": True, **summary}
     from .results_center import _course_scoped
@@ -476,6 +481,61 @@ async def entry_import(file: UploadFile = File(...), department_id: str = Form(.
     await log_activity(current_user, "rc_entry_sheet_import", "rc_marks", department_id, f"م{level}", {"saved": saved, "errors": len(errors)})
     msg = f"تم حفظ {saved} درجة" + (f" · لم تُحفظ {len(errors)}" if errors else "")
     return {**summary, "saved": saved, "errors": errors[:200], "message": msg}
+
+
+def _trace(reg: str, t_rows: list, all_cols: list, d: dict, groups: dict, priors: dict, diffs: list, problems: list, skipped: list, can_prior: bool) -> dict:
+    """تتبّع طالب في ملف الاستيراد: ماذا قُرئ له في كل مقرر وماذا سيحدث لكل خانة ولماذا — للمعاينة فقط"""
+    from .rc_level_extras import prior_marks
+    same = [r for r in d["rows"] if r["reg_no"] == reg]
+    st = same[-1] if same else None
+    out = {"reg_no": reg, "file_rows": len(t_rows), "found": bool(st), "name": (st or {}).get("name", ""), "notes": [], "courses": []}
+    if not t_rows:
+        out["notes"].append("رقم القيد غير موجود في عمود «رقم القيد» بالملف — تأكد أنه مكتوب كما في النظام (بلا مسافات أو أصفار زائدة) وأن صف الطالب في الورقة المقروءة.")
+        return out
+    if len(t_rows) > 1:
+        out["notes"].append(f"رقم القيد مكرر في الملف {len(t_rows)} مرات — تُقرأ كل الصفوف، والأخير يغلب عند الاختلاف.")
+    if not st:
+        out["notes"].append("رقم القيد موجود في الملف لكن صاحبه ليس في كشف هذا القسم والمستوى والفصل: غير مسجّل في أي مقرر من مقررات المستوى، أو رقم قيده في النظام مختلف.")
+        return out
+    if len(same) > 1:
+        out["notes"].append("في الكشف أكثر من طالب بهذا الرقم: " + "، ".join(r["name"] for r in same) + f" — تُكتب درجات الملف للأخير ({st['name']}). صحّح رقم القيد المكرر من بيانات الطلاب.")
+    if st.get("repeat"):
+        out["notes"].append("الطالب معيد — يُرصد له كغيره.")
+    if st["guest"]:
+        out["notes"].append(f"الطالب ضيف في هذا الكشف ({st.get('home', '')}) — يُرصد له في مقرراته المسجّل فيها فقط.")
+    seen: dict = {}
+    for raw in t_rows:
+        for j, name, f in all_cols:
+            v = raw[j] if j < len(raw) else None
+            if v is not None and str(v).strip() != "":
+                seen.setdefault(_norm(name), {"name": name, "vals": {}})["vals"][f] = v
+    hit = lambda lst, g: [x for x in lst if x["reg_no"] == reg and x["course"] == g["name"]]  # noqa: E731
+    for key, e in seen.items():
+        g = groups.get(key)
+        txt = "، ".join(f"{SUB_AR[f]} {e['vals'][f]}" for f in ORDER if f in e["vals"])
+        if not g:
+            out["courses"].append({"course": e["name"], "file": txt, "state": "مقرر غير معروف", "result": ["اسم المقرر في الملف لا يطابق أي مقرر في هذا المستوى — لن يُحفظ. طابِق الاسم مع اسم المقرر في الكشف."]})
+            continue
+        cell = st["cells"].get(key)
+        res = [f"{x['field']}: يُحفظ ({'فارغة' if x['old'] is None else x['old']} ← {x['new']})" for x in hit(diffs, g)]
+        res += [f"{x['field']}: مرفوض — {x['reason']}" for x in hit(problems, g)]
+        res += [f"{x['field'] or 'المقرر'}: تم تجاوزه — {x['reason']}" for x in hit(skipped, g)]
+        cur = cell or prior_marks(priors.get((st["student_db_id"], key)) or {})
+        for f in ORDER:
+            if f in e["vals"]:
+                val, err = E.parse_mark(e["vals"][f], g["max"][f], f != "coursework")
+                if not err and val is None:
+                    res.append(f"{SUB_AR[f]}: «{e['vals'][f]}» تُعدّ خانة فارغة")
+                elif not err and val == cur.get(f):
+                    res.append(f"{SUB_AR[f]}: بلا تغيير — مطابقة للمرصود ({val})")
+        state = "مسجّل في المقرر" if cell else ("غير مسجّل — تُحفظ كدرجة لغير مسجّل" if can_prior and not st["guest"] and not g["excluded"] else "غير مسجّل في المقرر")
+        out["courses"].append({"course": g["name"] + (" (مستثنى)" if g["excluded"] else ""), "file": txt, "state": state, "result": res or ["لم يُقرأ شيء"]})
+    empty = [g["name"] for k, g in groups.items() if k not in seen and st["cells"].get(k)]
+    if not seen:
+        out["notes"].append("صف الطالب في الملف خالٍ من أي درجة تحت أعمدة (سعي · دور أول · دور ثان · دور تصفية). إن كانت درجاته مكتوبة فهي تحت عمود لم يُعرف — انظر التحذيرات الحمراء أعلى المعاينة.")
+    elif empty:
+        out["notes"].append("مقررات مسجّل فيها ولا درجة له تحتها في الملف: " + "، ".join(empty))
+    return out
 
 
 # ==================== 🧹 مسح كل درجات المستوى دفعة واحدة (مع تراجع) ====================

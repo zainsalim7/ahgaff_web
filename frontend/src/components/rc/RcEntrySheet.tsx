@@ -70,9 +70,11 @@ const ImportModal = ({ params, onClose, onDone }: { params: any; onClose: () => 
   const [prev, setPrev] = useState<any>(null);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [treg, setTreg] = useState('');
   const send = async (commit: boolean) => {
     if (!file) return;
     const fd = new FormData(); fd.append('file', file); Object.entries(params).forEach(([k, v]) => fd.append(k, String(v))); fd.append('commit', commit ? 'true' : 'false');
+    if (!commit && treg.trim()) fd.append('trace_reg', treg.trim());
     setBusy(true);
     try { const r = await api.post('/rc/entry-sheet/import', fd, { headers: { 'Content-Type': 'multipart/form-data' } }); if (commit) { setMsg({ ok: true, text: r.data.message }); setPrev(null); onDone(); } else setPrev(r.data); }
     catch (e: any) { setMsg({ ok: false, text: e?.response?.data?.detail || 'فشل الرفع' }); } finally { setBusy(false); }
@@ -100,6 +102,25 @@ const ImportModal = ({ params, onClose, onDone }: { params: any; onClose: () => 
           {!!prev.unknown_regs_count && <Text style={[rc.td, { color: '#c2410c' }]} testID="rc-es-unknown-regs">{prev.unknown_regs_count} رقم قيد غير موجود: {prev.unknown_regs.slice(0, 15).join('، ')}</Text>}
           <Btn icon="checkmark-done" label={busy ? 'جارٍ الحفظ…' : s.changed ? `تأكيد: حفظ ${s.ok + s.changed} درجة (منها ${s.changed} فوق درجة سابقة)` : `حفظ ${s.ok} درجة`} color={s.changed ? '#b45309' : '#2e7d32'} disabled={!(s.ok + s.changed) || busy} testID="rc-es-commit-btn"
             onPress={() => { if (!s.changed || Platform.OS !== 'web' || window.confirm(`سيُكتب فوق ${s.changed} درجة مرصودة سابقاً. متابعة؟`)) send(true); }} />
+          <View style={{ borderWidth: 1, borderColor: '#ddd6fe', backgroundColor: '#faf5ff', borderRadius: 10, padding: 10, marginTop: 10 }} testID="rc-es-trace-box">
+            <Text style={[rc.td, { fontWeight: '800', color: '#6d28d9' }]}>لماذا لم تُحفظ درجات طالب؟ اكتب رقم قيده لتتبّعه في الملف</Text>
+            <View style={{ flexDirection: 'row-reverse', gap: 8, alignItems: 'center', marginTop: 6 }}>
+              <input value={treg} onChange={(e) => setTreg(e.target.value)} placeholder="رقم القيد" style={{ flex: 1, padding: '7px 10px', border: '1px solid #cbd5e1', borderRadius: 8, textAlign: 'right' }} data-testid="rc-es-trace-input" />
+              <Btn icon="search" label={busy ? '…' : 'تتبّع'} color="#6d28d9" onPress={() => send(false)} disabled={!treg.trim() || busy} testID="rc-es-trace-btn" />
+            </View>
+            {prev.trace && (
+              <View style={{ marginTop: 8 }} testID="rc-es-trace-result">
+                <Text style={[rc.td, { fontWeight: '800' }]}>{prev.trace.reg_no}{prev.trace.name ? ` — ${prev.trace.name}` : ''} · صفوفه في الملف: {prev.trace.file_rows}</Text>
+                {prev.trace.notes.map((n: string, i: number) => <Text key={`n${i}`} style={[rc.td, { color: '#b45309', marginTop: 3 }]}>• {n}</Text>)}
+                {prev.trace.courses.map((c: any, i: number) => (
+                  <View key={`c${i}`} style={{ marginTop: 6, borderTopWidth: 1, borderColor: '#ede9fe', paddingTop: 5 }}>
+                    <Text style={[rc.td, { fontWeight: '800' }]}>{c.course} <Text style={{ color: '#64748b', fontWeight: '600' }}>· {c.state} · في الملف: {c.file}</Text></Text>
+                    {c.result.map((x: string, k: number) => <Text key={k} style={[rc.td, { color: x.includes('مرفوض') || x.includes('تجاوز') || x.includes('لن يُحفظ') ? '#c62828' : x.includes('يُحفظ') ? '#2e7d32' : '#475569' }]}>– {x}</Text>)}
+                  </View>
+                ))}
+              </View>
+            )}
+          </View>
           {!!prev.diffs?.length && <Text style={[rc.td, { fontWeight: '800', marginTop: 10 }]}>الاختلافات التي ستُحفظ ({prev.diffs.length}):</Text>}
           {(prev.diffs || []).map((p: any, i: number) => (
             <View key={`d${i}`} style={rc.tr} testID={`rc-es-diff-${i}`}>
