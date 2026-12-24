@@ -1020,7 +1020,15 @@ async def publish(data: dict = Body(...), current_user: dict = Depends(get_curre
     async for pr in db.rc_prior_results.find({"department_id": dep_id, "level": level, "semester_id": sem_id}):
         s = next((x for x in sheets if x["course"]["id"] == pr["course_id"]), None)
         p = per.get(pr["student_db_id"])
-        if pr.get("ok") is False or not s or not p or any(r["student_db_id"] == pr["student_db_id"] for r in s["rows"]):
+        if not s or not p or any(r["student_db_id"] == pr["student_db_id"] for r in s["rows"]):
+            continue
+        if pr.get("ok") is False:
+            fr = prior_row(pr, s["settings"])
+            if fr:
+                lt = fr.get("letter") or fr["result"]
+                p["grades"].append({"course_name": s["course"]["name"], "credits": str(s["credits"] or ""), "total": E.fmt(fr.get("final")) or "", "letter": lt, "grade_letter": lt,
+                                    "stage": fr["stage"] if fr["stage"] in ("first", "second", "tasfiya") else "first", "prior": True, "prior_note": pr.get("note", "")})
+                p["rows"].append((fr, s["credits"], s["settings"]))
             continue
         t = prior_total(pr)
         lt = E.letter(t, s["settings"]) or "ناجح"
@@ -1161,6 +1169,16 @@ def _prior_cell(t: float, u: float, note: str = "") -> dict:
     return {"points": pt, "letter": E.points_letter(pt), "weighted": round(pt * u, 2), "units": u, "state": "pass", "prior": True, "prior_total": t, "prior_note": note}
 
 
+def prior_row(pr: dict, cfg: dict):
+    """درجة مرصودة لغير مسجّل ولم ينجح بها: صف محسوب بقواعد الكشف — None إن لم يكتمل دورها الأول (تبقى غير محتسبة)"""
+    from .rc_level_extras import prior_marks
+    if pr.get("empty"):
+        return None
+    m = prior_marks(pr)
+    r = E.compute(m, cfg, {}, {"exceptional": {"capped": True}} if m.get("exceptional_exam") is not None else {})
+    return None if _lcell(r, 0, "first")["state"] == "pending" else r
+
+
 def _r1(cells: list, cfg: dict):
     """قرار ما بعد الدور الأول بنسبة الساعات الراسبة (يشمل المحروم بالغياب) — لافتة فقط، لا يغيّر النتائج"""
     if not cells or any(c["state"] == "pending" for c in cells):
@@ -1252,8 +1270,18 @@ async def _level_sheet(db, user: dict, department_id: str, level: int, semester_
     async for pr in db.rc_prior_results.find({"department_id": department_id, "level": level, "semester_id": semester_id}):
         had_prior.add(pr["student_db_id"])
         i, p = idx.get(pr["course_id"]), per.get(pr["student_db_id"])
-        if pr.get("ok") is False or i is None or not p or any(p["cells"][j] is not None for j in range(len(sheets)) if nm[j] == nm[i]):
+        if i is None or not p or any(p["cells"][j] is not None for j in range(len(sheets)) if nm[j] == nm[i]):
             continue  # مقرر مستثنى/محذوف أو الطالب صار مسجّلاً فيه — تُتجاهل النتيجة السابقة
+        if pr.get("ok") is False:  # لم ينجح بها: تُعامل كأي مقرر (هـ ← الدور التالي) متى اكتمل دورها الأول
+            fr = prior_row(pr, sheets[i]["settings"])
+            if not fr:
+                continue
+            fu, ft = _units(sheets[i]["credits"]), {"prior": True, "prior_total": fr.get("final") if fr.get("final") is not None else fr.get("total1"), "prior_note": pr.get("note", "")}
+            p["cells"][i] = {**_lcell(fr, fu, rnd), **ft}
+            p["_c1"].append({**_lcell(fr, fu, "first"), **ft})
+            if fr[{"first": "eligible", "second": "in_second", "exc": "in_exc"}[rnd]]:
+                inr.add(pr["student_db_id"])
+            continue
         c = _prior_cell(prior_total(pr), _units(sheets[i]["credits"]), pr.get("note", ""))
         p["cells"][i] = c
         p["_c1"].append(c)

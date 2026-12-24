@@ -221,6 +221,18 @@ def test_10_publish_with_prior(env):
     assert float(g["sem_gpa"]) == round((3.5 * 6 + 4.0 * 2) / 8, 2), g["sem_gpa"]  # prior counted in GPA
     gb = db.student_grades.find_one({"import_id": iid, "student_db_id": env["studs"]["B"]})
     assert any(x.get("prior") and x["total"] == "60" for x in gb["grades"])
+    # درجة مرصودة لغير مسجّل لم ينجح بها من الدور الأول: تدخل البيان وتُحسب عليه (لا تُهمل)
+    q = {"department_id": P["department_id"], "level": P["level"], "semester_id": P["semester_id"], "student_db_id": env["studs"]["B"]}
+    old = db.rc_prior_results.find_one(q)
+    db.rc_prior_results.update_one({"_id": old["_id"]}, {"$set": {"coursework": 30, "first_exam": 5, "exam": None, "second_exam": None, "exceptional_exam": None, "ok": False, "empty": False, "total": 35}})
+    try:
+        r = requests.post(f"{API}/rc/publish", headers=h, json={**P, "semester_no": 1, "academic_year": YEAR, "notify": False}, timeout=120)
+        assert r.status_code == 200, r.text
+        gb = db.student_grades.find_one({"import_id": r.json()["import_id"], "student_db_id": env["studs"]["B"]})
+        bad = [x for x in gb["grades"] if x.get("prior")]
+        assert len(bad) == 1 and bad[0]["letter"] != "ناجح" and not gb["sem_gpa"] and gb["sem_status"] != "ناجح", gb
+    finally:
+        db.rc_prior_results.replace_one({"_id": old["_id"]}, old)
     requests.post(f"{API}/rc/workflow/stage", headers=h, json={**P, "stage": "first", "action": "reopen"}, timeout=90)
 
 

@@ -36,7 +36,7 @@ def _cell(row: dict, sheet: dict, marked: frozenset = frozenset()) -> dict:
 
 def _cell0(row: dict, sheet: dict, locked: bool) -> dict:
     return {"course_id": sheet["course"]["id"], **{f: row.get(f) for f in ORDER}, "final": row.get("final"), "result": row.get("result"),
-            "letter": row.get("letter"), "stage_label": row.get("stage_label"), "eligibility": row.get("eligibility"),
+            "letter": row.get("letter"), "stage_label": row.get("stage_label"), "eligibility": row.get("eligibility"), "reasons": row.get("reasons") or [],
             "att": (row.get("att") or {}).get("outcome_ar"), "blocks": {f: stage_block(f, sheet["sheet"]) or _allowed(f, row, locked) for f in ORDER},
             "hard": {f: bool(stage_block(f, sheet["sheet"]) or (f == "coursework" and locked)) for f in ORDER},
             "in": {"first": bool(row.get("eligible")), "second": bool(row.get("in_second")), "exc": bool(row.get("in_exc"))},

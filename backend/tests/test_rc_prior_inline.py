@@ -42,6 +42,13 @@ def prior(env, k):
     return next((p for p in items if p["student_db_id"] == env["studs"][k]), None)
 
 
+def explain(env, k):
+    r = requests.get(f"{API}/rc/student-explain", headers=env["h"], params={"student_db_id": env["studs"][k], "semester_id": env["sem"]}, timeout=120)
+    assert r.status_code == 200, r.text
+    d = r.json()
+    return d, {f["code"]: f for f in d["findings"]}
+
+
 def level_cell(env, k):
     d = requests.get(f"{API}/rc/level-sheet", headers=env["h"], params={**env["P"], "round": "first"}, timeout=90).json()
     j = next(i for i, c in enumerate(d["courses"]) if env["c4"] in c.get("ids", [c["id"]]))
@@ -55,6 +62,9 @@ def test_01_coursework_alone_saved_not_counted(env):
     p = prior(env, "B")
     assert p["coursework"] == 30 and p["ok"] is False
     assert level_cell(env, "B") is None
+    d, f = explain(env, "B")
+    assert f["prior_incomplete"]["severity"] == "high" and "السعي 30" in f["prior_incomplete"]["items"][0]
+    assert any(c["note"].startswith("غير مسجّل") and not c["counted"] for c in d["courses"]) and "معرّفات للمبرمج" in d["report"]
 
 
 def test_02_first_exam_completes_and_counts(env):
@@ -67,11 +77,24 @@ def test_02_first_exam_completes_and_counts(env):
 
 def test_03_failed_first_then_second_round(env):
     assert cell(env, "B", "first_exam", "5").status_code == 200
-    assert prior(env, "B")["ok"] is False and level_cell(env, "B") is None
+    c = level_cell(env, "B")  # لم ينجح من الدور الأول: يظهر «هـ» ويُحتسب كأي مقرر، وينتقل للدور الثاني
+    assert prior(env, "B")["ok"] is False and c["state"] == "second" and c["letter"] == "هـ" and c["prior"] and c["points"] is None
+    row = lambda rnd: next((x for x in requests.get(f"{API}/rc/level-sheet", headers=env["h"], params={**env["P"], "round": rnd}, timeout=90).json()["rows"] if x["student_db_id"] == env["studs"]["B"]), None)
+    assert row("first")["sem"]["label"] in ("دور ثانٍ", "إعادة", "فصل") and row("first")["sem"]["points"] is None
+    r2 = row("second")
+    assert r2 and any(x and x.get("prior") and x["state"] == "pending" for x in r2["cells"])  # بانتظار رصد الدور الثاني
+    d, f = explain(env, "B")
+    assert "prior_fail" in f and "prior_incomplete" not in f and any(x in d["verdict"] for x in ("دور ثانٍ", "إعادة", "فصل"))
     assert cell(env, "B", "second_exam", "60").status_code == 200
     p = prior(env, "B")
     assert p["ok"] is True and p["second_exam"] == 60
     assert level_cell(env, "B")["prior"]
+
+
+def test_03b_explain_clean_student_and_scope(env):
+    d, f = explain(env, "A")
+    assert not any(k.startswith("prior") for k in f) and d["student"]["reg_no"] and d["summary"]["high"] == sum(1 for x in d["findings"] if x["severity"] == "high")
+    assert requests.get(f"{API}/rc/student-explain", headers=env["h"], params={"student_db_id": "000000000000000000000000", "semester_id": env["sem"]}, timeout=60).status_code == 404
 
 
 def test_04_rejects_enrolled_and_out_of_range(env):

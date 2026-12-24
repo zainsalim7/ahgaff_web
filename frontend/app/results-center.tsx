@@ -181,7 +181,7 @@ export default function ResultsCenterPage() {
                 {!!q && <TouchableOpacity onPress={() => setQ('')} testID="rc-course-search-clear"><Ionicons name="close-circle" size={16} color="#94a3b8" /></TouchableOpacity>}
               </View>
               <TouchableOpacity onPress={() => setLookup(true)} style={[st.chip, { flexDirection: 'row-reverse', alignItems: 'center', gap: 6, backgroundColor: '#1565c0', borderColor: '#1565c0' }]} testID="rc-student-lookup-btn">
-                <Ionicons name="person-circle-outline" size={16} color="#fff" /><Text style={[st.chipTxt, { color: '#fff' }]}>استعلام عن طالب</Text>
+                <Ionicons name="person-circle-outline" size={16} color="#fff" /><Text style={[st.chipTxt, { color: "#fff" }]}>استعلام وتشخيص طالب</Text>
               </TouchableOpacity>
               <View style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 6 }}>
                 <Text style={st.cSub}>عدد العرض:</Text>

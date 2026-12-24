@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { View, Text, TextInput, TouchableOpacity, ScrollView, Modal, ActivityIndicator, StyleSheet } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import api from '../../services/api';
+import { RcStudentExplain } from './RcStudentExplain';
 
 type Match = { id: string; name: string; reg_no: string; level: number; section: string; department_name: string; status: string };
 const v = (x: any) => (x === null || x === undefined || x === '' ? '—' : String(x));
@@ -25,7 +26,7 @@ export const RcStudentLookup = ({ semesterId, onOpenCourse, onClose }: { semeste
       <View style={s.overlay}>
         <View style={s.box} testID="rc-lookup-modal">
           <View style={s.head}>
-            <Text style={s.title}>🔎 الاستعلام عن طالب</Text>
+            <Text style={s.title}>الاستعلام عن طالب وتشخيص حالته</Text>
             <TouchableOpacity onPress={onClose} testID="rc-lookup-close"><Ionicons name="close" size={22} color="#475569" /></TouchableOpacity>
           </View>
           {!data ? (
@@ -52,12 +53,12 @@ export const RcStudentLookup = ({ semesterId, onOpenCourse, onClose }: { semeste
                 <Text style={s.mName}>{data.student.name}</Text>
                 <Text style={s.muted}>رقم القيد {data.student.reg_no} · المستوى {v(data.student.level)}{data.student.section ? ` · ${data.student.section}` : ''}</Text>
               </View>
-              {!!data.note && <Text style={[s.muted, { color: '#c62828', fontWeight: '700' }]}>{data.note}</Text>}
+              <ScrollView style={{ maxHeight: 300 }}><RcStudentExplain studentId={data.student.id} semesterId={data.semester_id || semesterId} /></ScrollView>
               {data.rows.length === 0 ? <Text style={s.muted} testID="rc-lookup-no-courses">لا توجد مقررات للطالب في هذا الفصل ضمن نطاقك</Text> : (
-                <ScrollView horizontal style={{ maxHeight: 420 }}>
+                <ScrollView horizontal style={{ maxHeight: 260 }}>
                   <View>
                     <View style={[s.row, { backgroundColor: '#f1f5f9' }]}>{cols.map((c, i) => <Text key={c} style={[s.cell, i === 0 && s.first, { fontWeight: '800' }]}>{c}</Text>)}</View>
-                    <ScrollView style={{ maxHeight: 380 }}>
+                    <ScrollView style={{ maxHeight: 220 }}>
                       {data.rows.map((r: any) => (
                         <TouchableOpacity key={r.course_id} style={s.row} onPress={() => onOpenCourse(r.course_id)} testID={`rc-lookup-row-${r.course_id}`}>
                           <Text style={[s.cell, s.first]} numberOfLines={2}>{r.name}{r.section ? ` (${r.section})` : ''}</Text>
