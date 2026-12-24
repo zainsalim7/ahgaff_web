@@ -106,14 +106,12 @@ async def level_check(db, user: dict, dep: str, level: int, sem: str) -> dict:
     if miss:
         out.append(_f("cw_missing", "info", "سعي غير مرصود", "الطالب يبقى «بانتظار السعي» ولا يُفتح له الدور الأول حتى يُرصد سعيه.", "ارصد السعي من صفحة السعي والأدوار.", miss))
 
-    # 8) طلاب حالتهم «إعادة» مسجّلون في مقررات المستوى (خارج الكشوف)
-    real = list({rid(s["course"]["id"]) for s in sheets})
-    sids = list({e["student_id"] async for e in db.enrollments.find({"course_id": {"$in": real}}, {"student_id": 1}) if ObjectId.is_valid(e.get("student_id") or "")})
-    rep = [f"{x.get('full_name', '')} ({x.get('student_id', '')})" async for x in db.students.find({"_id": {"$in": [ObjectId(x) for x in sids]}, "status": "repeat"}, {"full_name": 1, "student_id": 1})]
+    # 8) طلاب معيدون ضمن كشوف المستوى
+    rep = sorted({f"{r['name']} ({r['reg_no']})" for s in sheets for r in s["rows"] if r.get("repeat")})
     if rep:
-        out.append(_f("repeat_excluded", "medium", "طلاب حالتهم «إعادة» مسجّلون في مقررات المستوى",
-                      "الطالب الذي حالته «إعادة» لا يدخل كشوف مركز النتائج، فلا تُرصد له درجات ولا يظهر في الملخصات.",
-                      "إن كان يدرس فعلاً هذا الفصل فغيّر حالته إلى «مستمر» من بيانات الطالب؛ يُعرف كمعيد من نتيجته السابقة في المستوى.", rep, "/(tabs)/students"))
+        out.append(_f("repeaters", "info", "طلاب معيدون ضمن كشوف المستوى",
+                      "حالتهم «إعادة» في بياناتهم: يدخلون الكشوف بإشارة «معيد» ويُعاملون بالقواعد نفسها، ومن استحق الإعادة مرة ثانية على التوالي يصير قراره فصلاً.",
+                      "لا إجراء. إن كان أحدهم لا يدرس هذا الفصل فاحذف تسجيله من مقررات المستوى.", rep, "/(tabs)/students"))
 
     # 9) طلاب من قسم/مستوى آخر في مقرر غير مشترك · 10) مقررات بلا طلاب · 11) مستثناة
     cmap = {str(c.get("_vid") or c["_id"]): c for c in courses}
@@ -202,8 +200,8 @@ async def student_explain(db, user: dict, sid: str, sem: str) -> dict:
     head = {"id": sid, "name": st.get("full_name", ""), "reg_no": str(st.get("student_id") or ""), "level": level, "department": dname, "semester": sname, "status": st.get("status") or "active"}
     out, table, now = [], [], {}
     if head["status"] == "repeat":
-        out.append(_f("st_repeat", "high", "حالة الطالب «إعادة» — لا يدخل كشوف مركز النتائج", "الطالب الذي حالته «إعادة» في بياناته لا تُرصد له درجات ولا يظهر في كشوف الأدوار ولا الملخصات.",
-                      "إن كان يدرس فعلاً هذا الفصل فغيّر حالته إلى «مستمر» من بيانات الطالب.", [], "/(tabs)/students"))
+        out.append(_f("st_repeat", "info", "الطالب معيد (حالته «إعادة» في بياناته)", "يدخل الكشوف بإشارة «معيد» ويُعامل بالقواعد نفسها. إن استحق الإعادة مرة ثانية على التوالي يصير قراره فصلاً.",
+                      "لا إجراء. إن لم يعد معيداً فغيّر حالته إلى «مستمر» من بيانات الطالب.", [], "/(tabs)/students"))
     try:
         grid = await _grid(db, user, dep, level, sem)
     except HTTPException as e:
@@ -257,7 +255,7 @@ async def student_explain(db, user: dict, sid: str, sem: str) -> dict:
         level_ids = {rid(x) for c in grid["courses"] for x in c["course_ids"]}
         mine = [e["course_id"] async for e in db.enrollments.find({"student_id": sid}, {"course_id": 1}) if ObjectId.is_valid(e.get("course_id") or "") and e["course_id"] not in level_ids]
         other = [f"{c.get('name', '')} (المستوى {c.get('level')})" async for c in db.courses.find({"_id": {"$in": [ObjectId(x) for x in mine]}, "semester_id": sem}, {"name": 1, "level": 1})]
-        if not row and head["status"] != "repeat":
+        if not row:
             out.append(_f("no_enrol", "high", "الطالب غير مسجّل في أي مقرر من مقررات مستواه هذا الفصل",
                           f"كشوف المركز تُبنى من تسجيل الطالب في مقررات قسمه ومستواه. المسجَّل في بياناته: {dname} · المستوى {level}.",
                           "سجّله في مقرراته من صفحة المقررات، أو صحّح قسمه ومستواه في بيانات الطالب إن كانا خطأ.", other and ["مسجّل في: " + "، ".join(other)] or [], "/(tabs)/courses"))

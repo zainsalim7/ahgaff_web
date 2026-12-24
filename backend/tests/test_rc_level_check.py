@@ -43,9 +43,14 @@ def test_level_check_and_tools():
         assert r.status_code == 200, r.text
         d = r.json()
         f = {x["code"]: x for x in d["findings"]}
-        assert {"double_enrol", "credits_mismatch", "credits_missing", "cw_zero", "repeat_excluded", "guests"} <= set(f), list(f)
+        assert {"double_enrol", "credits_mismatch", "credits_missing", "cw_zero", "repeaters", "guests"} <= set(f), list(f)
         assert "double_marks" not in f and f["double_enrol"]["count"] == 1 and "TEST_CHK_B" in f["double_enrol"]["items"][0]
-        assert "TEST_CHK_R" in f["repeat_excluded"]["items"][0] and "TEST_CHK_NOCR" in f["credits_missing"]["items"][0]
+        assert "TEST_CHK_R" in f["repeaters"]["items"][0] and f["repeaters"]["severity"] == "info" and "TEST_CHK_NOCR" in f["credits_missing"]["items"][0]
+        g = requests.get(f"{API}/rc/entry-sheet", params={"department_id": s["D"], "level": 1, "semester_id": s["sem"]}, headers=h, timeout=60).json()
+        rr = [x for x in g["rows"] if "TEST_CHK_R" in x["name"]]
+        assert rr and rr[0]["repeat"] is True and sum(1 for x in g["rows"] if x.get("repeat")) == 1  # المعيد يدخل الكشف بإشارته
+        ls = requests.get(f"{API}/rc/level-sheet", params={"department_id": s["D"], "level": 1, "semester_id": s["sem"], "round": "first"}, headers=h, timeout=60).json()
+        assert all(x.get("repeat") is True for x in ls["rows"] if "TEST_CHK_R" in x["name"])
         assert d["summary"]["high"] == 2 and d["findings"][0]["severity"] == "high" and all(x["why"] and x["fix"] for x in d["findings"])
         # درجة في الشعبتين ← تعارض
         db.rc_marks.insert_one({"course_id": s["c"]["a"], "student_db_id": s["st"]["B"], "coursework": 10})

@@ -413,7 +413,7 @@ async def student_lookup(q: str = "", student_db_id: str = "", semester_id: str 
                      "rule": {"coursework_max": cfg["coursework_max"], "final_max": 100 - cfg["coursework_max"], "coursework_min": round(cfg["coursework_max"] * cfg["coursework_pass_pct"] / 100, 2)}})
     return {"student": {"id": student_db_id, "name": st.get("full_name", ""), "reg_no": str(st.get("student_id") or ""), "level": st.get("level"),
                         "section": st.get("section") or "", "status": st.get("status", "")}, "semester_id": semester_id, "rows": rows,
-            "note": "الطالب مسجّل «إعادة» — لا يدخل كشوف المركز" if st.get("status") == "repeat" else ""}
+            "note": "الطالب مسجّل «إعادة» — يظهر في الكشوف بإشارة «معيد»، وإعادته الثانية على التوالي فصل" if st.get("status") == "repeat" else ""}
 
 
 # ==================== 📋 كشف المقرر ====================
@@ -431,9 +431,9 @@ async def _build(db, course: dict) -> dict:
     fid = await _course_faculty(db, course)
     cfg = await _course_settings(db, course)
     sids = [e["student_id"] async for e in db.enrollments.find({"course_id": cid}, {"student_id": 1}) if e.get("student_id")]
-    # الطلاب المسجلون «إعادة» في النظام لا يدخلون كشوف المركز (السعي/الأدوار/المستوى/الاعتماد)
-    studs = {str(s["_id"]): s async for s in db.students.find({"_id": {"$in": [ObjectId(x) for x in sids if ObjectId.is_valid(x)]}, "status": {"$ne": "repeat"}},
-                                                                {"full_name": 1, "student_id": 1, "section": 1, "user_id": 1, "department_id": 1, "level": 1})}
+    # الطلاب المسجلون «إعادة» يدخلون الكشوف بإشارة «معيد» ويُعاملون بالقواعد نفسها (إعادتهم الثانية على التوالي فصل)
+    studs = {str(s["_id"]): s async for s in db.students.find({"_id": {"$in": [ObjectId(x) for x in sids if ObjectId.is_valid(x)]}},
+                                                                {"full_name": 1, "student_id": 1, "section": 1, "user_id": 1, "department_id": 1, "level": 1, "status": 1})}
     if is_shared(course):  # مقرر مشترك: كل موقع يرى طلابه فقط
         studs = {k: s for k, s in studs.items() if _in_view(course, s)}
     sheet_id = vid(course)
@@ -450,7 +450,7 @@ async def _build(db, course: dict) -> dict:
         rows.append({
             "student_db_id": sid, "name": st.get("full_name", ""), "reg_no": str(st.get("student_id") or ""), "section": st.get("section", ""),
             "course_id": sheet_id, "course_section": course.get("section") or "",
-            "st_level": st.get("level"), "st_department_id": str(st.get("department_id") or ""),
+            "st_level": st.get("level"), "st_department_id": str(st.get("department_id") or ""), "repeat": st.get("status") == "repeat",
             **{k: m.get(k) for k in E.FIELDS},
             "att": {k: att.get(k) for k in ("pct_unexcused", "pct_excused", "pct_total", "status", "status_ar", "exceeded_unexcused", "exceeded_excused", "exceeded_total", "outcome", "outcome_ar")},
             **({"att_override": True} if att.get("eligibility_override") else {}),
@@ -1253,7 +1253,7 @@ async def _level_sheet(db, user: dict, department_id: str, level: int, semester_
                 o = others.setdefault(r["student_db_id"], {"name": r["name"], "reg_no": r["reg_no"], "level": r.get("st_level"), "courses": []})
                 o["courses"].append(s["course"]["name"])
                 continue
-            p = per.setdefault(r["student_db_id"], {"student_db_id": r["student_db_id"], "name": r["name"], "reg_no": r["reg_no"], "cells": [None] * len(sheets),
+            p = per.setdefault(r["student_db_id"], {"student_db_id": r["student_db_id"], "name": r["name"], "reg_no": r["reg_no"], "repeat": bool(r.get("repeat")), "cells": [None] * len(sheets),
                                                     "_c1": [], "_in1": False})
             has = marked.get(r["student_db_id"]) or {}
             z1 = _zeroed(r, s["settings"], has, u, "first") if bz else None
@@ -1378,6 +1378,7 @@ async def level_sheet_export(department_id: str, level: int, semester_id: str, f
     if student_ids:  # تصدير المحدد/المفلتر فقط من الصفحة
         ids = set(student_ids.split(","))
         d = {**d, "rows": [r for r in d["rows"] if r["student_db_id"] in ids]}
+    d = {**d, "rows": [{**r, "name": r["name"] + " (معيد)"} if r.get("repeat") else r for r in d["rows"]]}
     dep = await db.departments.find_one({"_id": ObjectId(department_id)}, {"name": 1, "faculty_id": 1}) if ObjectId.is_valid(department_id) else None
     fac = await db.faculties.find_one({"_id": ObjectId(dep["faculty_id"])}, {"name": 1}) if dep and ObjectId.is_valid(str(dep.get("faculty_id") or "")) else None
     sem = await db.semesters.find_one({"_id": ObjectId(semester_id)}, {"name": 1, "academic_year": 1}) if ObjectId.is_valid(semester_id) else None

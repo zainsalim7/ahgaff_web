@@ -67,7 +67,7 @@ async def _grid(db, user: dict, department_id: str, level: int, semester_id: str
                 continue
             guest = r.get("st_department_id") != department_id or str(r.get("st_level") or "") != str(level)
             st = students.setdefault(r["student_db_id"], {"student_db_id": r["student_db_id"], "name": r["name"], "reg_no": r["reg_no"], "section": r["section"] or "",
-                                                          "guest": guest, "home_dep_id": r.get("st_department_id") or "", "home_level": r.get("st_level"), "cells": {}})
+                                                          "guest": guest, "repeat": bool(r.get("repeat")), "home_dep_id": r.get("st_department_id") or "", "home_level": r.get("st_level"), "cells": {}})
             st["cells"][k] = _cell(r, s, marked)
             if r["section"] and r["section"] not in groups[k]["sections"]:
                 groups[k]["sections"].append(r["section"])
@@ -190,6 +190,7 @@ async def entry_export(department_id: str, level: int, semester_id: str, section
     if round:
         if round not in ROUNDS:
             raise HTTPException(status_code=400, detail="دور غير معروف")
+        d = {**d, "rows": [{**r, "name": r["name"] + " (معيد)"} if r.get("repeat") else r for r in d["rows"]]}
         return await _round_export(db, d, round, fmt, department_id, level, semester_id)
     wb = openpyxl.Workbook()
     ws = wb.active
@@ -211,7 +212,7 @@ async def entry_export(department_id: str, level: int, semester_id: str, section
             x.font, x.alignment, x.fill = bold, center, fill
     prior_xy: set = set()
     for n, row in enumerate(d["rows"], 1):
-        line = [n, row["reg_no"], row["name"] + (f" ({row['home']})" if row["guest"] else ""), row["section"]]
+        line = [n, row["reg_no"], row["name"] + (" (معيد)" if row.get("repeat") else "") + (f" ({row['home']})" if row["guest"] else ""), row["section"]]
         for c in d["courses"]:
             cell = row["cells"].get(c["key"])
             num = lambda x: float(x) if isinstance(x, (int, float)) and not float(x).is_integer() else (int(x) if isinstance(x, (int, float)) else (x or None))

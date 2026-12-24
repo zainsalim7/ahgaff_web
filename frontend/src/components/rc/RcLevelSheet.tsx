@@ -173,7 +173,7 @@ export const RcLevelSheet = ({ departmentId, departmentName, level, semesterId, 
                 {shown.map((r, i) => (
                   <tr key={r.student_db_id} className="rcz" style={{ background: i % 2 ? ZEBRA : '#fff' }} data-testid={`rc-level-row-${r.student_db_id}`}>
                     <td style={{ ...T.c, color: '#94a3b8', whiteSpace: 'nowrap' }}><input type="checkbox" checked={picked.includes(r.student_db_id)} onChange={() => pick(r.student_db_id)} data-testid={`rc-level-pick-${r.student_db_id}`} style={{ verticalAlign: 'middle', marginLeft: 4 }} />{i + 1}</td>
-                    <td style={{ ...T.c, textAlign: 'right', fontWeight: 700, whiteSpace: 'nowrap', position: 'sticky', right: 0, background: i % 2 ? ZEBRA : '#fff', zIndex: 1 }}>{r.name}</td>
+                    <td style={{ ...T.c, textAlign: 'right', fontWeight: 700, whiteSpace: 'nowrap', position: 'sticky', right: 0, background: i % 2 ? ZEBRA : '#fff', zIndex: 1 }}>{r.name}{(r as any).repeat ? <span style={{ color: '#b45309', fontSize: 10.5, fontWeight: 800 }} data-testid={`rc-repeat-${r.student_db_id}`}> · معيد</span> : null}</td>
                     <td style={{ ...T.c, color: '#475569', whiteSpace: 'nowrap', borderLeft: SEP }} data-testid={`rc-level-reg-${r.student_db_id}`}>{r.reg_no}</td>
                     {r.cells.map((c, j) => (
                       <React.Fragment key={j}>

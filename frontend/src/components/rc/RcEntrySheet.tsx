@@ -316,7 +316,7 @@ export const RcEntrySheet = ({ departmentId, departmentName, level, semesterId, 
                       <td style={{ ...T.c, color: '#94a3b8' }}>{i + 1}</td>
                       <td style={T.c}>{r.reg_no}</td>
                       <td style={{ ...T.c, textAlign: 'right', fontWeight: 700, whiteSpace: 'nowrap', position: 'sticky', right: 0, background: bg, zIndex: 1, padding: '4px 6px', borderLeft: '2px solid #7c8aa0' }}>
-                        {r.name}{r.section ? <span style={{ color: '#94a3b8', fontWeight: 600 }}> · {r.section}</span> : null}{r.guest ? <span style={{ color: '#c2410c', fontSize: 10.5, fontWeight: 700 }} data-testid={`rc-es-home-${r.student_db_id}`}> ({r.home})</span> : null}
+                        {r.name}{(r as any).repeat ? <span style={{ color: '#b45309', fontSize: 10.5, fontWeight: 800 }} data-testid={`rc-repeat-${r.student_db_id}`}> · معيد</span> : null}{r.section ? <span style={{ color: '#94a3b8', fontWeight: 600 }}> · {r.section}</span> : null}{r.guest ? <span style={{ color: '#c2410c', fontSize: 10.5, fontWeight: 700 }} data-testid={`rc-es-home-${r.student_db_id}`}> ({r.home})</span> : null}
                       </td>
                       {(() => { const k = stOf(r); const s = ST.find((x) => x[0] === k); const x = r1.items[r.student_db_id]; return (
                         <td style={{ ...T.c, whiteSpace: 'nowrap', padding: '2px 6px', borderLeft: '2px solid #7c8aa0' }} data-testid={`rc-es-status-${r.student_db_id}`}>
