@@ -19,17 +19,32 @@ from .schedule_upload import _allowed_deps, _can, _norm_day, _parse_sheet, _task
 
 router = APIRouter(tags=["رفع البرنامج الأسبوعي"])
 MAX_PAGES, MAX_MB = 60, 30
-PROMPT = """أنت تقرأ صفحة من برنامج محاضرات أسبوعي جامعي (جدول: الأيام × الفترات). أعد JSON فقط بلا أي شرح، بهذا الشكل:
-{"is_schedule": true, "department": "", "level": "", "section": "", "semester": "",
- "periods": ["الأولى 8:00-9:30", "..."],
- "rows": [{"day": "السبت", "cells": [{"p": 1, "course": "", "teacher": "", "room": "", "group": "", "unsure": false}]}]}
+PROMPT = """أنت تقرأ صفحة من برنامج محاضرات أسبوعي جامعي. أعد JSON فقط بلا أي شرح ولا مسافات زائدة، بهذا الشكل:
+{"is_schedule":true,"sections":[{"department":"","level":"","section":"","semester":"","room":"","periods":["الأولى 8:00-9:30"],
+"rows":[{"day":"السبت","cells":[{"p":1,"time":"","course":"","teacher":"","room":"","group":"","unsure":false}]}]}]}
 القواعد:
-- periods: عناوين أعمدة الفترات بترتيبها مع الوقت كما هو مكتوب. p هو رقم العمود في periods (يبدأ من 1).
-- انسخ النص حرفياً كما هو مكتوب: اسم المقرر، اسم المدرس بلقبه، القاعة. لا تصحّح ولا تكمل ولا تخمّن.
-- الخانة الفارغة لا تُذكر. إن كان في الخانة مدرسان فاكتبهما معاً في teacher مفصولين بـ « / ».
-- department/level/section/semester من ترويسة الصفحة إن وُجدت، وإلا اتركها فارغة.
-- إن لم تكن متأكداً من قراءة كلمة في خانة فضع unsure: true لتلك الخانة.
-- إن لم تكن الصفحة جدول محاضرات فأعد {"is_schedule": false}."""
+- sections: جدول مستقل لكل مستوى/شعبة. إن كانت الصفحة تضم عدة مستويات أو شعب متجاورة (كل واحدة بأعمدتها) فأخرج كل واحدة في عنصر مستقل ولا تخلط خاناتها أبداً. الصفحة ذات الجدول الواحد = عنصر واحد.
+- periods: عناوين أعمدة فترات هذه الشعبة بترتيبها الزمني. p هو رقم العمود (يبدأ من 1).
+- إن كانت الأوقات مكتوبة في رأس الجدول مرة واحدة فضعها في periods («الأولى 8:00-9:30») واترك time فارغاً.
+- إن كانت الأوقات مكتوبة لكل يوم على حدة (صف أوقات فوق كل يوم) فاجعل periods بلا وقت («الأولى»، «الثانية»…) وضع وقت كل خانة في time بصيغة «HH:MM-HH:MM» من البداية إلى النهاية (مثال: «9:30-8» المكتوبة من اليمين تعني 08:00-09:30).
+- الخانة المدموجة على أكثر من عمود تُكتب مرة واحدة في أول أعمدتها مع وقتها الكامل في time.
+- انسخ النص حرفياً: اسم المقرر، اسم المدرس بلقبه، القاعة. لا تصحّح ولا تكمل ولا تخمّن.
+- room: إن كانت القاعة مكتوبة في رأس الشعبة فضعها في room للشعبة واترك room الخانات فارغاً.
+- الخانة الفارغة أو التي فيها «-» لا تُذكر. إن كان في الخانة مدرسان فاكتبهما في teacher مفصولين بـ « / ». الخانة بلا مدرس (نشاط، مكتبة…) تُذكر و teacher فارغ.
+- department/level/section/semester من الترويسة إن وُجدت، وإلا فارغة.
+- إن لم تكن متأكداً من قراءة كلمة في خانة فضع unsure:true.
+- إن لم تكن الصفحة جدول محاضرات فأعد {"is_schedule":false}."""
+
+
+def _hm_range(t) -> str:
+    """«8-9:30» / «9:30-8» → «08:00-09:30» (فارغ إن لم يُفهم)"""
+    m = re.findall(r"(\d{1,2})(?:\s*[:.]\s*(\d{2}))?", str(t or ""))
+    if len(m) != 2:
+        return ""
+    a, b = (int(h) * 60 + int(mm or 0) for h, mm in m)
+    a, b = (a + 720 if a < 7 * 60 else a), (b + 720 if b < 7 * 60 else b)
+    a, b = min(a, b), max(a, b)
+    return f"{a // 60:02d}:{a % 60:02d}-{b // 60:02d}:{b % 60:02d}" if 0 < b - a <= 240 else ""
 
 
 def _spawn(coro):
@@ -41,12 +56,19 @@ def _spawn(coro):
 def _text_page(page) -> dict | None:
     """صفحة نصية: تُقرأ جداولها مباشرة بلا ذكاء اصطناعي"""
     from openpyxl import Workbook
-    if len(page.get_text().strip()) < 80:
+    import unicodedata
+    txt0 = unicodedata.normalize("NFKC", page.get_text())
+    if len(txt0.strip()) < 80 or len(re.findall("المستوى|الشعبة|شعبة", txt0)) > 2:  # عدة شعب في صفحة واحدة ← قراءة بصرية تفصلها
         return None
     try:
-        tables = page.find_tables().tables
+        return _text_table(page)
     except Exception:  # noqa: BLE001
         return None
+
+
+def _text_table(page) -> dict | None:
+    from openpyxl import Workbook
+    tables = page.find_tables().tables
     for tb in sorted(tables, key=lambda x: -len(x.extract())):
         data = tb.extract()
         ws = Workbook().active
@@ -75,7 +97,7 @@ async def _vision_page(page) -> dict:
     img.thumbnail((2048, 2048))
     buf = io.BytesIO()
     img.save(buf, "JPEG", quality=85)
-    chat = LlmChat(api_key=os.environ["EMERGENT_LLM_KEY"], session_id=str(uuid.uuid4()), system_message="تقرأ جداول المحاضرات وتعيد JSON فقط.").with_model("anthropic", "claude-sonnet-5-5").with_params(max_tokens=8000)
+    chat = LlmChat(api_key=os.environ["EMERGENT_LLM_KEY"], session_id=str(uuid.uuid4()), system_message="تقرأ جداول المحاضرات وتعيد JSON فقط.").with_model("anthropic", "claude-sonnet-5-5").with_params(max_tokens=32000)
     out = []
     async for ev in chat.stream_message(UserMessage(text=PROMPT, file_contents=[ImageContent(image_base64=base64.b64encode(buf.getvalue()).decode())])):
         if isinstance(ev, TextDelta):
@@ -85,7 +107,12 @@ async def _vision_page(page) -> dict:
     m = re.search(r"\{.*\}", "".join(out), re.S)
     if not m:
         raise ValueError("لم يُرجع النموذج بيانات مقروءة")
-    return {**json.loads(m.group()), "_src": "ai"}
+    try:
+        d = json.loads(m.group())
+    except json.JSONDecodeError:
+        raise ValueError("ردّ القراءة الآلية غير مكتمل — الصفحة مزدحمة؛ قسّمها أو أدخلها بنموذج Excel")
+    secs = d.get("sections") if isinstance(d.get("sections"), list) else ([d] if d.get("rows") else [])
+    return {"is_schedule": bool(d.get("is_schedule")) and bool(secs), "sections": [{**x, "_src": "ai"} for x in secs if isinstance(x, dict) and x.get("rows")]}
 
 
 def _book(pages: list, notes: list) -> bytes:
@@ -98,7 +125,9 @@ def _book(pages: list, notes: list) -> bytes:
     head, warn = PatternFill("solid", fgColor="1A2540"), PatternFill("solid", fgColor="FEF08A")
     used = set()
     for no, pg in pages:
-        title = re.sub(r"[\\/*?:\[\]]", " ", f"ص{no} {pg.get('department', '')[:14]} {pg.get('level', '')[:8]} {pg.get('section', '')[:4]}".strip())[:31]
+        pg = {**pg, "section": re.sub(r"الشعبة|شعبة|[()（）:]", " ", str(pg.get("section") or "")).strip()}
+        short = lambda k, w: re.sub(w, "", str(pg.get(k) or "")).strip()  # noqa: E731
+        title = re.sub(r"[\\/*?:\[\]]", " ", f"ص{no} {short('department', 'قسم')[:14]} {short('level', 'المستوى')[:8]} {pg['section'][:4]}".strip())[:31]
         while title in used:
             title = title[:29] + "ـ"
         used.add(title)
@@ -125,18 +154,26 @@ def _book(pages: list, notes: list) -> bytes:
                     continue
                 if not 2 <= c <= len(periods) + 1:
                     continue
-                lines = [str(cell.get(k) or "").strip() or "؟" for k in ("course", "teacher", "room")]
+                lines = [str(cell.get(k) or (pg.get("room") if k == "room" else "") or "").strip() or "؟" for k in ("course", "teacher", "room")]
                 if str(cell.get("group") or "").strip():
                     lines.append(f"مجموعة: {str(cell['group']).strip()}")
-                x = ws.cell(row=r, column=c, value="\n".join(lines))
-                if cell.get("unsure") or "؟" in lines:
+                if _hm_range(cell.get("time")):
+                    lines.append(f"الوقت: {_hm_range(cell['time'])}")
+                elif str(cell.get("time") or "").strip():
+                    lines += [f"الوقت: {cell['time']}", "؟"]
+                x = ws.cell(row=r, column=c)
+                if x.value:  # خانتان على العمود نفسه: لا تُطمس الأولى
+                    lines = [str(x.value), "؟ خانة ثانية على الفترة نفسها — افصلها يدوياً:"] + lines
+                x.value = "\n".join(lines)
+                if cell.get("unsure") or "؟" in lines or any(str(v).startswith("؟") for v in lines):
                     x.fill = warn
     ws = wb.create_sheet("ملاحظات القراءة")
     ws.sheet_view.rightToLeft = True
     ws.column_dimensions["A"].width = 120
     for r, t in enumerate(["هذا الملف ناتج قراءة آلية لملف PDF — راجعه على الأصل خانة خانة قبل رفعه.",
                            "الخانات المظللة بالأصفر غير مؤكدة أو ناقصة. «؟» تعني سطراً لم يُقرأ.",
-                           "تأكد من خانات (القسم/المستوى/الشعبة) في رأس كل ورقة، ومن أوقات الفترات في صف العناوين."] + notes, 1):
+                           "تأكد من خانات (القسم/المستوى/الشعبة) في رأس كل ورقة، ومن أوقات الفترات في صف العناوين.",
+                           "سطر «الوقت: 08:00-09:30» داخل الخانة = وقت خاص بهذه الخانة يغلب وقت العمود. الخانة بلا مدرس (نشاط/مكتبة/بحث) احذفها إن لم تكن مقرراً يُدرَّس."] + notes, 1):
         ws.cell(row=r, column=1, value=t)
     buf = io.BytesIO()
     wb.save(buf)
@@ -154,11 +191,15 @@ async def _run(db, job_id, raw: bytes):
                 if not pg:
                     pg = await _vision_page(page)
                     ai += 1
-                if pg.get("is_schedule") and pg.get("rows"):
-                    pages.append((i + 1, pg))
-                    cs = [c for r in pg["rows"] for c in r.get("cells") or []]
-                    cells += len(cs)
-                    unsure += sum(1 for c in cs if c.get("unsure"))
+                secs = pg.get("sections") or ([pg] if pg.get("rows") else [])
+                if pg.get("is_schedule") and secs:
+                    for sec in secs:
+                        pages.append((i + 1, sec))
+                        cs = [c for r in sec["rows"] for c in r.get("cells") or []]
+                        cells += len(cs)
+                        unsure += sum(1 for c in cs if c.get("unsure") or not str(c.get("teacher") or "").strip())
+                    if len(secs) > 1:
+                        notes.append(f"صفحة {i + 1}: فيها {len(secs)} شعب/مستويات — وُضعت كل واحدة في ورقة مستقلة؛ تأكد أن خانات كل ورقة تخص شعبتها")
                 else:
                     notes.append(f"صفحة {i + 1}: ليست جدول محاضرات — تُخطّيت")
             except Exception as e:  # noqa: BLE001

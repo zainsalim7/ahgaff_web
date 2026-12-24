@@ -546,10 +546,14 @@ async def create_batch(faculty_id: str = Form(...), file: UploadFile = File(...)
         pmap = {pr["col"]: pr for pr in p["periods"]}
         for (day, col), lines in p["cells"].items():
             grp = next((x for x in lines if _norm(x).startswith("مجموعه")), None)
-            rest = [x for x in lines if x is not grp]
+            tln = next((x for x in lines if _norm(x).startswith("الوقت")), None)  # وقت خاص بالخانة يغلب وقت العمود
+            ts, te = _times(tln) if tln else (None, None)
+            if tln and not ts:
+                errors.append(f"ورقة «{ws.title}» {day} {pmap[col]['label']}: سطر الوقت «{tln}» غير مفهوم — اكتبه هكذا: الوقت: 08:00-09:30. اعتُمد وقت العمود")
+            rest = [x for x in lines if x is not grp and x is not tln]
             if len(rest) > 3:
                 errors.append(f"ورقة «{ws.title}» {day} {pmap[col]['label']}: أكثر من ثلاثة أسطر — أُخذت الثلاثة الأولى ({' / '.join(rest[3:])} أُهملت)")
-            rows.append({"i": len(rows), "sheet": len(sheets), "day": day, "slot_number": col_slot[col], "start": pmap[col]["start"], "end": pmap[col]["end"],
+            rows.append({"i": len(rows), "sheet": len(sheets), "day": day, "slot_number": col_slot[col], "start": ts or pmap[col]["start"], "end": te or pmap[col]["end"],
                          "course_raw": rest[0], "teacher_raw": rest[1] if len(rest) > 1 else "", "room_raw": rest[2] if len(rest) > 2 else "",
                          "group_raw": grp.partition(":")[2].strip() or re.sub(r"^\S+\s*", "", grp) if grp else ""})
             sh["rows"] += 1
