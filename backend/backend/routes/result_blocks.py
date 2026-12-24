@@ -15,7 +15,7 @@ from .prep_leave import _user_scope as _base_scope
 
 router = APIRouter()
 REASON = "feeding_arrears"
-DEFAULTS = {"enabled": True, "months": 3,
+DEFAULTS = {"enabled": True, "feed_enabled": True, "months": 3,
             "message": "نتيجتك محجوبة لوجود متأخرات تغذية ({n} أشهر فأكثر) — يرجى مراجعة إدارة شؤون الوافدين",
             "manual_message": "نتيجتك محجوبة — يرجى مراجعة الإدارة",
             "notify_message": "عليك متأخرات تغذية، وستُحجب نتيجتك ما لم تسدد — يرجى مراجعة إدارة شؤون الوافدين"}
@@ -43,7 +43,7 @@ def _cfg(d: dict) -> dict:
 
 
 def _state(b: dict, cfg: dict, status: Optional[str] = None) -> str:
-    """lifted: رفعته الإدارة · manual: حجبته الإدارة · arrears: متأخراته بلغت الحد · exempt: خريج لا يُحجب بالمتأخرات · clear: غير محجوب"""
+    """lifted: رفعته الإدارة · manual: حجبته الإدارة · arrears: متأخراته بلغت الحد · arrears_off: بلغ الحد لكن حجب المتأخرات موقوف · exempt: خريج لا يُحجب بالمتأخرات · clear: غير محجوب"""
     if b.get("lifted"):
         return "lifted"
     if b.get("manual"):
@@ -51,7 +51,7 @@ def _state(b: dict, cfg: dict, status: Optional[str] = None) -> str:
     m = b.get("arrears_months")
     if not (b.get("in_feed") and isinstance(m, (int, float)) and m >= cfg["months"]):
         return "clear"
-    return "exempt" if status == "graduated" else "arrears"
+    return "exempt" if status == "graduated" else "arrears" if cfg.get("feed_enabled", True) else "arrears_off"
 
 
 async def student_block(db, student: dict) -> Optional[str]:
@@ -219,7 +219,7 @@ async def list_blocks(q: str = "", state: str = "", source: str = "", status: st
     full = sc is None and _can(current_user)
     return {**cfg, "items": rows[(page - 1) * limit: page * limit], "total": len(rows), "page": page, "pages": max(1, -(-len(rows) // limit)), "counts": counts, "statuses": statuses, "options": opts,
             "last_sync": {**last, "at": _iso(at), "hours_ago": hours} if last else None,
-            "stale": bool(cfg["enabled"] and counts["feed"] and (hours is None or hours > STALE_HOURS)), "stale_hours": STALE_HOURS,
+            "stale": bool(cfg["enabled"] and cfg["feed_enabled"] and counts["feed"] and (hours is None or hours > STALE_HOURS)), "stale_hours": STALE_HOURS,
             "key_configured": bool(d.get("feed_key") or os.environ.get("WAFIDEEN_FEEDING_KEY")),
             "feed_url": d.get("feed_url") or os.environ.get("WAFIDEEN_FEEDING_URL") or FEED_URL, "key_set_at": _iso(d.get("feed_key_at")), "key_set_by_name": d.get("feed_key_by_name", ""),
             "can_manage": _can(current_user), "can_settings": full, "can_key": current_user.get("role") == "admin"}
@@ -324,11 +324,15 @@ async def put_block_settings(data: dict = Body(...), current_user: dict = Depend
     if not (1 <= months <= 24) or not msg or not mmsg:
         raise HTTPException(status_code=400, detail="عدد الأشهر بين 1 و24، ونصّا الرسالتين مطلوبان")
     vals = {"enabled": bool(data.get("enabled")), "months": months, "message": msg, "manual_message": mmsg}
+    if data.get("feed_enabled") is not None:
+        vals["feed_enabled"] = bool(data["feed_enabled"])
     if str(data.get("notify_message") or "").strip():
         vals["notify_message"] = str(data["notify_message"]).strip()
     await db.result_block_settings.update_one({"_id": REASON}, {"$set": {**vals, "updated_at": _now(), "updated_by_name": current_user.get("full_name", "")}}, upsert=True)
     await log_activity(current_user, "result_blocks_settings", "result_block_settings", REASON, "", vals)
-    return {"message": "تم حفظ الإعدادات" + ("" if vals["enabled"] else " — الحجب معطّل والجميع يرى نتائجه"), **vals}
+    feed_on = _cfg(await _doc(db))["feed_enabled"]
+    tail = " — الحجب معطّل والجميع يرى نتائجه" if not vals["enabled"] else "" if feed_on else " — حجب متأخرات الوافدين موقوف، وحجب الإدارة سارٍ"
+    return {**vals, "feed_enabled": feed_on, "message": "تم حفظ الإعدادات" + tail}
 
 
 @router.put("/results/blocks/key")

@@ -203,6 +203,23 @@ def test_disable(env):
     assert requests.put(f"{API}/results/blocks/settings", headers=env["stu"], json=BASE, timeout=30).status_code == 403
 
 
+def test_feed_off_keeps_manual(env):
+    put = lambda **k: requests.put(f"{API}/results/blocks/settings", headers=env["admin"], json={**BASE, **k}, timeout=30)
+    assert me(env)[0].get("paused") is True and item(env)["state"] == "arrears"
+    r = put(feed_enabled=False)
+    assert r.status_code == 200 and "موقوف" in r.json()["message"]
+    d = lst(env)
+    assert d["feed_enabled"] is False and d["stale"] is False
+    assert not me(env)[0].get("paused") and item(env)["state"] == "arrears_off" and item(env)["blocked"] is False
+    assert put().json()["feed_enabled"] is False  # الحفظ بلا الحقل لا يعيد تفعيله
+    act(env, "block", [env["sid"]])
+    assert me(env)[0].get("paused") is True and me(env)[0]["message"] == MAN and item(env)["state"] == "manual"
+    act(env, "auto", [env["sid"]])
+    assert not me(env)[0].get("paused")
+    assert put(feed_enabled=True).json()["feed_enabled"] is True
+    assert me(env)[0].get("paused") is True and item(env)["state"] == "arrears"
+
+
 def test_replace_and_stale(env):
     r = sync(env, feed((REG2, 1)))
     assert r["removed"] == 1 and not me(env)[0].get("paused") and item(env) is None and item(env, env["sid2"])["arrears_months"] == 1

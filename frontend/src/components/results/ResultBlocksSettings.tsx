@@ -14,7 +14,7 @@ const Switch = ({ on, onPress, yes, no, testID }: { on: boolean; onPress: () => 
 );
 
 export const BlocksSettings = ({ d, onSaved }: { d: BData; onSaved: (m: { ok: boolean; text: string }) => void }) => {
-  const [v, setV] = useState({ enabled: d.enabled, months: String(d.months), message: d.message, manual_message: d.manual_message, notify_message: d.notify_message });
+  const [v, setV] = useState({ enabled: d.enabled, feed_enabled: d.feed_enabled, months: String(d.months), message: d.message, manual_message: d.manual_message, notify_message: d.notify_message });
   const [key, setKey] = useState('');
   const [url, setUrl] = useState(d.feed_url || '');
   const saveUrl = () => api.put('/results/blocks/key', { url: url.trim() }).then((r) => onSaved({ ok: true, text: r.data.message })).catch(fail);
@@ -27,6 +27,10 @@ export const BlocksSettings = ({ d, onSaved }: { d: BData; onSaved: (m: { ok: bo
         <Switch on={v.enabled} onPress={() => setV({ ...v, enabled: !v.enabled })} yes="الحجب مفعّل" no="الحجب معطّل" testID="blocks-enabled-toggle" />
         <Text style={{ fontSize: 12.5, color: '#475569' }}>يُحجب من بلغت متأخراته (أشهر):</Text>
         <TextInput style={[inp, { width: 60, textAlign: 'center' }]} value={v.months} onChangeText={(x) => setV({ ...v, months: x })} testID="blocks-months" />
+      </View>
+      <View style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginTop: 8 }}>
+        <Switch on={v.feed_enabled} onPress={() => setV({ ...v, feed_enabled: !v.feed_enabled })} yes="حجب متأخرات الوافدين مفعّل" no="حجب متأخرات الوافدين موقوف" testID="blocks-feed-enabled-toggle" />
+        <Text style={{ fontSize: 12, color: '#64748b', flex: 1, textAlign: 'right' }}>عند إيقافه يرى الوافدون نتائجهم مهما بلغت متأخراتهم، ويبقى حجب الإدارة سارياً. المزامنة والقائمة لا تتأثران.</Text>
       </View>
       <Text style={hint}>رسالة الطالب المحجوب بالمتأخرات — «{'{n}'}» يُستبدل بعدد الأشهر</Text>
       <TextInput style={[inp, { minHeight: 48 }]} multiline value={v.message} onChangeText={(x) => setV({ ...v, message: x })} testID="blocks-message" />

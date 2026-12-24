@@ -6,7 +6,7 @@ import { BlocksSettings } from './ResultBlocksSettings';
 
 export type BItem = { student_db_id: string; name: string; reg_no: string; department: string; level: any; status: string; in_feed: boolean; arrears_months: number | null;
   manual: boolean; lifted: boolean; state: string; blocked: boolean; by_name: string; notified_at: string | null; notified_count: number };
-export type BData = { enabled: boolean; months: number; message: string; manual_message: string; notify_message: string; items: BItem[]; total: number; pages: number; statuses: string[]; options?: { faculties: { id: string; name: string }[]; departments: { id: string; name: string; faculty_id: string }[]; levels: string[] };
+export type BData = { enabled: boolean; feed_enabled: boolean; months: number; message: string; manual_message: string; notify_message: string; items: BItem[]; total: number; pages: number; statuses: string[]; options?: { faculties: { id: string; name: string }[]; departments: { id: string; name: string; faculty_id: string }[]; levels: string[] };
   counts: { total: number; blocked: number; lifted: number; feed: number; manual: number }; stale: boolean; stale_hours: number; can_manage: boolean; can_settings: boolean; can_key: boolean; key_configured: boolean; feed_url: string; key_set_at: string | null; key_set_by_name: string;
   last_sync: { at: string; hours_ago: number; received: number; matched: number; over_limit: number; unmatched: string[]; unmatched_count: number; by_name?: string } | null };
 
@@ -17,7 +17,7 @@ const red = { backgroundColor: '#ffebee', borderColor: '#ffcdd2' };
 const EMPTY = { q: '', state: 'blocked', source: '', status: '', months_min: '', faculty_id: '', department_id: '', level: '' };
 const arrears = (i: BItem) => !i.in_feed ? '—' : !i.arrears_months ? 'لا متأخرات' : i.arrears_months === 1 ? 'شهر' : i.arrears_months === 2 ? 'شهران' : `${i.arrears_months} أشهر`;
 const stateOf = (i: BItem, on: boolean) => i.lifted ? ['مرفوع عنه', '#2e7d32'] : !on ? ['الحجب معطّل', '#64748b'] : i.state === 'manual' ? ['محجوب — من الإدارة', '#b91c1c']
-  : i.state === 'arrears' ? ['محجوب — متأخرات', '#b91c1c'] : i.state === 'exempt' ? ['خريج — لا يُحجب', '#1565c0'] : ['غير محجوب', '#64748b'];
+  : i.state === 'arrears' ? ['محجوب — متأخرات', '#b91c1c'] : i.state === 'arrears_off' ? ['متأخرات — الحجب موقوف', '#b45309'] : i.state === 'exempt' ? ['خريج — لا يُحجب', '#1565c0'] : ['غير محجوب', '#64748b'];
 
 const Act = ({ label, color, onPress, testID, disabled }: { label: string; color: string; onPress: () => void; testID: string; disabled?: boolean }) => (
   <TouchableOpacity style={[rs.btn, { backgroundColor: color, opacity: disabled ? 0.45 : 1, paddingVertical: 7 }]} onPress={onPress} disabled={disabled} testID={testID}><Text style={rs.btnTxt}>{label}</Text></TouchableOpacity>
@@ -89,7 +89,7 @@ export const ResultBlocksPanel = () => {
           <Text style={rs.title} testID="blocks-last-sync">{ls ? `آخر مزامنة: ${new Date(ls.at).toLocaleString('ar-EG')} (قبل ${ls.hours_ago} ساعة) — وصل ${ls.received} طالب · طابق ${ls.matched}` : 'لم تُجرَ أي مزامنة مع نظام الوافدين بعد'}</Text>
           {!!ls?.unmatched_count && <Text style={{ color: '#c2410c', textAlign: 'right', fontSize: 12.5, marginTop: 4 }} testID="blocks-unmatched">أرقام قيد لم تطابق أي طالب ({ls.unmatched_count}): {ls.unmatched.join('، ')}</Text>}
           <Text style={{ textAlign: 'right', marginTop: 6, fontWeight: '800', color: d.enabled ? '#c62828' : '#64748b' }} testID="blocks-count">
-            {d.enabled ? `المحجوبون حالياً: ${d.counts.blocked}` : 'الحجب معطّل — لا أحد محجوب'} · مرفوع عنهم: {d.counts.lifted} · من الوافدين: {d.counts.feed} · من الموقع: {d.counts.manual} · حد الحجب: {d.months} {d.months > 2 ? 'أشهر' : d.months === 2 ? 'شهران' : 'شهر'} فأكثر</Text>
+            {d.enabled ? `المحجوبون حالياً: ${d.counts.blocked}${d.feed_enabled ? '' : ' (حجب متأخرات الوافدين موقوف — المحجوبون من الإدارة فقط)'}` : 'الحجب معطّل — لا أحد محجوب'} · مرفوع عنهم: {d.counts.lifted} · من الوافدين: {d.counts.feed} · من الموقع: {d.counts.manual} · حد الحجب: {d.months} {d.months > 2 ? 'أشهر' : d.months === 2 ? 'شهران' : 'شهر'} فأكثر</Text>
         </View>
         {d.can_settings && <Act label={busy ? 'جارٍ المزامنة…' : 'مزامنة متأخرات التغذية'} color="#2962ff" disabled={busy} onPress={syncNow} testID="blocks-sync-btn" />}
         {(d.can_settings || d.can_key) && <Act label={showSet ? 'إخفاء الإعدادات' : 'الإعدادات'} color="#1a2540" onPress={() => setShowSet(!showSet)} testID="blocks-settings-toggle" />}
