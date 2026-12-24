@@ -4,6 +4,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import api, { facultiesAPI, departmentsAPI } from '../src/services/api';
 import { PickerField, Opt, downloadBlob } from '../src/components/results/resultsUi';
+import { SmartBuild } from '../src/components/schedule/SmartBuild';
 import { UploadBatch } from '../src/components/schedule/UploadBatch';
 
 type Item = { id: string; filename: string; status: string; created_at: string; by: string; created: number };
@@ -36,6 +37,8 @@ export default function ScheduleUpload() {
   };
   const [job, setJob] = useState<any>(null);
   const [pdfKey, setPdfKey] = useState<any>(null);
+  const [manual, setManual] = useState(false);
+  const [smartId, setSmartId] = useState('');
   useEffect(() => { api.get('/schedule-upload/pdf-key').then((r) => setPdfKey(r.data)).catch(() => {}); }, []);
   const pickPdf = () => {
     const i = document.createElement('input'); i.type = 'file'; i.accept = '.pdf';
@@ -60,6 +63,17 @@ export default function ScheduleUpload() {
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 20, paddingBottom: 60, maxWidth: 1100, width: '100%', alignSelf: 'center' }}>
         {open ? <UploadBatch id={open} onClose={() => { setOpen(''); loadList(); }} /> : (
           <>
+            <View style={card} testID="su-smart-card">
+              <View style={{ flexDirection: 'row-reverse', gap: 10, flexWrap: 'wrap', marginBottom: 12 }}>
+                <PickerField label="الكلية" options={facs} value={fac} onChange={(v) => { setFac(v); setDep(''); }} testID="su-smart-faculty" maxWidth={300} />
+                <PickerField label="القسم (إن لم يُكتب في الملف)" options={depOpts} value={dep} onChange={setDep} testID="su-smart-department" allLabel="يُعرف من الملف" maxWidth={300} />
+              </View>
+              <SmartBuild fac={fac} dep={dep} pdfKey={pdfKey} onDetails={setOpen} resume={smartId} />
+            </View>
+            <TouchableOpacity onPress={() => setManual(!manual)} style={{ alignSelf: 'flex-end', marginBottom: 12 }} testID="su-manual-toggle">
+              <Text style={{ color: '#1565c0', fontWeight: '700', fontSize: 12.5 }}>{manual ? 'إخفاء' : 'عرض'} الطريقة اليدوية (ملف Excel)</Text>
+            </TouchableOpacity>
+            {manual && <>
             <View style={card} testID="su-upload-card">
               <Text style={{ textAlign: 'right', fontWeight: '800', color: '#1a2540', fontSize: 16, marginBottom: 6 }}>رفع البرنامج الأسبوعي</Text>
               <Text style={{ textAlign: 'right', color: '#64748b', fontSize: 12.5, lineHeight: 20, marginBottom: 10 }}>
@@ -105,12 +119,13 @@ export default function ScheduleUpload() {
               {job?.summary && <Text style={{ textAlign: 'right', color: '#0f766e', fontSize: 12.5, marginTop: 8 }} testID="su-pdf-summary">قُرئت {job.summary.cells} خانة من {job.summary.pages} صفحة{job.summary.unsure ? ` — ${job.summary.unsure} خانة غير مؤكدة` : ''}.</Text>}
               {(job?.errors || []).map((x: string, i: number) => <Text key={i} style={{ textAlign: 'right', color: '#b45309', fontSize: 12.5, marginTop: 4 }} testID={`su-pdf-error-${i}`}>• {x}</Text>)}
             </View>
+            </>}
             {!!fac && (
               <View style={card} testID="su-list-card">
                 <Text style={{ textAlign: 'right', fontWeight: '800', color: '#1a2540', fontSize: 15, marginBottom: 6 }}>آخر الملفات المرفوعة</Text>
                 {!list.length && <Text style={{ textAlign: 'right', color: '#64748b', fontSize: 12.5 }}>لم يُرفع ملف لهذه الكلية بعد.</Text>}
                 {list.map((b) => (
-                  <TouchableOpacity key={b.id} onPress={() => setOpen(b.id)} style={{ borderTopWidth: 1, borderTopColor: '#eef2f7', paddingVertical: 10, flexDirection: 'row-reverse', justifyContent: 'space-between', gap: 10 }} testID={`su-list-${b.id}`}>
+                  <TouchableOpacity key={b.id} onPress={() => (b.smart ? setSmartId(b.id) : setOpen(b.id))} style={{ borderTopWidth: 1, borderTopColor: '#eef2f7', paddingVertical: 10, flexDirection: 'row-reverse', justifyContent: 'space-between', gap: 10 }} testID={`su-list-${b.id}`}>
                     <Text style={{ textAlign: 'right', color: '#1565c0', fontWeight: '700', flex: 1 }}>{b.filename}</Text>
                     <Text style={{ color: '#475569', fontSize: 12.5 }}>{STATUS[b.status] || b.status}{b.created ? ` · ${b.created} خانة` : ''} · {b.by} · {String(b.created_at || '').slice(0, 10)}</Text>
                   </TouchableOpacity>

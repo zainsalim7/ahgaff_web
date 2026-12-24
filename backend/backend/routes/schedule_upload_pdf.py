@@ -200,7 +200,7 @@ def _book(pages: list, notes: list) -> bytes:
     return buf.getvalue()
 
 
-async def _run(db, job_id, raw: bytes):
+async def _run(db, job_id, raw: bytes, after=None):
     import pymupdf
     pages, notes, cells, unsure, ai = [], [], 0, 0, 0
     kv = await own_vision_key(db)
@@ -239,6 +239,9 @@ async def _run(db, job_id, raw: bytes):
         upd = {"status": "done" if pages else "failed", "errors": notes, "summary": {"pages": len(pages), "cells": cells, "unsure": unsure, "ai_pages": ai, "ai_key": kv[3] if kv and ai else ""}}
         if pages:
             upd["xlsx"] = Binary(_book(pages, notes))
+            if after:
+                await db.schedule_pdf_jobs.update_one({"_id": job_id}, {"$set": {"stage": "المطابقة مع بيانات النظام"}})
+                upd.update(await after(bytes(upd["xlsx"])))
         else:
             upd["errors"] = notes or ["لم يُقرأ أي جدول من الملف"]
     except Exception as e:  # noqa: BLE001
@@ -290,7 +293,7 @@ async def _job(db, user: dict, job_id: str, proj=None) -> dict:
 @router.get("/schedule-upload/pdf/{job_id}")
 async def pdf_status(job_id: str, current_user: dict = Depends(get_current_user)):
     j = await _job(get_db(), current_user, job_id, {"xlsx": 0})
-    return {"id": job_id, "status": j["status"], "progress": j.get("progress"), "errors": j.get("errors") or [], "summary": j.get("summary"), "filename": j.get("filename")}
+    return {"id": job_id, "status": j["status"], "progress": j.get("progress"), "errors": j.get("errors") or [], "summary": j.get("summary"), "filename": j.get("filename"), "batch_id": j.get("batch_id"), "stage": j.get("stage") if j["status"] == "running" else ""}
 
 
 @router.get("/schedule-upload/pdf/{job_id}/download")

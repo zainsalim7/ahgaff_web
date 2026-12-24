@@ -201,7 +201,7 @@ async def _analyze(db, b: dict) -> dict:
 
     def _name(kind, raw, ctx, status, sug=None, cands=()):
         k = (kind, raw, ctx)
-        it = names.setdefault(k, {"kind": kind, "raw": raw, "ctx": ctx, "status": status, "count": 0, "suggestion": sug, "candidates": list(cands)[:12]})
+        it = names.setdefault(k, {"kind": kind, "raw": raw, "ctx": ctx, "status": status, "count": 0, "suggestion": sug, "candidates": list(cands)[:80]})
         it["count"] += 1
 
     def _teacher(raw):
@@ -522,6 +522,10 @@ async def create_batch(faculty_id: str = Form(...), file: UploadFile = File(...)
         wb = load_workbook(io.BytesIO(await file.read()), data_only=True)
     except Exception:
         raise HTTPException(status_code=400, detail="تعذر قراءة الملف — تأكد أنه ملف Excel (.xlsx) سليم")
+    return await _make_batch(db, current_user, faculty_id, sem, wb, file.filename or "")
+
+
+async def _make_batch(db, current_user: dict, faculty_id: str, sem: str, wb, filename: str, extra: Optional[dict] = None) -> dict:
     tpl, _ = await _tpl(db, faculty_id)
     nums = sorted(tpl)
     dn = {_ckey(v): k for k, v in {str(d["_id"]): d.get("name", "") async for d in db.departments.find({"faculty_id": faculty_id}, {"name": 1})}.items()}
@@ -560,7 +564,7 @@ async def create_batch(faculty_id: str = Form(...), file: UploadFile = File(...)
         sheets.append(sh)
     if not rows:
         raise HTTPException(status_code=400, detail="لم تُقرأ أي خانة من الملف. " + " ".join(errors[:3]))
-    doc = {"faculty_id": faculty_id, "semester_id": sem, "filename": file.filename or "", "status": "draft", "sheets": sheets, "rows": rows, "parse_errors": errors,
+    doc = {**(extra or {}), "faculty_id": faculty_id, "semester_id": sem, "filename": filename, "status": "draft", "sheets": sheets, "rows": rows, "parse_errors": errors,
            "acks": [], "created_by": current_user["id"], "created_by_name": current_user.get("full_name") or current_user.get("username") or "", "created_at": datetime.now(timezone.utc).isoformat()}
     r = await db.schedule_upload_batches.insert_one(doc)
     return {"id": str(r.inserted_id), "rows": len(rows), "sheets": len(sheets)}
@@ -573,8 +577,8 @@ async def list_batches(faculty_id: str, current_user: dict = Depends(get_current
     if not await _allowed_deps(db, current_user, faculty_id):
         raise HTTPException(status_code=403, detail="الكلية خارج نطاق صلاحياتك")
     out = []
-    async for b in db.schedule_upload_batches.find({"faculty_id": faculty_id, "status": {"$ne": "discarded"}}, {"filename": 1, "status": 1, "created_at": 1, "created_by_name": 1, "progress": 1}).sort("_id", -1).limit(15):
-        out.append({"id": str(b["_id"]), "filename": b.get("filename", ""), "status": b.get("status"), "created_at": b.get("created_at"), "by": b.get("created_by_name", ""),
+    async for b in db.schedule_upload_batches.find({"faculty_id": faculty_id, "status": {"$ne": "discarded"}}, {"filename": 1, "status": 1, "created_at": 1, "created_by_name": 1, "progress": 1, "source": 1}).sort("_id", -1).limit(15):
+        out.append({"id": str(b["_id"]), "filename": b.get("filename", ""), "status": b.get("status"), "created_at": b.get("created_at"), "by": b.get("created_by_name", ""), "smart": b.get("source") == "smart_pdf",
                     "created": (b.get("progress") or {}).get("ok", 0)})
     return out
 
