@@ -35,6 +35,8 @@ export default function ScheduleUpload() {
       .catch((e) => fail(e, 'تعذر رفع الملف')).finally(() => setBusy(false));
   };
   const [job, setJob] = useState<any>(null);
+  const [pdfKey, setPdfKey] = useState<any>(null);
+  useEffect(() => { api.get('/schedule-upload/pdf-key').then((r) => setPdfKey(r.data)).catch(() => {}); }, []);
   const pickPdf = () => {
     const i = document.createElement('input'); i.type = 'file'; i.accept = '.pdf';
     i.onchange = (ev: any) => {
@@ -84,8 +86,11 @@ export default function ScheduleUpload() {
             <View style={card} testID="su-pdf-card">
               <Text style={{ textAlign: 'right', fontWeight: '800', color: '#1a2540', fontSize: 15, marginBottom: 6 }}>عندك الجدول ملف PDF؟</Text>
               <Text style={{ textAlign: 'right', color: '#64748b', fontSize: 12.5, lineHeight: 20, marginBottom: 10 }}>
-                يُقرأ الملف ويُحوَّل إلى Excel بالنموذج نفسه. راجعه على الأصل وصحّح ما يلزم (الخانات غير المؤكدة مظللة بالأصفر)، ثم ارفعه من الأعلى. الصفحات الممسوحة ضوئياً تُقرأ بالذكاء الاصطناعي وتستهلك من رصيد المفتاح الموحّد، وقراءتها ليست مضمونة 100%.
+                يُقرأ الملف ويُحوَّل إلى Excel بالنموذج نفسه. راجعه على الأصل وصحّح ما يلزم (الخانات غير المؤكدة مظللة بالأصفر)، ثم ارفعه من الأعلى. الصفحات الممسوحة ضوئياً تُقرأ بالذكاء الاصطناعي بمفتاحكم الخاص (لا المفتاح الموحّد)، وقراءتها ليست مضمونة 100%.
               </Text>
+              {pdfKey && <Text style={{ textAlign: 'right', color: pdfKey.ok ? '#0f766e' : '#b91c1c', fontSize: 12.5, fontWeight: '700', marginBottom: 10 }} testID="su-pdf-key">
+                {pdfKey.ok ? `مفتاح القراءة: مفتاحكم الخاص لدى ${pdfKey.provider} (${pdfKey.model})` : pdfKey.message}
+              </Text>}
               <View style={{ flexDirection: 'row-reverse', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
                 <TouchableOpacity onPress={pickPdf} disabled={!fac || job?.status === 'running'} style={[pill, { borderWidth: 1, borderColor: '#b91c1c', opacity: fac && job?.status !== 'running' ? 1 : 0.45 }]} testID="su-pdf-pick-btn">
                   <Ionicons name="document-text-outline" size={16} color="#b91c1c" /><Text style={{ color: '#b91c1c', fontWeight: '800' }}>اختر ملف PDF وحوّله</Text>

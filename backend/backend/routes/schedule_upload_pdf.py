@@ -89,7 +89,25 @@ def _text_table(page) -> dict | None:
     return None
 
 
-async def _vision_page(page) -> dict:
+VISION = {"anthropic": "claude-sonnet-5-5", "gemini": "gemini-3.1-pro-preview", "openai": "gpt-5.4"}  # مزوّدون يقرؤون الصور
+NO_KEY = "لا يوجد مفتاح خاص يقرأ الصور — أدخل مفتاحكم لـ Claude أو Gemini أو OpenAI من «مرشد الأحقاف (الذكاء الاصطناعي)» ثم أعد المحاولة"
+
+
+async def own_vision_key(db):
+    """مفتاح المؤسسة الخاص (من إعدادات المرشد) لمزوّد يقرأ الصور — لا يُستعمل المفتاح الموحّد. يعيد (المفتاح، المزوّد، النموذج، الاسم) أو None"""
+    from .assistant import PROVIDERS, decrypt_key, get_settings
+    st = await get_settings(db)
+    keys = st.get("provider_keys") or {}
+    for prov in [st.get("provider")] + list(VISION):
+        if prov in VISION and prov in keys:
+            try:
+                return decrypt_key(keys[prov]), prov, VISION[prov], next(p["label"] for p in PROVIDERS if p["key"] == prov)
+            except Exception:  # noqa: BLE001
+                logging.error(f"[schedule pdf] cannot decrypt own key for {prov}")
+    return None
+
+
+async def _vision_page(page, kv) -> dict:
     from emergentintegrations.llm.chat import ImageContent, LlmChat, StreamDone, TextDelta, UserMessage
     from PIL import Image
     pix = page.get_pixmap(dpi=170)
@@ -97,7 +115,9 @@ async def _vision_page(page) -> dict:
     img.thumbnail((2048, 2048))
     buf = io.BytesIO()
     img.save(buf, "JPEG", quality=85)
-    chat = LlmChat(api_key=os.environ["EMERGENT_LLM_KEY"], session_id=str(uuid.uuid4()), system_message="تقرأ جداول المحاضرات وتعيد JSON فقط.").with_model("anthropic", "claude-sonnet-5-5").with_params(max_tokens=32000)
+    if not kv:
+        raise ValueError(NO_KEY)
+    chat = LlmChat(api_key=kv[0], session_id=str(uuid.uuid4()), system_message="تقرأ جداول المحاضرات وتعيد JSON فقط.").with_model(kv[1], kv[2]).with_params(max_tokens=32000)
     out = []
     async for ev in chat.stream_message(UserMessage(text=PROMPT, file_contents=[ImageContent(image_base64=base64.b64encode(buf.getvalue()).decode())])):
         if isinstance(ev, TextDelta):
@@ -183,13 +203,14 @@ def _book(pages: list, notes: list) -> bytes:
 async def _run(db, job_id, raw: bytes):
     import pymupdf
     pages, notes, cells, unsure, ai = [], [], 0, 0, 0
+    kv = await own_vision_key(db)
     try:
         doc = pymupdf.open(stream=raw, filetype="pdf")
         for i, page in enumerate(doc):
             try:
                 pg = _text_page(page)
                 if not pg:
-                    pg = await _vision_page(page)
+                    pg = await _vision_page(page, kv)
                     ai += 1
                 secs = pg.get("sections") or ([pg] if pg.get("rows") else [])
                 if pg.get("is_schedule") and secs:
@@ -205,12 +226,17 @@ async def _run(db, job_id, raw: bytes):
             except Exception as e:  # noqa: BLE001
                 logging.warning(f"[schedule pdf] page {i + 1}: {e}")
                 msg = str(e)
-                if "budget" in msg.lower() or "402" in msg:
-                    notes.append(f"صفحة {i + 1} وما بعدها: رصيد المفتاح الموحّد غير كافٍ — أضف رصيداً من Profile ← Manage plan ← Universal Key ثم أعد المحاولة")
+                if msg == NO_KEY:
+                    notes.append(f"صفحة {i + 1} وما بعدها تحتاج قراءة بالذكاء الاصطناعي: {NO_KEY}")
+                    break
+                from .assistant import _classify
+                why = _classify(msg)
+                if why != "تعذر الاتصال بالمزوّد" and "مهلة" not in why:
+                    notes.append(f"صفحة {i + 1} وما بعدها: {why} — مفتاحكم الخاص لدى {kv[3]}. راجعه من «مرشد الأحقاف (الذكاء الاصطناعي)» ثم أعد المحاولة")
                     break
                 notes.append(f"صفحة {i + 1}: تعذّرت قراءتها ({msg[:120]}) — أدخلها يدوياً")
             await db.schedule_pdf_jobs.update_one({"_id": job_id}, {"$set": {"progress": {"done": i + 1, "total": len(doc)}}})
-        upd = {"status": "done" if pages else "failed", "errors": notes, "summary": {"pages": len(pages), "cells": cells, "unsure": unsure, "ai_pages": ai}}
+        upd = {"status": "done" if pages else "failed", "errors": notes, "summary": {"pages": len(pages), "cells": cells, "unsure": unsure, "ai_pages": ai, "ai_key": kv[3] if kv and ai else ""}}
         if pages:
             upd["xlsx"] = Binary(_book(pages, notes))
         else:
@@ -219,6 +245,14 @@ async def _run(db, job_id, raw: bytes):
         logging.exception("[schedule pdf] job failed")
         upd = {"status": "failed", "errors": [f"تعذّرت معالجة الملف: {str(e)[:200]}"]}
     await db.schedule_pdf_jobs.update_one({"_id": job_id}, {"$set": upd})
+
+
+@router.get("/schedule-upload/pdf-key")
+async def pdf_key(current_user: dict = Depends(get_current_user)):
+    """أي مفتاح ستُقرأ به الصفحات الممسوحة؟ (مفتاح المؤسسة الخاص فقط)"""
+    _can(current_user)
+    kv = await own_vision_key(get_db())
+    return {"ok": bool(kv), "provider": kv[3] if kv else "", "model": kv[2] if kv else "", "message": "" if kv else NO_KEY}
 
 
 @router.post("/schedule-upload/pdf")
