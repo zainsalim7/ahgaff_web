@@ -8,7 +8,7 @@ from pydantic import BaseModel
 from bson import ObjectId
 
 from .deps import get_db, get_current_user, has_permission, log_activity
-from .hr_common import (P_APPRAISE, YEMEN_TZ, _now, _today, _oid, _ser, _can_view, _guard, user_id_of, get_hr_settings, is_work_day,
+from .hr_common import (P_APPRAISE, YEMEN_TZ, _now, _today, _oid, _ser, _can_view, _guard, user_id_of, get_hr_settings, is_work_day, is_off_day,
                         find_my_employee, employee_user_ids, notify_users, hr_manager_user_ids, enrich_employee_refs, team_of, can_act_on,
                         scope_filter, assert_in_scope, in_scope)
 
@@ -54,13 +54,13 @@ async def compute_metrics(db, employee_id: str, year: int) -> dict:
     y0, y1 = f"{year}-01-01", f"{year}-12-31"
     end = min(date(year, 12, 31), datetime.now(YEMEN_TZ).date())
     start = date(year, 1, 1)
-    emp = await db.employees.find_one({"_id": ObjectId(employee_id)}, {"hire_date": 1}) if ObjectId.is_valid(employee_id) else None
+    emp = await db.employees.find_one({"_id": ObjectId(employee_id)}, {"hire_date": 1, "off_days": 1}) if ObjectId.is_valid(employee_id) else None
     if emp and emp.get("hire_date") and emp["hire_date"][:10] > y0:
         try:
             start = max(start, datetime.strptime(emp["hire_date"][:10], "%Y-%m-%d").date())
         except ValueError:
             pass
-    work_days = sum(1 for i in range((end - start).days + 1) if is_work_day(start + timedelta(days=i), settings)) if end >= start else 0
+    work_days = sum(1 for i in range((end - start).days + 1) if is_work_day(start + timedelta(days=i), settings) and not is_off_day(emp, start + timedelta(days=i))) if end >= start else 0
     c = {"present": 0, "late": 0, "half_day": 0, "absent": 0, "excused": 0, "mission": 0}
     late_min = 0
     async for r in db.hr_attendance.find({"employee_id": employee_id, "date": {"$gte": y0, "$lte": y1}}, {"status": 1, "late_minutes": 1}):

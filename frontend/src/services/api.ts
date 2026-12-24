@@ -858,6 +858,7 @@ export const hrAPI = {
   updateShift: (id: string, data: any) => api.put(`/hr/work-settings/shifts/${id}`, data),
   deleteShift: (id: string) => api.delete(`/hr/work-settings/shifts/${id}`),
   setShiftEmployees: (id: string, employee_ids: string[]) => api.put(`/hr/work-settings/shifts/${id}/employees`, { employee_ids }),
+  setOffDays: (employee_ids: string[], off_days: string[]) => api.put('/hr/work-settings/off-days', { employee_ids, off_days }),
   setEmployeeShifts: (employeeId: string, shift_ids: string[]) => api.put(`/hr/work-settings/employees/${employeeId}/shifts`, { shift_ids }),
   attMonthly: (params?: any) => api.get('/hr/attendance/monthly', { params }),
   attMonthlyExport: (params?: any) => api.get('/hr/attendance/monthly/export', { params, responseType: 'blob' }),

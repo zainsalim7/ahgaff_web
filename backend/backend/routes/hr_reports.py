@@ -8,7 +8,7 @@ from fastapi.responses import StreamingResponse
 from bson import ObjectId
 
 from .deps import get_db, get_current_user, export_headers, export_filename
-from .hr_common import YEMEN_TZ, _today, _can_view, get_hr_settings, is_work_day, hr_scope_units, assert_in_scope
+from .hr_common import YEMEN_TZ, _today, _can_view, get_hr_settings, is_work_day, is_off_day, hr_scope_units, assert_in_scope
 
 router = APIRouter(prefix="/hr/reports", tags=["شؤون الموظفين - التقارير"])
 AR_MONTHS = ["يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو", "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"]
@@ -34,7 +34,7 @@ async def build_annual(db, year: int, org_unit_id: Optional[str], scope: Optiona
     elif scope is not None:
         q["org_unit_id"] = {"$in": list(scope)}
         unit_name = "نطاق صلاحيتي"
-    emps = await db.employees.find(q, {"full_name": 1, "category": 1, "status": 1, "contract_type": 1, "org_unit_id": 1, "hire_date": 1, "gender": 1}).to_list(10000)
+    emps = await db.employees.find(q, {"full_name": 1, "category": 1, "status": 1, "contract_type": 1, "org_unit_id": 1, "hire_date": 1, "gender": 1, "off_days": 1}).to_list(10000)
     eids = [str(e["_id"]) for e in emps]
     emp_map = {str(e["_id"]): e for e in emps}
     units = {str(u["_id"]): u.get("name", "") for u in await db.org_units.find({}, {"name": 1}).to_list(5000)}
@@ -67,7 +67,9 @@ async def build_annual(db, year: int, org_unit_id: Optional[str], scope: Optiona
         if first > today:
             break
         last = min(date(year + (mi == 12), (mi % 12) + 1, 1) - timedelta(days=1), today)
-        wd = sum(1 for i in range((last - first).days + 1) if is_work_day(first + timedelta(days=i), settings))
+        wdays = [first + timedelta(days=i) for i in range((last - first).days + 1) if is_work_day(first + timedelta(days=i), settings)]
+        wd = len(wdays)
+        off_n = sum(1 for e in emps if e.get("status") != "ended" and e.get("off_days") for x in wdays if is_off_day(e, x))
         key = f"{year}-{mi:02d}"
         m = att.get(key, {})
         present = m.get("present", 0) + m.get("late", 0) + m.get("half_day", 0) + m.get("mission", 0)
@@ -76,7 +78,7 @@ async def build_annual(db, year: int, org_unit_id: Optional[str], scope: Optiona
             s, e2 = max(l["start_date"], first.strftime("%Y-%m-%d")), min(l["end_date"], last.strftime("%Y-%m-%d"))
             if s <= e2:
                 leave_days += sum(1 for i in range((datetime.strptime(e2, "%Y-%m-%d").date() - datetime.strptime(s, "%Y-%m-%d").date()).days + 1) if is_work_day(datetime.strptime(s, "%Y-%m-%d").date() + timedelta(days=i), settings))
-        due = max(0, wd * active_n - leave_days - m.get("excused", 0))
+        due = max(0, wd * active_n - off_n - leave_days - m.get("excused", 0))
         recorded = present + m.get("absent", 0)
         months.append({"month": key, "label": AR_MONTHS[mi - 1], "work_days": wd, "present": present, "late": m.get("late", 0), "absent": m.get("absent", 0), "excused": m.get("excused", 0),
                        "leave_days": leave_days, "late_minutes": m.get("late_minutes", 0), "rate": round(present / recorded * 100, 1) if recorded else None, "coverage": round(recorded / due * 100, 1) if due else None})

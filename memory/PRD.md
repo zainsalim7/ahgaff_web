@@ -653,3 +653,9 @@
 - اختبارات: test_rc_prior_inline (8) و test_rc_level_extras وبقية rc (60 ناجحاً)؛ `test_rc_entry_sheet` فيه اختباران يفشلان لاعتمادهما على بيانات المعاينة (قديم).
 - (2026-12-24) المعيدون (status=repeat) صاروا يدخلون كشوف مركز النتائج: أُزيل الاستثناء من `_build`، وأضيف `repeat` للصفوف (entry-sheet / level-sheet / كشف المقرر) بشارة «معيد» في الواجهة و«(معيد)» في التصدير. قاعدة «الإعادة الثانية على التوالي = فصل» قائمة كما هي. فحص المستوى: `repeat_excluded` ← `repeaters` (للعلم). اختبارات rc: 165 ناجحاً (عدا test_rc_entry_sheet المعتمد على بيانات المعاينة).
 - (2026-12-24) «تتبّع طالب» في معاينة استيراد كشف الرصد: `trace_reg` في POST `/rc/entry-sheet/import` يعيد `trace` (صفوفه في الملف، ملاحظات، ولكل مقرر: ما في الملف + مصير كل خانة وسببه). صندوق في نافذة الاستيراد بعد المعاينة. سبب مشكلة الطالبة 429101 في الإنتاج لم يُحدَّد بعد (ينتظر التتبّع أو الملف).
+
+## 2026-12-24 — أيام الراحة الأسبوعية (OFF) للموظف/المدرس
+- حقل `employees.off_days` (أسماء أيام). `PUT /hr/work-settings/off-days {employee_ids, off_days}` بصلاحية hr_manage_work_settings؛ `GET /hr/work-settings` يعيد `off_days`. واجهة: `OffDaysManager.tsx` في صفحة إعدادات الدوام.
+- `hr_common.is_off_day` مطبَّق في: الكشف اليومي (holiday + ملاحظة OFF)، التقرير الشهري (due/unmarked + off_count)، /my (is_work_day=False, off_day)، check-in (400)، الغياب التلقائي، فحوصات التواجد، مؤشرات التقييم، تقرير HR السنوي، لوحة القيادة، ملخص التنبيهات. حساب أيام الإجازات لم يتغير (قرار المستخدم).
+- إصلاح قديم: `/hr/attendance/mark` كان يعيد 500 (data.employee_id غير موجود) منذ مرحلة النطاق (ب).
+- اختبارات: test_hr_off_days.py + test_hr_shifts_presence.py (40 ناجحاً).

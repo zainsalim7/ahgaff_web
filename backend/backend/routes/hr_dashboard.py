@@ -3,7 +3,7 @@ import logging
 from collections import defaultdict
 from datetime import date, timedelta
 
-from .hr_common import scope_filter, get_hr_settings, is_work_day, _today, enrich_employee_refs
+from .hr_common import scope_filter, get_hr_settings, is_work_day, is_off_day, _today, enrich_employee_refs
 
 ACTIVE_Q = {"status": {"$nin": ["ended", "suspended"]}}
 PRESENT_STATUSES = ("present", "late", "half_day", "mission")
@@ -143,7 +143,7 @@ async def _period_stats(db, emps: list, d_from: date, d_to: date, settings: dict
 
     attended = sum(counts.get(s, 0) for s in PRESENT_STATUSES)
     absent = counts.get("absent", 0)
-    expected = len(emps) * len(work_days)
+    expected = len(emps) * len(work_days) - sum(1 for e in emps if e.get("off_days") for x in work_days if is_off_day(e, x))
     unmarked = max(0, expected - attended - absent - counts.get("excused", 0) - counts.get("leave", 0) - counts.get("holiday", 0))
 
     if period == "day":
@@ -234,7 +234,7 @@ async def hr_dashboard_section(db, period: str, d_from: date, d_to: date, org_un
     emp_q = {**ACTIVE_Q, **scope_q}
     if root:
         emp_q["org_unit_id"] = {"$in": list(_subtree(units, root))}
-    emps = await db.employees.find(emp_q, {"full_name": 1, "employee_no": 1, "category": 1, "contract_type": 1, "org_unit_id": 1, "status": 1}).to_list(20000)
+    emps = await db.employees.find(emp_q, {"full_name": 1, "employee_no": 1, "category": 1, "contract_type": 1, "org_unit_id": 1, "status": 1, "off_days": 1}).to_list(20000)
     today = await hr_dashboard_summary(db, [str(e["_id"]) for e in emps] if (root or "org_unit_id" in emp_q) else None)
     emp_scope = {"_id": {"$in": [e["_id"] for e in emps]}} if root else {}
     today["pending_photos"] = [{"employee_id": str(e["_id"]), "employee_name": e.get("full_name", ""), "employee_no": e.get("employee_no", ""), "pending_photo_at": (e.get("pending_photo_at") or "")[:10]}

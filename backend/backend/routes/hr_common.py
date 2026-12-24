@@ -126,6 +126,14 @@ def is_work_day(d: date, settings: dict) -> bool:
     return AR_DAYS[d.weekday()] in settings.get("work_days", [])
 
 
+OFF_NOTE = "يوم راحة (OFF)"
+
+
+def is_off_day(emp: Optional[dict], d: date) -> bool:
+    """يوم راحة أسبوعي خاص بالموظف: لا دوام فيه ولا غياب"""
+    return AR_DAYS[d.weekday()] in ((emp or {}).get("off_days") or [])
+
+
 def holiday_name(d: date, settings: dict) -> str:
     for h in settings.get("holidays", []):
         if h.get("date") == d.strftime("%Y-%m-%d"):

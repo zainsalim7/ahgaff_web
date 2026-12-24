@@ -42,6 +42,11 @@ class IdsIn(BaseModel):
     employee_ids: List[str]
 
 
+class OffDaysIn(BaseModel):
+    employee_ids: List[str]
+    off_days: List[str]
+
+
 class ShiftIdsIn(BaseModel):
     shift_ids: List[str]
 
@@ -68,7 +73,7 @@ async def _save_shifts(db, shifts: list):
 async def _full(db) -> dict:
     s = await get_hr_settings(db)
     main_id = s["shifts"][0]["id"]
-    emps = await db.employees.find({"status": {"$nin": ["ended"]}}, {"shift_ids": 1}).to_list(10000)
+    emps = await db.employees.find({"status": {"$nin": ["ended"]}}, {"shift_ids": 1, "off_days": 1}).to_list(10000)
     by_shift: dict = {sh["id"]: [] for sh in s["shifts"]}
     for e in emps:
         ids = [i for i in (e.get("shift_ids") or []) if i in by_shift] or [main_id]
@@ -81,6 +86,9 @@ async def _full(db) -> dict:
         sh["employees_count"] = len(rows)
         sh["is_main"] = sh["id"] == main_id
     s["days"] = list(AR_DAYS.values())
+    off = [{"employee_id": str(e["_id"]), "off_days": [d for d in s["days"] if d in e["off_days"]]} for e in emps if e.get("off_days")]
+    await enrich_employee_refs(db, off)
+    s["off_days"] = sorted(off, key=lambda r: r.get("employee_name") or "")
     return s
 
 
@@ -186,6 +194,26 @@ async def set_shift_employees(shift_id: str, data: IdsIn, current_user: dict = D
             await db.employees.update_one({"_id": e["_id"]}, {"$set": {"shift_ids": new}})
     await log_activity(current_user, "hr_shift_assign", "hr_shift", shift_id, f"{len(oids)} موظف")
     return {"message": "تم تحديث موظفي الفترة", "settings": await _full(db)}
+
+
+@router.put("/off-days")
+async def set_off_days(data: OffDaysIn, current_user: dict = Depends(get_current_user)):
+    """🛌 أيام الراحة الأسبوعية (OFF) لموظف أو أكثر — قائمة فارغة تلغيها. لا دوام فيها ولا غياب ولا بصمة"""
+    _guard(current_user, P_WORK_SETTINGS)
+    db = get_db()
+    s = await get_hr_settings(db)
+    days = [d for d in AR_DAYS.values() if d in data.off_days]
+    if len(days) != len(set(data.off_days)):
+        raise HTTPException(status_code=400, detail="يوم غير صحيح")
+    left = [d for d in s.get("work_days", []) if d not in days]
+    if days and not left:
+        raise HTTPException(status_code=400, detail="لا يصح أن تكون كل أيام العمل راحة — اترك يوم عمل واحداً على الأقل")
+    oids = [ObjectId(i) for i in data.employee_ids if ObjectId.is_valid(i)]
+    if not oids:
+        raise HTTPException(status_code=400, detail="اختر موظفاً واحداً على الأقل")
+    r = await db.employees.update_many({"_id": {"$in": oids}}, {"$set": {"off_days": days, "updated_at": _now()}})
+    await log_activity(current_user, "hr_off_days", "employee", ",".join(data.employee_ids[:20]), "، ".join(days) or "إلغاء أيام الراحة", {"count": r.matched_count})
+    return {"message": (f"حُددت أيام الراحة ({'، '.join(days)}) لـ {r.matched_count} موظفاً" if days else f"أُلغيت أيام الراحة لـ {r.matched_count} موظفاً"), "settings": await _full(db)}
 
 
 @router.put("/employees/{employee_id}/shifts")

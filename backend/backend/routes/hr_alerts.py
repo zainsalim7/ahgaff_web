@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException
 
 from .deps import get_db, get_current_user, has_permission
 from .hr_common import (P_MANAGE, P_LEAVES, P_APPRAISE, YEMEN_TZ, _now, _today, _can_view, employee_user_ids, notify_users, hr_manager_user_ids, enrich_employee_refs,
-                        get_hr_settings, is_work_day, parse_date, scope_employee_ids)
+                        get_hr_settings, is_work_day, is_off_day, parse_date, scope_employee_ids)
 
 router = APIRouter(prefix="/hr/alerts", tags=["شؤون الموظفين - التنبيهات"])
 logger = logging.getLogger(__name__)
@@ -163,8 +163,9 @@ async def hr_dashboard_summary(db, emp_ids: Optional[list] = None) -> dict:
     for lst in (on_leave, absent, pending, expiring, overdue, appraisals):
         await enrich_employee_refs(db, lst)
     is_wd = is_work_day(parse_date(t), settings)
+    off_today = sum(1 for e in await db.employees.find({**xq, "status": {"$nin": ["ended", "suspended"]}, "off_days": {"$exists": True, "$ne": []}}, {"off_days": 1}).to_list(5000) if is_off_day(e, parse_date(t)))
     return {"date": t, "is_work_day": is_wd, "employees_active": active, "present_today": present, "late_today": late, "absent_today": absent, "on_leave_today": on_leave,
-            "unmarked_today": max(0, active - present - len(absent) - len(on_leave) - await db.hr_attendance.count_documents({**eq, "date": t, "status": {"$in": ["excused"]}})) if is_wd else 0,
+            "off_today": off_today, "unmarked_today": max(0, active - off_today - present - len(absent) - len(on_leave) - await db.hr_attendance.count_documents({**eq, "date": t, "status": {"$in": ["excused"]}})) if is_wd else 0,
             "pending_leaves": pending, "pending_leaves_count": await db.leave_requests.count_documents({**eq, "status": {"$in": ["pending", "hr_pending"]}}),
             "overdue_tasks": await db.hr_tasks.count_documents({**tq, "status": {"$in": ["open", "in_progress"]}, "due_date": {"$lt": t, "$ne": None}}), "overdue_tasks_list": overdue,
             "pending_appraisals": await db.hr_appraisals.count_documents({**eq, "status": "submitted"}), "pending_appraisals_list": appraisals, "expiring_contracts": expiring}

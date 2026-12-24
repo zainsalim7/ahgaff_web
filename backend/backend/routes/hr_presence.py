@@ -64,7 +64,8 @@ async def _target_employees(db, settings: dict, d: str) -> List[dict]:
     ids = settings.get("employee_ids")
     if isinstance(ids, list):
         q["_id"] = {"$in": [ObjectId(i) for i in ids if ObjectId.is_valid(i)]}
-    emps = await db.employees.find(q, {"full_name": 1, "shift_ids": 1}).to_list(5000)
+    from .hr_common import is_off_day
+    emps = [e for e in await db.employees.find(q, {"full_name": 1, "shift_ids": 1, "off_days": 1}).to_list(5000) if not is_off_day(e, parse_date(d))]
     from .hr_attendance import _leave_map
     on_leave = await _leave_map(db, d)
     emps = [e for e in emps if str(e["_id"]) not in on_leave]

@@ -10,7 +10,7 @@ from bson import ObjectId
 
 from .deps import get_db, get_current_user, log_activity, export_headers, export_filename
 from .hr_common import (scope_filter, assert_in_scope, P_ATTEND, P_WORK_SETTINGS, YEMEN_TZ, AR_DAYS, DEFAULT_SETTINGS, _now, _today, _oid, _ser, _can_view, _guard, parse_date, get_hr_settings,
-                        is_work_day, holiday_name, find_my_employee, enrich_employee_refs, employee_shifts, pick_shift, shift_late, employee_user_ids, notify_users, hr_manager_user_ids)
+                        is_work_day, is_off_day, OFF_NOTE, holiday_name, find_my_employee, enrich_employee_refs, employee_shifts, pick_shift, shift_late, employee_user_ids, notify_users, hr_manager_user_ids)
 from .hr_locations import GeoIn, evaluate_geo, geo_exempt_active
 
 router = APIRouter(prefix="/hr/attendance", tags=["شؤون الموظفين - الحضور الإداري"])
@@ -178,7 +178,7 @@ async def _daily_rows(db, d: str, org_unit_id: Optional[str], category: Optional
         q["org_unit_id"] = org_unit_id
     if category:
         q["category"] = category
-    emps = await db.employees.find(q, {"full_name": 1, "employee_no": 1, "org_unit_id": 1, "job_title": 1, "category": 1, "shift_ids": 1}).sort("full_name", 1).to_list(5000)
+    emps = await db.employees.find(q, {"full_name": 1, "employee_no": 1, "org_unit_id": 1, "job_title": 1, "category": 1, "shift_ids": 1, "off_days": 1}).sort("full_name", 1).to_list(5000)
     recs: dict = {}
     for r in await db.hr_attendance.find({"date": d}).to_list(10000):
         recs.setdefault(r["employee_id"], []).append(r)
@@ -199,6 +199,8 @@ async def _daily_rows(db, d: str, org_unit_id: Optional[str], category: Optional
                 row = {"employee_id": eid, "status": "leave", "note": leaves[eid], "recorded": False}
             elif not workday:
                 row = {"employee_id": eid, "status": "holiday", "note": hol or "خارج أيام العمل", "recorded": False}
+            elif is_off_day(e, day):
+                row = {"employee_id": eid, "status": "holiday", "note": OFF_NOTE, "recorded": False, "off_day": True}
             else:
                 row = {"employee_id": eid, "status": None, "recorded": False}
             row.update({"status_label": ATT_STATUS.get(row.get("status") or "", "لم يُسجَّل"), "category": e.get("category"), "shift_id": sh["id"], "shift_name": sh["name"] if multi else "",
@@ -227,7 +229,8 @@ async def daily_sheet(date: Optional[str] = None, org_unit_id: Optional[str] = N
 async def mark_attendance(data: MarkIn, current_user: dict = Depends(get_current_user)):
     _guard(current_user, P_ATTEND)
     db = get_db()
-    await assert_in_scope(db, current_user, employee_id=data.employee_id)
+    for en in data.entries:
+        await assert_in_scope(db, current_user, employee_id=en.employee_id)
     parse_date(data.date)
     if data.date > _today():
         raise HTTPException(status_code=400, detail="لا يمكن تسجيل حضور لتاريخ مستقبلي")
@@ -306,7 +309,7 @@ async def _monthly(db, month: str, org_unit_id: Optional[str], category: Optiona
         q["org_unit_id"] = org_unit_id
     if category:
         q["category"] = category
-    emps = await db.employees.find(q, {"full_name": 1, "employee_no": 1, "org_unit_id": 1, "job_title": 1, "hire_date": 1, "shift_ids": 1}).sort("full_name", 1).to_list(5000)
+    emps = await db.employees.find(q, {"full_name": 1, "employee_no": 1, "org_unit_id": 1, "job_title": 1, "hire_date": 1, "shift_ids": 1, "off_days": 1}).sort("full_name", 1).to_list(5000)
     recs: dict = {}
     async for r in db.hr_attendance.find({"date": {"$gte": first.strftime("%Y-%m-%d"), "$lte": end.strftime("%Y-%m-%d")}}):
         recs.setdefault(r["employee_id"], {}).setdefault(r["date"], []).append(r)
@@ -320,7 +323,8 @@ async def _monthly(db, month: str, org_unit_id: Optional[str], category: Optiona
         c = {k: 0 for k in ATT_STATUS}
         c["unmarked"] = 0
         late_min = 0
-        for d in work_dates:
+        my_dates = [d for d in work_dates if not is_off_day(e, parse_date(d))]  # أيام راحته ليست مستحقة عليه
+        for d in my_dates:
             if e.get("hire_date") and d < e["hire_date"]:
                 continue
             day_recs = recs.get(eid, {}).get(d, [])
@@ -334,10 +338,10 @@ async def _monthly(db, month: str, org_unit_id: Optional[str], category: Optiona
                 else:
                     c["unmarked"] += missing
         # سجلات في أيام غير عمل (مهمات مثلاً) تُحسب حضوراً إضافياً
-        extra = sum(1 for d, rs in recs.get(eid, {}).items() if d not in work_dates for r in rs if r["status"] in COUNTED_PRESENT)
+        extra = sum(1 for d, rs in recs.get(eid, {}).items() if d not in my_dates for r in rs if r["status"] in COUNTED_PRESENT)
         present_total = sum(c[k] for k in COUNTED_PRESENT)
-        due = max(0, len(work_dates) * n_shifts - c["leave"] - c["excused"])
-        items.append({"employee_id": eid, "counts": c, "present_total": present_total, "extra_days": extra, "late_minutes": late_min, "due_days": due, "shifts_count": n_shifts,
+        due = max(0, len(my_dates) * n_shifts - c["leave"] - c["excused"])
+        items.append({"employee_id": eid, "counts": c, "off_days": e.get("off_days") or [], "off_count": len(work_dates) - len(my_dates), "present_total": present_total, "extra_days": extra, "late_minutes": late_min, "due_days": due, "shifts_count": n_shifts,
                       "rate": round(present_total / due * 100, 1) if due else None})
     await enrich_employee_refs(db, items)
     return {"month": month, "work_days": len(work_dates), "from": first.strftime("%Y-%m-%d"), "to": end.strftime("%Y-%m-%d"), "items": items,
@@ -695,14 +699,15 @@ async def my_attendance(month: Optional[str] = None, current_user: dict = Depend
     day = parse_date(t)
     recs = [_ser_rec(r) for r in await db.hr_attendance.find({"employee_id": eid, "date": {"$regex": f"^{m}"}}).sort("date", -1).to_list(60)]
     on_leave = eid in leaves
-    can_in = settings.get("allow_self_checkin", True) and is_work_day(day, settings) and not on_leave and bool(remaining) and not open_rec
+    off = is_work_day(day, settings) and is_off_day(emp, day)
+    can_in = settings.get("allow_self_checkin", True) and is_work_day(day, settings) and not off and not on_leave and bool(remaining) and not open_rec
     can_out = settings.get("allow_self_checkin", True) and bool(open_rec)
     counts = {k: 0 for k in ATT_STATUS}
     for r in recs:
         counts[r["status"]] = counts.get(r["status"], 0) + 1
     shift_rows = [{"shift": sh, "record": next((_ser_rec(r) for r in today_recs if _rec_shift(r, shifts) == sh["id"]), None)} for sh in shifts]
-    return {"profile": {"id": eid, "full_name": emp.get("full_name", "")}, "date": t, "day_name": AR_DAYS[day.weekday()], "now": now_hm, "is_work_day": is_work_day(day, settings),
-            "holiday": holiday_name(day, settings), "on_leave": leaves.get(eid), "today": (_ser_rec(today_rec) if today_rec else None),
+    return {"profile": {"id": eid, "full_name": emp.get("full_name", "")}, "date": t, "day_name": AR_DAYS[day.weekday()], "now": now_hm, "is_work_day": is_work_day(day, settings) and not off,
+            "holiday": OFF_NOTE if off else holiday_name(day, settings), "off_day": off, "off_days": emp.get("off_days") or [], "on_leave": leaves.get(eid), "today": (_ser_rec(today_rec) if today_rec else None),
             "shifts": shifts, "today_shifts": shift_rows, "next_shift": next_shift, "multi_shift": len(settings["shifts"]) > 1,
             "can_check_in": can_in, "can_check_out": can_out, "settings": {k: settings[k] for k in ("work_start", "work_end", "late_grace_minutes", "allow_self_checkin")},
             "geofence": {"required": bool(settings.get("geofence_required", True)), "exempt": geo_exempt_active(emp), "locations_count": await db.hr_locations.count_documents({"is_active": True})},
@@ -796,6 +801,8 @@ async def check_in(geo: Optional[GeoIn] = None, current_user: dict = Depends(get
     t = _today()
     if not is_work_day(parse_date(t), settings):
         raise HTTPException(status_code=400, detail="اليوم ليس يوم عمل")
+    if is_off_day(emp, parse_date(t)):
+        raise HTTPException(status_code=400, detail="اليوم يوم راحتك (OFF) — لا يُسجَّل فيه حضور")
     eid = str(emp["_id"])
     if eid in await _leave_map(db, t):
         raise HTTPException(status_code=400, detail="أنت في إجازة معتمدة اليوم")
@@ -936,9 +943,9 @@ async def auto_absent_tick(db) -> int:
         recs.setdefault(r["employee_id"], []).append(r)
     stamp = now.strftime("%Y-%m-%d %H:%M")
     done = 0
-    async for e in db.employees.find({"status": {"$nin": ["ended", "suspended"]}}, {"shift_ids": 1}):
+    async for e in db.employees.find({"status": {"$nin": ["ended", "suspended"]}}, {"shift_ids": 1, "off_days": 1}):
         eid = str(e["_id"])
-        if eid in leaves:
+        if eid in leaves or is_off_day(e, now.date()):
             continue
         shifts = employee_shifts(e, settings)
         mine = recs.get(eid, [])
