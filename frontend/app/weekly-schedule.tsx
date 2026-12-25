@@ -114,6 +114,7 @@ function WeeklyScheduleInner({ readOnly }: { readOnly: boolean }) {
   const [selectedDept, setSelectedDept] = useState('');
   const [selectedLevel, setSelectedLevel] = useState('');
   const [selectedSection, setSelectedSection] = useState('');
+  const [freeSlots, setFreeSlots] = useState<any[]>([]);
   const [viewMode, setViewMode] = useState<'section' | 'department' | 'course' | 'teacher' | 'master'>('section');
   const [scheduleTeacher, setScheduleTeacher] = useState('');
   const [scheduleCourse, setScheduleCourse] = useState('');
@@ -1163,7 +1164,7 @@ function WeeklyScheduleInner({ readOnly }: { readOnly: boolean }) {
                 </View>
               )}
 
-              <FreeSlotsPanel faculty={selectedFaculty} department={selectedDept} departments={departments} days={editWorkingDays} timeSlots={timeSlots} canManage={canManageSchedule} />
+              <FreeSlotsPanel faculty={selectedFaculty} department={selectedDept} departments={departments} days={editWorkingDays} timeSlots={timeSlots} canManage={canManageSchedule} onList={setFreeSlots} />
 
               {/* لافتة تحذير التعارضات */}
               {conflicts.total_conflicts > 0 && (
@@ -1385,6 +1386,9 @@ function WeeklyScheduleInner({ readOnly }: { readOnly: boolean }) {
                           if (skipSlots.has(ts.slot_number)) return null;
                           const items = grid[day]?.[ts.slot_number] || [];
                           const colSpan = spanMap[ts.slot_number] || 1;
+                          const frees = (viewMode === 'section' || viewMode === 'department') ? freeSlots.filter((f: any) => f.day === day && f.slot_number === ts.slot_number
+                            && (!selectedLevel || String(f.level) === String(selectedLevel)) && (!selectedSection || (f.section || '') === selectedSection)
+                            && !items.some((it: any) => it.department_id === f.department_id && String(it.level) === String(f.level) && (it.section || '') === (f.section || ''))) : [];
                           return (
                             <td key={ts.slot_number} colSpan={colSpan} data-testid={colSpan > 1 ? `extended-cell-${day}-${ts.slot_number}` : undefined} style={{ padding: 4, borderLeft: '1px solid #eee', verticalAlign: 'top', minWidth: 140, backgroundColor: colSpan > 1 ? '#fffde7' : undefined }}>
                               {items.map((item: any, idx: number) => {
@@ -1439,6 +1443,13 @@ function WeeklyScheduleInner({ readOnly }: { readOnly: boolean }) {
                                 </div>
                                 );
                               })}
+                              {frees.map((f: any) => (
+                                <div key={f.id} data-testid={`free-cell-${f.id}`} title="خانة حرة — ليست محاضرة ولا تدخل الحضور" style={{ border: '1px dashed #cbd5e1', borderRadius: 8, padding: 6, marginBottom: 4, background: '#f8fafc' }}>
+                                  <div style={{ fontSize: 12, fontWeight: 600, color: '#94a3b8', fontStyle: 'italic', textAlign: 'right' }}>{f.title}</div>
+                                  {!!f.note && <div style={{ fontSize: 10, color: '#94a3b8', textAlign: 'right' }}>{f.note}</div>}
+                                  <div style={{ fontSize: 10, color: '#b0bcc9', textAlign: 'right' }}>{departments.find((d: any) => d.id === f.department_id)?.name || ''} م{f.level}{f.section ? ` ${f.section}` : ''}</div>
+                                </div>
+                              ))}
                             </td>
                           );
                         })}

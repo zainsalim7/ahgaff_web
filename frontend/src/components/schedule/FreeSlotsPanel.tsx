@@ -5,7 +5,7 @@ const inp: React.CSSProperties = { padding: '6px 8px', borderRadius: 7, border: 
 const ORDER = ['السبت', 'الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة'];
 
 /** 🕊 الخانات الحرة (نشاط، مكتبة…): تظهر بلون باهت وفي التصدير فقط — ليست مقرراً ولا مدرساً ولا تدخل أي فحص */
-export const FreeSlotsPanel = ({ faculty, department, departments, days, timeSlots, canManage }: { faculty: string; department: string; departments: any[]; days: string[]; timeSlots: any[]; canManage: boolean }) => {
+export const FreeSlotsPanel = ({ faculty, department, departments, days, timeSlots, canManage, onList }: { onList?: (l: any[]) => void; faculty: string; department: string; departments: any[]; days: string[]; timeSlots: any[]; canManage: boolean }) => {
   const [list, setList] = useState<any[]>([]);
   const [open, setOpen] = useState(false);
   const [err, setErr] = useState('');
@@ -15,6 +15,7 @@ export const FreeSlotsPanel = ({ faculty, department, departments, days, timeSlo
     api.get('/weekly-schedule/free-slots', { params: { faculty_id: faculty, department_id: department || '' } }).then((r) => setList(r.data)).catch(() => setList([]));
   }, [faculty, department]);
   useEffect(() => { load(); }, [load]);
+  useEffect(() => { onList?.(list); }, [list]);
   if (!faculty || (!canManage && !list.length)) return null;
   const deps = departments.filter((d: any) => String(d.faculty_id) === String(faculty));
   const dn = (id: string) => deps.find((d: any) => d.id === id)?.name || '';
