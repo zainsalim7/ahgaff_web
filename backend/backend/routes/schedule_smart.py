@@ -235,11 +235,15 @@ def _view(b: dict, an: dict) -> dict:
         rest = [x for x in r["issues"] if not name_issue(x) and "تعارض" not in x]
         if r["status"] != "blocked" or not rest or r["i"] in cf:
             continue
-        if rest == ["الخانة بلا مدرس"]:
-            nt.setdefault((r["sheet"], r["course"]), {"type": "noteacher", "rows": [], "where": r["label"].rsplit(" — ", 1)[0], "course": r["course"]})["rows"].append(r["i"])
+        if set(rest) <= {"الخانة بلا مدرس", "الخانة بلا قاعة"}:  # ناقص في الملف: يُكمَل بالاختيار لا بالترك فقط
+            g = nt.setdefault((r["sheet"], r["course"]), {"type": "noteacher", "rows": [], "where": r["label"].rsplit(" — ", 1)[0], "course": r["course"], "need_teacher": False, "need_room": False})
+            g["rows"].append(r["i"])
+            g["need_teacher"] = g["need_teacher"] or "الخانة بلا مدرس" in rest
+            g["need_room"] = g["need_room"] or "الخانة بلا قاعة" in rest
         else:
             dec.append({"type": "row", "i": r["i"], "text": f"{r['label']} — {r['course']}: " + "؛ ".join(rest)})
-    dec += [{**g, "text": f"«{g['course']}» — {g['where']}: {len(g['rows'])} خانة لم يُكتب لها مدرس في الملف", "candidates": an["options"]["teachers"]} for g in nt.values()]
+    dec += [{**g, "text": f"«{g['course']}» — {g['where']}: {len(g['rows'])} خانة لم يُكتب لها في الملف " + " ولا ".join(x for x, on in (("مدرس", g["need_teacher"]), ("قاعة", g["need_room"])) if on)
+             + " — اختر لتُبنى، أو اتركها", "candidates": an["options"]["teachers"], "rooms": an["options"]["rooms"]} for g in nt.values()]
     ready = sum(1 for r in rows if r["status"] == "ok" or gen_only(r))
     return {"id": str(b["_id"]), "filename": b.get("filename", ""), "status": b.get("status"), "semester_name": an["semester_name"], "progress": b.get("progress"), "results": b.get("results"), "rollback": b.get("rollback"),
             "counts": {"total": len(rows), "ready": ready, "exists": an["counts"]["exists"], "skipped": an["counts"]["skipped"], "to_generate": len(an["missing"]), "to_create": len(an["new"]), "pending": len(rows) - ready - an["counts"]["exists"]},
@@ -319,6 +323,7 @@ async def smart_get(batch_id: str, current_user: dict = Depends(get_current_user
 class RowsIn(BaseModel):
     rows: list
     teacher_id: str = ""
+    room_id: str = ""
     skip: bool = False
 
 
@@ -330,9 +335,14 @@ async def smart_rows(batch_id: str, data: RowsIn, current_user: dict = Depends(g
     U._draft(b)
     idx = [int(i) for i in data.rows if isinstance(i, int) and 0 <= i < len(b["rows"])]
     t = await db.teachers.find_one({"_id": ObjectId(data.teacher_id)}, {"full_name": 1}) if ObjectId.is_valid(data.teacher_id) else None
-    if not idx or not (data.skip or t):
-        raise HTTPException(status_code=400, detail="اختر مدرساً أو اترك الخانات")
-    await db.schedule_upload_batches.update_one({"_id": b["_id"]}, {"$set": {f"rows.{i}.skip": True for i in idx} if data.skip else {f"rows.{i}.teacher_raw": t["full_name"] for i in idx}})
+    rm = await db.rooms.find_one({"_id": ObjectId(data.room_id)}, {"_id": 1}) if ObjectId.is_valid(data.room_id) else None
+    if not idx or not (data.skip or t or rm):
+        raise HTTPException(status_code=400, detail="اختر مدرساً أو قاعة، أو اترك الخانات")
+    upd = {f"rows.{i}.skip": True for i in idx} if data.skip else {
+        **({f"rows.{i}.teacher_raw": t["full_name"] for i in idx if not str(b["rows"][i].get("teacher_raw") or "").strip()} if t else {}),
+        **({f"rows.{i}.o_room_id": data.room_id for i in idx if not str(b["rows"][i].get("room_raw") or "").strip() and not b["rows"][i].get("o_room_id")} if rm else {})}
+    if upd:
+        await db.schedule_upload_batches.update_one({"_id": b["_id"]}, {"$set": upd})
     return {"message": "تم"}
 
 

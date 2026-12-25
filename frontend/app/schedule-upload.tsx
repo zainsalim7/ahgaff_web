@@ -122,12 +122,22 @@ export default function ScheduleUpload() {
             </>}
             {!!fac && (
               <View style={card} testID="su-list-card">
-                <Text style={{ textAlign: 'right', fontWeight: '800', color: '#1a2540', fontSize: 15, marginBottom: 6 }}>آخر الملفات المرفوعة</Text>
+                <Text style={{ textAlign: 'right', fontWeight: '800', color: '#1a2540', fontSize: 15, marginBottom: 2 }}>آخر الملفات المرفوعة</Text>
+                <Text style={{ textAlign: 'right', color: '#64748b', fontSize: 12, marginBottom: 6 }}>المسودة تُفتح لإكمالها. الملف «المعتمد» يبقى لأنه سجل ما بُني ومنه «التراجع عن البناء». المسودات والمتراجَع عنها يمكن حذفها.</Text>
                 {!list.length && <Text style={{ textAlign: 'right', color: '#64748b', fontSize: 12.5 }}>لم يُرفع ملف لهذه الكلية بعد.</Text>}
                 {list.map((b) => (
                   <TouchableOpacity key={b.id} onPress={() => (b.smart ? setSmartId(b.id) : setOpen(b.id))} style={{ borderTopWidth: 1, borderTopColor: '#eef2f7', paddingVertical: 10, flexDirection: 'row-reverse', justifyContent: 'space-between', gap: 10 }} testID={`su-list-${b.id}`}>
                     <Text style={{ textAlign: 'right', color: '#1565c0', fontWeight: '700', flex: 1 }}>{b.filename}</Text>
                     <Text style={{ color: '#475569', fontSize: 12.5 }}>{STATUS[b.status] || b.status}{b.created ? ` · ${b.created} خانة` : ''} · {b.by} · {String(b.created_at || '').slice(0, 10)}</Text>
+                    {['draft', 'rolled_back'].includes(b.status) && (
+                      <TouchableOpacity testID={`su-list-delete-${b.id}`} onPress={(e: any) => {
+                        e?.stopPropagation?.();
+                        if (typeof window !== 'undefined' && !window.confirm(`حذف «${b.filename}» من القائمة؟ لا يتأثر الجدول الأسبوعي.`)) return;
+                        api.delete(`/schedule-upload/batches/${b.id}`).then(loadList).catch(() => {});
+                      }}>
+                        <Text style={{ color: '#b91c1c', fontSize: 12.5, fontWeight: '800' }}>حذف</Text>
+                      </TouchableOpacity>
+                    )}
                   </TouchableOpacity>
                 ))}
               </View>

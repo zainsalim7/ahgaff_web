@@ -34,8 +34,9 @@ const Decision = ({ d, v, id, run }: { d: any; v: any; id: string; run: (p: Prom
           </div>}
         </>}
         {d.type === 'noteacher' && <>
-          <select value={val} onChange={(e) => setVal(e.target.value)} style={sel} data-testid="smart-noteacher-select"><option value="">— اختر المدرس —</option>{d.candidates.map((c: any) => <option key={c.id} value={c.id}>{c.name}</option>)}</select>
-          <button disabled={!val} style={{ ...b('#1565c0'), opacity: val ? 1 : 0.5 }} onClick={() => run(api.post(`/schedule-upload/smart/${id}/rows`, { rows: d.rows, teacher_id: val }))} data-testid="smart-noteacher-confirm">إسناد</button>
+          {d.need_teacher && <select value={val} onChange={(e) => setVal(e.target.value)} style={sel} data-testid="smart-noteacher-select"><option value="">— اختر المدرس —</option>{d.candidates.map((c: any) => <option key={c.id} value={c.id}>{c.name}</option>)}</select>}
+          {d.need_room && <select value={pick} onChange={(e) => setPick(e.target.value)} style={sel} data-testid="smart-noroom-select"><option value="">— اختر القاعة —</option>{d.rooms.map((c: any) => <option key={c.id} value={c.id}>{c.name}</option>)}</select>}
+          <button disabled={(d.need_teacher && !val) || (d.need_room && !pick)} style={{ ...b('#1565c0'), opacity: (d.need_teacher && !val) || (d.need_room && !pick) ? 0.5 : 1 }} onClick={() => run(api.post(`/schedule-upload/smart/${id}/rows`, { rows: d.rows, teacher_id: d.need_teacher ? val : '', room_id: d.need_room ? pick : '' }))} data-testid="smart-noteacher-confirm">إسناد</button>
           <button style={b('#f1f5f9', '#b91c1c')} onClick={() => run(api.post(`/schedule-upload/smart/${id}/rows`, { rows: d.rows, skip: true }))} data-testid="smart-noteacher-skip">اتركها بلا بناء</button>
         </>}
         {d.type === 'sheet' && <>

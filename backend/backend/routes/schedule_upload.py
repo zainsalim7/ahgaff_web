@@ -754,17 +754,17 @@ async def _make_batch(db, current_user: dict, faculty_id: str, sem: str, wb, fil
         used = set()
 
         def _by_time(day, col, st, en):
-            """عمود بلا اسم فترة: الفترة = فترة النظام التي يبدأ فيها وقت الخانة (لا ترتيب العمود)، حتى يطابق رأس الجدول وقت المحاضرة"""
+            """الفترة = فترة النظام الأكثر تقاطعاً مع وقت الخانة (لا ترتيب العمود ولا اسمه)، حتى يطابق رأس الجدول وقت المحاضرة"""
             a, z = _m(st), _m(en)
-            if pmap[col]["ordinal"] or a is None or not tpl:
-                return col_slot[col]
             rng = {k: (_m(v[0]), _m(v[1])) for k, v in tpl.items() if _m(v[0]) is not None and _m(v[1]) is not None}
-            if not rng:
+            if a is None or not rng:
                 return col_slot[col]
-            n = next((k for k in sorted(rng) if rng[k][0] <= a < rng[k][1]), None) or min(rng, key=lambda k: abs(rng[k][0] - a))
-            if (day, n) in used:  # محاضرتان قصيرتان في فترة واحدة: الثانية تأخذ فترة أخرى يتقاطع معها وقتها إن وُجدت
-                n = next((k for k in sorted(rng) if (day, k) not in used and z is not None and rng[k][0] < z and a < rng[k][1]), n)
-            return n
+            z = z if z is not None and z > a else a + 1
+            ov = lambda k: min(z, rng[k][1]) - max(a, rng[k][0])  # noqa: E731
+            best = sorted(rng, key=lambda k: (-ov(k), k))
+            if ov(best[0]) <= 0:
+                return min(rng, key=lambda k: abs(rng[k][0] - a))
+            return next((k for k in best if ov(k) >= 30 and (day, k) not in used), best[0])  # المشغولة بخانة سابقة تُتجاوز إلى التالية تقاطعاً
 
         for (day, col), lines in p["cells"].items():
             grp = next((x for x in lines if _norm(x).startswith("مجموعه")), None)
@@ -1187,6 +1187,9 @@ async def rollback_batch(batch_id: str, current_user: dict = Depends(get_current
 async def discard_batch(batch_id: str, current_user: dict = Depends(get_current_user)):
     db = get_db()
     b = await _batch(db, current_user, batch_id)
+    if b.get("status") == "rolled_back":  # دفعة تراجعتم عنها: لا أثر لها في الجدول، تُزال من القائمة فقط
+        await db.schedule_upload_batches.update_one({"_id": b["_id"]}, {"$set": {"status": "discarded"}})
+        return {"message": "حُذف الملف من القائمة"}
     _draft(b)
     for cid in b.get("created_course_ids") or []:
         if not (await db.weekly_schedule.find_one({"course_id": cid}) or await db.enrollments.find_one({"course_id": cid})):
