@@ -218,7 +218,8 @@ def _view(b: dict, an: dict) -> dict:
                     "candidates": nm["candidates"] if nm["kind"] == "course" else an["options"]["teachers" if nm["kind"] == "teacher" else "rooms"]})
     dec += [{"type": "case", "key": c["key"], "text": c["text"], "count": c["rows"]} for c in an["cases"] if not c["acked"]]
     ask = {i for s in an["shares"] if s["yes"] is None for i in s["rows"]}  # يُسأل عن الاشتراك أولاً بدل عرضه تعارضاً
-    dec += [{"type": "share", **s, "text": f"{s['teacher']} — {s['when']}: " + " و ".join(f"«{m['course']}» ({m['where']})" for m in s["members"]) + " — المدرس والوقت واحد"
+    dec += [{"type": "share", **s, "text": f"{s['teacher']} — {s['when']}: " + " و ".join(f"«{m['course']}» ({m['where']})" for m in s["members"])
+             + (f" مع خانة قائمة في الجدول «{s['existing']['course']}» ({s['existing']['where']})" if s.get("existing") else "") + " — المدرس والوقت واحد"
              + (" والقاعة واحدة" if s["same_room"] else "") + (" واسم المقرر واحد" if s["same_name"] else "") + ". هل هي محاضرة مشتركة؟"} for s in an["shares"] if s["yes"] is None]
     dec += [{"type": "conflict", "i": c["i"], "text": f"{c['label']} — {c['course']}: " + "؛ ".join(c["messages"]), "rooms": c["rooms"], "cells": c["cells"]} for c in an["conflicts"] if c["i"] not in ask]
     cf = {c["i"] for c in an["conflicts"]}

@@ -44,10 +44,12 @@ const Decision = ({ d, v, id, run }: { d: any; v: any; id: string; run: (p: Prom
           <button disabled={!dep || !+lvl} style={{ ...b('#1565c0'), opacity: dep && +lvl ? 1 : 0.5 }} onClick={() => run(api.put(`/schedule-upload/batches/${id}/sheets/${d.index}`, { department_id: dep, level: +lvl }))} data-testid="smart-sheet-save">حفظ</button>
         </>}
         {d.type === 'share' && <>
-          <span style={{ fontSize: 12.5, color: '#475569' }}>المقرر المشترك (الأساس):</span>
-          <select value={pick || String(d.primary)} onChange={(e) => setPick(e.target.value)} style={sel} data-testid="smart-share-primary">
-            {d.members.map((m: any) => <option key={m.i} value={m.i}>{m.course} — {m.where}</option>)}
-          </select>
+          {d.existing ? <span style={{ fontSize: 12.5, color: '#475569' }} data-testid="smart-share-existing">المقرر المشترك: «{d.existing.course}» القائم في الجدول</span> : <>
+            <span style={{ fontSize: 12.5, color: '#475569' }}>المقرر المشترك (الأساس):</span>
+            <select value={pick || String(d.primary)} onChange={(e) => setPick(e.target.value)} style={sel} data-testid="smart-share-primary">
+              {d.members.map((m: any) => <option key={m.i} value={m.i}>{m.course} — {m.where}</option>)}
+            </select>
+          </>}
           <button style={b('#00695c')} onClick={() => run(api.post(`/schedule-upload/smart/${id}/share`, { key: d.key, yes: true, primary: +(pick || d.primary) }))} data-testid="smart-share-yes">نعم، محاضرة مشتركة</button>
           <button style={b('#f1f5f9', '#b91c1c')} onClick={() => run(api.post(`/schedule-upload/smart/${id}/share`, { key: d.key, yes: false }))} data-testid="smart-share-no">لا، تعارض</button>
         </>}
@@ -132,7 +134,7 @@ export const SmartBuild = ({ fac, dep, pdfKey, onDetails, resume }: { fac: strin
               <div style={{ fontWeight: 800, color: '#00695c', fontSize: 13 }}>محاضرات ستُبنى مشتركة ({v.shared.length}) — خانة واحدة ومقرر واحد وكشف حضور واحد للشعب</div>
               {v.shared.map((s: any) => (
                 <div key={s.key} style={{ fontSize: 12.5, color: '#1a2540', marginTop: 5, display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }} data-testid="smart-shared-item">
-                  • {s.teacher} — {s.when}: {s.members.map((m: any) => `${m.where}${m.i === s.primary ? ` (الأساس: ${m.course})` : ''}`).join(' + ')}
+                  • {s.teacher} — {s.when}: {s.members.map((m: any) => `${m.where}${m.i === s.primary ? ` (الأساس: ${m.course})` : ''}`).join(' + ')}{s.existing ? ` ← تنضم إلى «${s.existing.course}» (${s.existing.where}) القائمة` : ''}
                   {v.status === 'draft' && <span style={{ color: '#b91c1c', fontWeight: 700, cursor: 'pointer' }} onClick={() => run(api.post(`/schedule-upload/smart/${id}/share`, { key: s.key }))} data-testid="smart-shared-undo">تراجع</span>}
                 </div>
               ))}

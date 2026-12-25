@@ -266,7 +266,7 @@ async def _analyze(db, b: dict) -> dict:
             a0, a1 = _m(t[0]), _m(t[1])
         occ.setdefault(s.get("day"), []).append({"src": "db", "id": str(s["_id"]), "t": s.get("teacher_id"), "r": s.get("room_id"), "c": s.get("course_id"),
                                                  "sec": (s.get("department_id"), int(s.get("level") or 0), _norm(s.get("section") or "")),
-                                                 "g": s.get("group") or "", "n": s.get("slot_number"), "a": a0, "z": a1})
+                                                 "g": s.get("group") or "", "n": s.get("slot_number"), "a": a0, "z": a1, "mg": s.get("merge_group_id") or ""})
 
     sheets = b.get("sheets") or []
     out_rows, eff = [], {}
@@ -335,11 +335,53 @@ async def _analyze(db, b: dict) -> dict:
     raw_of = {r["i"]: r for r in b.get("rows") or []}
     decided = {x["key"]: x for x in b.get("shares") or []}
     grp, shares = {}, []
+    cmap = {str(c["_id"]): c for c in courses}
+    _sec = lambda m: (m["dep"], int(m["level"] or 0), _norm(m["section"]))  # noqa: E731
+    def _follow(m, c, cname, r):
+        """شعبة تابعة في محاضرة مشتركة: مقررها مقرر الأساس، فلا قرار اسم ولا توليد لمقررها"""
+        nk = ("course", raw_of[m["i"]]["course_raw"], f"{m['dep']}:{m['level']}")
+        if not m["c"] and nk in names:
+            names[nk]["count"] -= 1
+            if names[nk]["count"] <= 0:
+                del names[nk]
+        m["issues"] = [x for x in m["issues"] if "المقرر" not in x and "مقرر جديد" not in x and "قاعة" not in x]
+        m.pop("cc", None)
+        m.pop("new", None)
+        m.update({"c": c, "cname": cname, "r": r})
+
     for e in live:
-        if e["t"] and not e["g"] and e["n"] in tpl:
+        # خانة مكتوبة أصلاً: نفسها، أو شعبتها عضو في محاضرة مشتركة قائمة بالمدرس والقاعة نفسيهما
+        hit = next((o for o in occ.get(e["day"], []) if o["sec"] == _sec(e) and o["n"] == e["n"] and e["t"] and o["t"] == e["t"] and o["r"] == e["r"]
+                    and (o["g"] or "") == e["g"] and (o["c"] == e["c"] or o["mg"])), None)
+        if hit:
+            e["exists"] = hit["id"]
+            if hit["c"] != e["c"]:
+                _follow(e, hit["c"], (cmap.get(hit["c"]) or {}).get("name", ""), hit["r"])
+        elif e["t"] and not e["g"] and e["n"] in tpl:
             grp.setdefault(f"{e['t']}|{e['day']}|{e['n']}", []).append(e)
     for key, mem in grp.items():
-        secs = {(m["dep"], int(m["level"] or 0), _norm(m["section"])) for m in mem}
+        secs = {_sec(m) for m in mem}
+        old = [o for o in occ.get(mem[0]["day"], []) if o["t"] == mem[0]["t"] and o["n"] == mem[0]["n"] and not o["g"]]
+        if old:  # 🔗 الانضمام إلى خانة قائمة في الجدول: هي الأساس دائماً
+            oc = cmap.get(old[0]["c"]) or {}
+            if len(secs) != len(mem) or secs & {o["sec"] for o in old} or len({o["c"] for o in old}) > 1:
+                continue
+            j_room = all(m["r"] and m["r"] == old[0]["r"] for m in mem)
+            j_name = all(_ckey(raw_of[m["i"]]["course_raw"]) == _ckey(oc.get("name")) for m in mem)
+            if not (j_room or j_name):
+                continue
+            d = decided.get(key) or {}
+            shares.append({"key": key, "yes": d.get("yes"), "primary": None, "same_room": j_room, "same_name": j_name, "teacher": teachers.get(mem[0]["t"], ""),
+                           "when": f"{mem[0]['day']} الفترة {mem[0]['n']}", "rows": [m["i"] for m in mem],
+                           "existing": {"course": oc.get("name", ""), "where": " + ".join(f"{deps.get(o['sec'][0], '')} م{o['sec'][1]}{' شعبة ' + o['sec'][2] if o['sec'][2] else ''}" for o in old)},
+                           "members": [{"i": m["i"], "course": raw_of[m["i"]]["course_raw"], "where": f"{deps.get(m['dep'], '')} م{m['level']}{' شعبة ' + m['section'] if m['section'] else ''}"} for m in mem]})
+            if d.get("yes") is not True:
+                continue
+            for m in mem:
+                _follow(m, old[0]["c"], oc.get("name", ""), old[0]["r"])
+                m.update({"sg": key, "join": old[0]["id"], "join_ids": {o["id"] for o in old}})
+                m["notes"].append("محاضرة مشتركة — تنضم هذه الشعبة إلى الخانة القائمة في الجدول على مقررها")
+            continue
         if len(mem) < 2 or len(secs) != len(mem) or len({(m["a"], m["z"]) for m in mem}) > 1:
             continue
         same_room = len({m["r"] or _norm(raw_of[m["i"]].get("room_raw") or "") for m in mem}) == 1 and bool(mem[0]["r"] or raw_of[mem[0]["i"]].get("room_raw"))
@@ -359,17 +401,8 @@ async def _analyze(db, b: dict) -> dict:
             if m is prim:
                 m["notes"].append("محاضرة مشتركة — هذه الخانة هي الأساس ومقررها هو المقرر المشترك")
                 continue
-            rw = raw_of[m["i"]]
-            if not m["c"]:  # اسم مقرر التابع لا يحتاج قراراً: المقرر هو مقرر الأساس
-                nk = ("course", rw["course_raw"], f"{m['dep']}:{m['level']}")
-                if nk in names:
-                    names[nk]["count"] -= 1
-                    if names[nk]["count"] <= 0:
-                        del names[nk]
-            m["issues"] = [x for x in m["issues"] if "المقرر" not in x and "مقرر جديد" not in x and "قاعة" not in x]
-            m.pop("cc", None)
-            m.pop("new", None)
-            m.update({"share_of": prim["i"], "c": prim["c"], "cname": prim.get("cname") or raw_of[prim["i"]]["course_raw"], "r": prim["r"]})
+            _follow(m, prim["c"], prim.get("cname") or raw_of[prim["i"]]["course_raw"], prim["r"])
+            m["share_of"] = prim["i"]
             m["notes"].append("محاضرة مشتركة — تُكتب مع الخانة الأساسية على مقررها")
             prim["merge"].append((m["dep"], int(m["level"]), m["section"]))
     file_occ = {}
@@ -380,7 +413,6 @@ async def _analyze(db, b: dict) -> dict:
     for e in live:
         if e["c"] and e["t"] and not e["g"]:
             cteach.setdefault(e["c"], set()).add(e["t"])
-    cmap = {str(c["_id"]): c for c in courses}
     tday = {}
     for d, lst in list(occ.items()) + list(file_occ.items()):
         for o in lst:
@@ -400,6 +432,8 @@ async def _analyze(db, b: dict) -> dict:
             if (o["src"] == "file" and o["id"] == e["i"]) or not _hit(me, o):
                 continue
             if o["src"] == "file" and e.get("sg") and eff[o["id"]].get("sg") == e["sg"]:
+                continue
+            if e.get("join") and (o["id"] if o["src"] == "db" else eff[o["id"]].get("exists")) in e["join_ids"]:
                 continue
             same_cell = o["sec"] == sec and o["n"] == e["n"]
             if o["src"] == "db" and same_cell and o["c"] == e["c"] and o["t"] == e["t"] and o["r"] == e["r"] and (o["g"] or "") == e["g"]:
@@ -817,12 +851,49 @@ async def create_new_courses(batch_id: str, current_user: dict) -> int:
 
 
 # ───────────────────────── الاعتماد والتراجع ─────────────────────────
+async def _join_existing(db, e: dict, user: dict) -> str:
+    """ضم شعبة من الملف إلى خانة قائمة كمحاضرة مشتركة — الخانة القائمة لا تتغير سوى حملها معرّف المجموعة"""
+    import uuid
+    s = await db.weekly_schedule.find_one({"_id": ObjectId(e["join"])})
+    if not s:
+        raise HTTPException(status_code=404, detail="الخانة القائمة لم تعد موجودة")
+    gid = s.get("merge_group_id") or uuid.uuid4().hex
+    mk = lambda d: f"{gid}:{d.get('department_id', '')}:{d.get('level')}:{d.get('section', '') or ''}"  # noqa: E731
+    doc = {**{k: v for k, v in s.items() if k != "_id"}, "department_id": e["dep"], "level": int(e["level"]), "section": e["section"], "merge_group_id": gid,
+           "created_at": datetime.now(timezone.utc), "created_by": user.get("id"), "joined_slot_id": str(s["_id"]), "joined_fresh_group": not s.get("merge_group_id")}
+    doc["merge_key"] = mk(doc)
+    if not s.get("merge_group_id"):
+        await db.weekly_schedule.update_one({"_id": s["_id"]}, {"$set": {"merge_group_id": gid, "merge_key": mk(s)}})
+    try:
+        r = await db.weekly_schedule.insert_one(doc)
+    except Exception:
+        if not s.get("merge_group_id"):
+            await db.weekly_schedule.update_one({"_id": s["_id"]}, {"$unset": {"merge_group_id": "", "merge_key": ""}})
+        raise
+    await W._sync_course_shared_links(db, s.get("course_id"))
+    return str(r.inserted_id)
+
+
+async def _unjoin(db, sid: str) -> int:
+    """التراجع عن الضم: تُحذف خانة الشعبة المضمومة وحدها، والخانة القائمة تبقى (وتعود منفردة إن لم يبق معها غيرها)"""
+    s = await db.weekly_schedule.find_one({"_id": ObjectId(sid)})
+    if not s:
+        return 0
+    await db.weekly_schedule.delete_one({"_id": s["_id"]})
+    rest = await db.weekly_schedule.find({"merge_group_id": s.get("merge_group_id")}).to_list(50)
+    if len(rest) == 1 and s.get("joined_fresh_group"):
+        await db.weekly_schedule.update_one({"_id": rest[0]["_id"]}, {"$unset": {"merge_group_id": "", "merge_key": ""}})
+    await W._sync_course_shared_links(db, s.get("course_id"))
+    return 1
+
+
 async def _run_commit(db, b: dict, todo: list, user: dict):
     srv, res, ok, ids = _server(), [], 0, []
     done_course = set()
-    subs = [e for e in todo if e.get("share_of") is not None]
-    todo = [e for e in todo if e.get("share_of") is None]
-    live_subs = {(e["share_of"], e["dep"], int(e["level"]), e["section"]) for e in subs}
+    subs = [e for e in todo if e.get("share_of") is not None or e.get("join")]
+    todo = [e for e in todo if e.get("share_of") is None and not e.get("join")]
+    joined = []
+    live_subs = {(e.get("share_of"), e["dep"], int(e["level"]), e["section"]) for e in subs}
     for k, e in enumerate(todo):
         err, sid = "", None
         try:
@@ -855,6 +926,15 @@ async def _run_commit(db, b: dict, todo: list, user: dict):
             await db.schedule_upload_batches.update_one({"_id": b["_id"]}, {"$set": {"progress": {"done": k + 1, "total": len(todo), "ok": ok, "stage": "إضافة الخانات"}}})
     by_i = {r["i"]: r for r in res}
     for e in subs:  # خانات الشعب المشاركة كُتبت مع أساسها
+        if e.get("join"):
+            try:
+                joined.append(await _join_existing(db, e, user))
+                p = {"ok": True}
+            except Exception as x:  # noqa: BLE001
+                p = {"ok": False, "error": f"تعذّر ضم الشعبة إلى المحاضرة القائمة: {getattr(x, 'detail', x)}"}
+            res.append({"i": e["i"], "ok": p["ok"], "slot_id": None, "error": p.get("error", "")})
+            ok += 1 if p["ok"] else 0
+            continue
         p = by_i.get(e["share_of"]) or {"ok": False, "error": "الخانة الأساسية للمحاضرة المشتركة لم تُكتب"}
         res.append({"i": e["i"], "ok": p["ok"], "slot_id": None, "error": "" if p["ok"] else p.get("error") or "تعذّرت كتابة الخانة الأساسية"})
         ok += 1 if p["ok"] else 0
@@ -868,7 +948,7 @@ async def _run_commit(db, b: dict, todo: list, user: dict):
         except Exception as x:  # noqa: BLE001
             by_i[e["i"]]["error"] = f"أُضيفت بوقت الفترة — تعذّر تثبيت وقت الملف: {x}"
     await db.schedule_upload_batches.update_one({"_id": b["_id"]}, {"$set": {
-        "status": "committed", "created_slot_ids": ids, "results": {"created": ok, "failed": [r for r in res if not r["ok"]], "notes": [r for r in res if r["ok"] and r["error"]]},
+        "status": "committed", "created_slot_ids": ids, "joined_slot_ids": joined, "results": {"created": ok, "failed": [r for r in res if not r["ok"]], "notes": [r for r in res if r["ok"] and r["error"]]},
         "progress": {"done": len(todo), "total": len(todo), "ok": ok, "stage": "اكتمل"}, "committed_at": datetime.now(timezone.utc).isoformat()}})
     await log_activity(user, "schedule_upload_commit", "weekly_schedule", str(b["_id"]), b.get("filename", ""),
                        {"summary": f"اعتماد رفع البرنامج الأسبوعي «{b.get('filename', '')}»: {ok} خانة من {len(todo)}"})
@@ -904,6 +984,8 @@ async def commit_batch(batch_id: str, current_user: dict = Depends(get_current_u
 
 async def _run_rollback(db, b: dict, user: dict):
     ids, n = b.get("created_slot_ids") or [], 0
+    for sid in b.get("joined_slot_ids") or []:
+        n += await _unjoin(db, sid)
     for k, sid in enumerate(ids):
         try:
             if await db.weekly_schedule.find_one({"_id": ObjectId(sid)}):
