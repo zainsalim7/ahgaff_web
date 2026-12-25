@@ -15,6 +15,7 @@ router = APIRouter()
 LEVELS = {1: "الأول", 2: "الثاني", 3: "الثالث", 4: "الرابع", 5: "الخامس", 6: "السادس", 7: "السابع", 8: "الثامن"}
 HERE = os.path.dirname(os.path.abspath(__file__))
 PER_PAGE = 4
+TINTS = ["E3F2FD", "E8F5E9", "FFF3E0", "F3E5F5"]  # لون خفيف مميِّز لرأس كل شعبة
 
 
 def _hm(t: str) -> str:
@@ -57,8 +58,7 @@ async def _data(db, faculty_id: str, department_id: str, groups: str) -> dict:
     secs = []
     for lv, sec in want:
         mine = [s for s in slots if (int(s.get("level") or 0), s.get("section") or "") == (lv, sec)]
-        rooms = {s.get("room_id") for s in mine if s.get("room_id")}
-        one = rn.get(next(iter(rooms)), "") if len(rooms) == 1 else ""  # قاعة موحدة للشعبة فقط تُكتب في الرأس
+        one = ""  # القاعة تُكرَّر داخل كل خانة ولا تُكتب في رأس الشعبة
         cells = {}
         for s in sorted(mine, key=lambda x: str(x.get("group") or "")):
             a, z = s.get("actual_start_time") or tpl.get(s.get("slot_number"), ("", ""))[0], s.get("actual_end_time") or tpl.get(s.get("slot_number"), ("", ""))[1]
@@ -160,7 +160,7 @@ async def combined_excel(faculty_id: str, department_id: str, groups: str = "", 
                 x.font = Font(bold=True, size=11, color="FFFFFF" if kind in ("dayh", "room") else "94A3B8" if kind == "empty" else "0D47A1")
             x.alignment = mid
             if kind in fill:
-                x.fill = PatternFill("solid", fgColor=fill[kind])
+                x.fill = PatternFill("solid", fgColor=TINTS[((c - 1) // P) % len(TINTS)] if kind == "sec" else fill[kind])
         for r in range(top + 1, top + 1 + nr):
             for c in range(1, nc + 1):
                 edge_l = c == nc or (c - 1) % P == 0 and c > 1
@@ -168,7 +168,7 @@ async def combined_excel(faculty_id: str, department_id: str, groups: str = "", 
                 ws.cell(row=r, column=c).border = Border(left=thick if edge_l else thin, right=thick if edge_r else thin, top=thick if r == top + 1 else thin, bottom=thick if r == top + nr else thin)
         hr = nr - len(d["days"]) * 2
         for r in range(nr):
-            ws.row_dimensions[top + 1 + r].height = 22 if r < hr else 15 if (r - hr) % 2 == 0 else 46
+            ws.row_dimensions[top + 1 + r].height = 22 if r < hr else 15 if (r - hr) % 2 == 0 else 60
         ws.column_dimensions["A"].width = 11
         for c in range(2, nc + 1):
             ws.column_dimensions[get_column_letter(c)].width = max(13, 150 // max(nc - 1, 1))
@@ -222,10 +222,27 @@ async def combined_pdf(faculty_id: str, department_id: str, groups: str = "", cu
         fs = 10 if nc <= 13 else 9 if nc <= 17 else 7.5
         colw = (width - 1.7 * cm) / (nc - 1)
         head = Table([[Paragraph(ar(f"قسم {d['department']}"), st(13)),
-                       [Image(logo, 1.5 * cm, 1.5 * cm) if os.path.exists(logo) else Spacer(1, 1), Paragraph(ar("جدول المحاضرات الأسبوعي"), st(15, color=blue, lead=20)), Paragraph(ar(d["semester"]), st(9.5, "Taj", colors.HexColor("#475569")))],
+                       [Image(logo, 1.7 * cm, 1.7 * cm) if os.path.exists(logo) else Spacer(1, 1), Paragraph(ar("جدول المحاضرات الأسبوعي"), st(15, color=blue, lead=20)), Paragraph(ar(d["semester"]), st(9.5, "Taj", colors.HexColor("#475569")))],
                        Paragraph(ar("جامعة الأحقاف") + "<br/>" + ar(d["faculty"]), st(13, lead=18))]], colWidths=[width * 0.3, width * 0.4, width * 0.3])
         head.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("LINEBELOW", (0, 0), (-1, 0), 2, blue), ("BOTTOMPADDING", (0, 0), (-1, 0), 6)]))
         story += [head, Spacer(1, 0.25 * cm)]
+        P = len(d["cols"])
+        hr = nr - len(d["days"]) * 2
+        head_h = 0.8 * cm
+        per = (15.2 * cm - hr * head_h) / max(len(d["days"]), 1)
+        cell_h = max(per - 0.42 * cm, 0.9 * cm)
+
+        def fit(val, maxw):
+            """أكبر حجم خط تدخل به كل الأسطر في الخانة عرضاً وارتفاعاً — لا قصّ ولا تداخل"""
+            parts = [(i, " / ".join(v for v in col if v)) for i, col in enumerate(zip(*val)) if any(col)]
+            size = fs
+            while True:
+                lines = [(i, ln) for i, t in parts for ln in wrap(t, "TajB" if i == 0 else "Taj", size if i == 0 else size - 1, maxw)]
+                wide = max((pdfmetrics.stringWidth(ln, "TajB" if i == 0 else "Taj", size if i == 0 else size - 1) for i, ln in lines), default=0)
+                if size <= 4.5 or (len(lines) * (size + 4) <= cell_h - 5 and wide <= maxw):
+                    return size, lines
+                size -= 0.5
+
         grid = [["" for _ in range(nc)] for _ in range(nr)]
         sty = [("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#94A3B8")), ("BOX", (0, 0), (-1, -1), 1.8, navy), ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
                ("LEFTPADDING", (0, 0), (-1, -1), 1.5), ("RIGHTPADDING", (0, 0), (-1, -1), 1.5), ("TOPPADDING", (0, 0), (-1, -1), 1.5), ("BOTTOMPADDING", (0, 0), (-1, -1), 2.5)]
@@ -237,23 +254,19 @@ async def combined_pdf(faculty_id: str, department_id: str, groups: str = "", cu
                 grid[r][x0] = Paragraph(f"{_hm(val[1])}  -  {_hm(val[0])}", st(fs - 0.5, "TajB" if kind == "odd" else "Taj", colors.HexColor("#E65100") if kind == "odd" else navy))
                 sty.append(("BACKGROUND", (x0, r), (x1, r), colors.HexColor("#FFF3E0" if kind == "odd" else "#EEF2F7")))
             elif kind == "cell":
-                html = "<br/>".join(f'<font name="{"TajB" if i == 0 else "Taj"}" color="{"#111827" if i == 0 else "#475569"}" size="{fs if i == 0 else fs - 1}">{escape(ln)}</font>'
-                                    for i, col in enumerate(zip(*val)) if any(col) for ln in wrap(" / ".join(v for v in col if v), "TajB" if i == 0 else "Taj", fs if i == 0 else fs - 1, colw * cs - 3))
-                grid[r][x0] = Paragraph(html, st(fs, lead=fs + 2.5))
+                size, lines = fit(val, colw * cs - 4)
+                html = "<br/>".join(f'<font name="{"TajB" if i == 0 else "Taj"}" color="{("#111827", "#475569", "#00695C")[min(i, 2)]}" size="{size if i == 0 else size - 1}">{escape(ln)}</font>' for i, ln in lines)
+                grid[r][x0] = Paragraph(html, st(size, lead=size + 4))
             elif kind == "empty":
                 grid[r][x0] = Paragraph("—", st(fs, "Taj", colors.HexColor("#94A3B8")))
             else:
                 dark = kind in ("dayh", "room")
                 grid[r][x0] = Paragraph(ar(val), st(fs + 2, color=colors.white if dark else colors.HexColor("#0D47A1")))
-                sty.append(("BACKGROUND", (x0, r), (x1, r + rs - 1), blue if dark else light))
-        P = len(d["cols"])
+                sty.append(("BACKGROUND", (x0, r), (x1, r + rs - 1), blue if dark else colors.HexColor("#" + TINTS[((c - 1) // P) % len(TINTS)]) if kind == "sec" else light))
         for k in range(len(page)):  # فاصل سميك بين الشعب وبعد عمود اليوم
             sty.append(("LINEAFTER", (nc - 2 - k * P, 0), (nc - 2 - k * P, -1), 1.8, navy))
-        hr = nr - len(d["days"]) * 2
-        body_h = 15.4 * cm - hr * 0.62 * cm
-        per = body_h / max(len(d["days"]), 1)
         dayw = 1.7 * cm
-        t = Table(grid, colWidths=[(width - dayw) / (nc - 1)] * (nc - 1) + [dayw], rowHeights=[0.62 * cm] * hr + [0.42 * cm, max(per - 0.42 * cm, 0.9 * cm)] * len(d["days"]))
+        t = Table(grid, colWidths=[(width - dayw) / (nc - 1)] * (nc - 1) + [dayw], rowHeights=[head_h] * hr + [0.42 * cm, cell_h] * len(d["days"]))
         t.setStyle(TableStyle(sty))
         story += [t, Spacer(1, 0.15 * cm), Paragraph(ar(f"تاريخ التصدير: {export_stamp()}") + "    |    " + ar("الوقت البرتقالي: محاضرة يخالف وقتها وقت الفترة المعتاد"), st(7.5, "Taj", colors.HexColor("#64748B")))]
         if pi < len(d["pages"]) - 1:
