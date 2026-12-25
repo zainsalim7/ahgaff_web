@@ -19,6 +19,7 @@ import { Picker } from '@react-native-picker/picker';
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter, Stack } from 'expo-router';
 import api, { courseGroupsAPI, coursesAPI, lecturesAPI, settingsAPI } from '../src/services/api';
+import { ShareCandidates } from '../src/components/schedule/ShareCandidates';
 import { LoadingScreen } from '../src/components/LoadingScreen';
 import AddLectureModal, { LectureFormData } from '../src/components/AddLectureModal';
 import RoomPicker from '../src/components/RoomPicker';
@@ -1855,6 +1856,10 @@ export default function CourseLecturesScreen() {
                       ))}
                     </View>
                   )}
+                  <ShareCandidates items={genPreview.share_candidates} onMerged={(pid) => {
+                    setGenPreview(null);
+                    if (pid !== courseId) { setShowGenerateModal(false); router.replace({ pathname: '/course-lectures', params: { courseId: pid } } as any); } else fetchData();
+                  }} />
                   {genPreview.has_moved_away && !forceMovedAway && (
                     <TouchableOpacity
                       style={styles.genForceMovedBtn}

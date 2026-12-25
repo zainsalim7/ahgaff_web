@@ -4997,8 +4997,15 @@ async def generate_lectures_from_schedule(
     already = len(candidates) - len(to_create)
 
     if data.dry_run:
+        try:  # 🔗 خانات متطابقة غير مدموجة (اشتراك محتمل) — قراءة فقط
+            from . import share_detect
+            share = await share_detect.for_slots(db, slots)
+        except Exception as e:  # noqa: BLE001
+            logging.warning(f"[share_candidates] {e}")
+            share = []
         return {
             "dry_run": True,
+            "share_candidates": share,
             "to_create": len(to_create),
             "already_exist": already,
             "skipped_no_time": skipped_no_time,

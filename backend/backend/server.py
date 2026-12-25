@@ -10018,6 +10018,17 @@ async def _weekly_occupancy_conflicts(course: dict, data: "GenerateSemesterReque
     return {"conflicts": conflicts}
 
 
+async def _share_candidates_for_course(course: dict, data: "GenerateSemesterRequest") -> list:
+    """🔗 تنبيه المعاينة: تشابه مع مقرر آخر للمدرس نفسه (اشتراك محتمل) — قراءة فقط، وأي خطأ فيه لا يعطّل المعاينة"""
+    try:
+        from routes import share_detect
+        sched = [(_EN_TO_AR_DAY.get(d.day.lower(), ""), s.start_time, s.end_time) for d in data.schedule for s in d.slots]
+        return await share_detect.for_course(db, course, sched, data.room or "", data.start_date, data.end_date)
+    except Exception as e:  # noqa: BLE001
+        logging.warning(f"[share_candidates] {e}")
+        return []
+
+
 @api_router.post("/lectures/generate-semester")
 async def generate_semester_lectures_advanced(
     data: GenerateSemesterRequest,
@@ -10191,6 +10202,7 @@ async def generate_semester_lectures_advanced(
             "holidays_count": len(holiday_dates_skipped),
             "skip_details": skip_details,
             "has_moved_away": any(d["reason_code"] == "moved_away" for d in skip_details),
+            "share_candidates": await _share_candidates_for_course(course, data) if not gen_group else [],
         }
 
     # إرسال تنبيه عند إنشاء محاضرات الفصل

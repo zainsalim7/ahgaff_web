@@ -7,6 +7,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { Picker } from '@react-native-picker/picker';
 import { scheduleAPI, departmentsAPI, teachersAPI, coursesAPI } from '../src/services/api';
 import api, { courseGroupsAPI, setScheduleSemester } from '../src/services/api';
+import { ShareCandidates } from '../src/components/schedule/ShareCandidates';
 import { MasterScheduleView } from '../src/components/MasterScheduleView';
 import { useAuth } from '../src/contexts/AuthContext';
 import { getMyScope } from '../src/utils/scopeDefaults';
@@ -2013,6 +2014,7 @@ function WeeklyScheduleInner({ readOnly }: { readOnly: boolean }) {
                   {genLecPreview.holidays_count > 0 ? <><br />🏖️ عطلات مستثناة: <strong>{genLecPreview.holidays_count}</strong> يوم{(genLecPreview.calendar_holidays || []).length > 0 ? ` (منها ${genLecPreview.calendar_holidays.length} من تقويم الإجازات الرسمية)` : ''}</> : null}
                   {genLecPreview.past_days_skipped > 0 ? <><br />⛔ أيام ماضية مستثناة: <strong>{genLecPreview.past_days_skipped}</strong> يوم (لا تُولَّد محاضرات ماضية إلا بتفعيل الخيار أدناه)</> : null}
                 </div>
+                <ShareCandidates items={genLecPreview.share_candidates} onMerged={() => { loadSchedule(); runGenLectures(true); }} />
                 <label style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 8, fontSize: 12, color: '#b71c1c', fontWeight: 700, cursor: 'pointer' }} data-testid="gen-lec-allow-past">
                   <input type="checkbox" checked={genLecAllowPast} onChange={(e) => { setGenLecAllowPast(e.target.checked); setGenLecPreview(null); }} />
                   تضمين التواريخ الماضية (تحذير: ستُنشأ محاضرات فائتة تتحول إلى «غياب أستاذ» تلقائياً)
