@@ -593,3 +593,23 @@ def test_smart_same_period_disjoint_times(ctx):
     assert c and f"{hm(a)}–{hm(a + 40)}" in c[0]["text"], v3["decisions"]
     requests.post(f"{API}/schedule-upload/batches/{b1}/rollback", headers=ctx["h"])
     _wait(ctx, b1, "rolled_back")
+
+
+def test_regenerate_after_discard(ctx):
+    """مقرر وُلّد من الخطة ثم حُذف بحذف مسودته: رفع الملف من جديد يولّده مرة أخرى ويبني الجدول (كان يبقى «غير مولَّد» إلى الأبد)"""
+    db.weekly_schedule.delete_many({"department_id": ctx["dep"]})
+    db.courses.delete_many({"department_id": ctx["dep"], "name": f"أصول {TAG}"})
+    cell = {("الأحد", 1): [f"أصول {TAG}", f"أ/ عمر محمد {TAG}", f"قاعة {TAG} 902"]}
+    b1, S1 = _smart(ctx, [("م1 أ", "أ", cell)], "regen1")
+    assert requests.post(f"{API}/schedule-upload/batches/{b1}/generate-offerings", headers=ctx["h"]).json()["created"] == 1
+    assert requests.delete(f"{API}/schedule-upload/batches/{b1}", headers=ctx["h"]).status_code == 200
+    assert db.courses.find_one({"department_id": ctx["dep"], "name": f"أصول {TAG}"})["is_deleted"] is True
+    b2, S2 = _smart(ctx, [("م1 أ", "أ", cell)], "regen2")
+    v = _view(ctx, b2, S2)
+    assert v["counts"]["to_generate"] == 1 and v["counts"]["pending"] == 0, v["counts"]
+    r = requests.post(f"{S2}/build", headers=ctx["h"], json={})
+    assert r.status_code == 200 and r.json()["generated"] == 1, r.text
+    assert not _wait(ctx, b2, "committed")["results"]["failed"]
+    assert db.weekly_schedule.count_documents({"department_id": ctx["dep"]}) == 1
+    requests.post(f"{API}/schedule-upload/batches/{b2}/rollback", headers=ctx["h"])
+    _wait(ctx, b2, "rolled_back")

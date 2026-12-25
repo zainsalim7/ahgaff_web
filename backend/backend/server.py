@@ -634,7 +634,7 @@ async def root_health_check():
 @app.get("/api/health")
 async def api_health_check_direct():
     """Direct API health check endpoint"""
-    return {"status": "ok", "message": "Server is running", "build": "2027.01.07-5"}
+    return {"status": "ok", "message": "Server is running", "build": "2027.01.07-6"}
 
 @app.get("/")
 async def root():
@@ -20966,7 +20966,7 @@ async def _ensure_weekly_schedule_unique_indexes(db, dedupe: bool = False):
             pipe = [
                 {"$match": {"teacher_id": {"$exists": True, "$nin": [None, ""]}, "merge_group_id": {"$in": [None, ""]}}},
                 {"$group": {
-                    "_id": {"t": "$teacher_id", "d": "$day", "s": "$slot_number"},
+                    "_id": {"t": "$teacher_id", "d": "$day", "s": "$slot_number", "a": "$actual_start_time"},
                     "docs": {"$push": {"id": "$_id", "created_at": "$created_at"}},
                     "count": {"$sum": 1},
                 }},
@@ -20989,7 +20989,7 @@ async def _ensure_weekly_schedule_unique_indexes(db, dedupe: bool = False):
             pipe = [
                 {"$match": {"room_id": {"$exists": True, "$nin": [None, ""]}, "merge_group_id": {"$in": [None, ""]}}},
                 {"$group": {
-                    "_id": {"r": "$room_id", "d": "$day", "s": "$slot_number"},
+                    "_id": {"r": "$room_id", "d": "$day", "s": "$slot_number", "a": "$actual_start_time"},
                     "docs": {"$push": {"id": "$_id", "created_at": "$created_at"}},
                     "count": {"$sum": 1},
                 }},
@@ -21015,7 +21015,7 @@ async def _ensure_weekly_schedule_unique_indexes(db, dedupe: bool = False):
                         "sec": {"$ifNull": ["$section", ""]},
                         "g": {"$ifNull": ["$group", ""]},
                         "c": {"$cond": [{"$in": [{"$ifNull": ["$group", ""]}, ["", None]]}, "", "$course_id"]},
-                        "d": "$day", "s": "$slot_number",
+                        "d": "$day", "s": "$slot_number", "a": "$actual_start_time",
                     },
                     "docs": {"$push": {"id": "$_id", "created_at": "$created_at"}},
                     "count": {"$sum": 1},

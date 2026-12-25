@@ -977,8 +977,8 @@ async def generate_missing(batch_id: str, current_user: dict = Depends(get_curre
         cc = await db.curriculum_courses.find_one({"_id": ObjectId(m["cc_id"])})
         if not cc or cc.get("department_id") not in b["_deps"]:
             continue
-        if await db.courses.find_one({"semester_id": b["semester_id"], "curriculum_course_id": m["cc_id"], "section": m["section"]}):
-            continue
+        if await db.courses.find_one({"semester_id": b["semester_id"], "curriculum_course_id": m["cc_id"], "section": m["section"], "is_deleted": {"$ne": True}, "is_active": {"$ne": False}}):
+            continue  # المحذوف بتراجع/حذف مسودة سابقة لا يمنع التوليد من جديد
         r = await db.courses.insert_one({
             "curriculum_course_id": m["cc_id"], "semester_id": b["semester_id"], "code": cc.get("code"), "name": cc.get("name"), "credit_hours": cc.get("credit_hours", 3),
             "weekly_hours": cc.get("weekly_hours"), "department_id": cc.get("department_id"), "faculty_id": cc.get("faculty_id"), "level": cc.get("level"), "term": cc.get("term"),
