@@ -172,29 +172,16 @@ async def _resolve(db, user: dict, batch_id: str, default_dep: str = "") -> dict
         items.append({"n": len(items), "kind": nm["kind"], "name": nm["raw"], "candidates": [{"id": c["id"], "name": c["name"]} for c in cands]})
         meta.append((nm, cands))
     ai = await _ai_match(db, items) if items else {"matches": {}, "not_courses": set(), "error": ""}
-    skip_raw = set()
     for n, (nm, cands) in enumerate(meta):
         m = ai["matches"].get(n) or {}
         hit = next((c for c in cands if c["id"] == m.get("target")), None)
         if nm["kind"] == "course" and n in ai["not_courses"] and not hit:
-            skip_raw.add((nm["raw"], nm["ctx"]))
-            continue
+            continue  # نشاط/مكتبة…: يقرّرها المستخدم من بطاقة «بلا مدرس» (مقرر حقيقي / حرة / ترك)
         if hit and m.get("confidence") == "high":
             await _alias(db, fac, nm["kind"], nm["raw"], nm["ctx"], hit["id"], "ai")
             auto.append({"type": "name", "kind": nm["kind"], "raw": nm["raw"], "ctx": nm["ctx"], "text": f"{KIND[nm['kind']]} «{nm['raw']}»{_lvl(nm)} ← {hit['name']}", "ai": True})
         elif hit or m.get("note"):
             hints[f"{nm['kind']}|{nm['raw']}|{nm['ctx']}"] = {"target": hit["id"] if hit else "", "note": str(m.get("note") or "")[:160]}
-    if skip_raw:
-        upd, names = {}, set()
-        for r in b["rows"]:
-            sh = b["sheets"][r["sheet"]]
-            if (r["course_raw"], f"{sh.get('department_id')}:{sh.get('level')}") in skip_raw and not r.get("teacher_raw"):
-                upd[f"rows.{r['i']}.skip"] = True
-                upd[f"rows.{r['i']}.free"] = True  # نشاط/مكتبة…: تُحفظ خانة حرة للتصدير فقط (يمكن تجاهلها من القائمة)
-                names.add(r["course_raw"])
-        if upd:
-            await db.schedule_upload_batches.update_one({"_id": b["_id"]}, {"$set": upd})
-            auto.append({"type": "skip", "text": f"{len(upd) // 2} خانة ليست مقررات تُدرَّس جُعلت خانات حرة (للتصدير فقط): " + "، ".join(sorted(names))})
     await db.schedule_upload_batches.update_one({"_id": b["_id"]}, {"$set": {"smart": {"auto": auto, "hints": hints, "ai_error": ai["error"]}}})
     return {"batch_id": batch_id}
 
@@ -211,7 +198,10 @@ def _view(b: dict, an: dict) -> dict:
     name_issue = lambda x: "غير مطابق" in x or x in (GEN, U.NEW) or "غير معرّفة في المقرر" in x  # noqa: E731
     dec = [{"type": "sheet", "index": s["index"], "text": f"ورقة «{s['name']}»: لم يُعرف {'القسم' if not s['department_id'] else 'المستوى'}" + (f" (المكتوب: {s['department_raw']})" if s["department_raw"] and not s["department_id"] else ""),
             "department_id": s["department_id"], "level": s["level"], "section": s["section"]} for s in an["sheets"] if not s["error"] and s["rows"] and (not s["department_id"] or not s["level"])]
+    with_t = {(U._ckey(r["course_raw"]), f"{b['sheets'][r['sheet']].get('department_id')}:{b['sheets'][r['sheet']].get('level')}") for r in b["rows"] if not r.get("skip") and str(r.get("teacher_raw") or "").strip()}
     for nm in an["names"]:
+        if nm["kind"] == "course" and (U._ckey(nm["raw"]), nm["ctx"]) not in with_t:
+            continue  # كل خاناته بلا مدرس: قرار واحد من بطاقة «بلا مدرس» أولاً، ثم تُسأل المطابقة إن صار مقرراً حقيقياً
         h = sm.get("hints", {}).get(f"{nm['kind']}|{nm['raw']}|{nm['ctx']}") or {}
         dec.append({"type": "name", "kind": nm["kind"], "raw": nm["raw"], "ctx": nm["ctx"], "count": nm["count"], "text": f"{KIND[nm['kind']]} «{nm['raw']}»{_lvl(nm)} غير موجود بهذا الاسم ({nm['count']} خانة)",
                     "suggest": h.get("target") or (nm["suggestion"] or {}).get("id") or "", "note": h.get("note", ""),
@@ -246,7 +236,7 @@ def _view(b: dict, an: dict) -> dict:
         else:
             dec.append({"type": "row", "i": r["i"], "text": f"{r['label']} — {r['course']}: " + "؛ ".join(rest)})
     dec += [{**g, "text": f"«{g['course']}» — {g['where']}: {len(g['rows'])} خانة لم يُكتب لها في الملف " + " ولا ".join(x for x, on in (("مدرس", g["need_teacher"]), ("قاعة", g["need_room"])) if on)
-             + " — اختر لتُبنى، أو اتركها", "candidates": an["options"]["teachers"], "rooms": an["options"]["rooms"]} for g in nt.values()]
+             + " — أنشئها مقرراً حقيقياً، أو اجعلها خانة حرة، أو اتركها", "candidates": an["options"]["teachers"], "rooms": an["options"]["rooms"]} for g in nt.values()]
     ready = sum(1 for r in rows if r["status"] == "ok" or gen_only(r))
     return {"id": str(b["_id"]), "filename": b.get("filename", ""), "status": b.get("status"), "semester_name": an["semester_name"], "progress": b.get("progress"), "results": b.get("results"), "rollback": b.get("rollback"),
             "counts": {"total": len(rows), "ready": ready, "exists": an["counts"]["exists"], "skipped": an["counts"]["skipped"], "to_generate": len(an["missing"]), "to_create": len(an["new"]), "pending": len(rows) - ready - an["counts"]["exists"]},
@@ -330,6 +320,7 @@ class RowsIn(BaseModel):
     room_id: str = ""
     skip: bool = False
     free: Optional[bool] = None  # True = خانة حرة للتصدير فقط | False = تجاهلها كلياً
+    reset: bool = False  # إعادة الخانات إلى قائمة القرارات
 
 
 @router.post("/schedule-upload/smart/{batch_id}/rows")
@@ -341,6 +332,9 @@ async def smart_rows(batch_id: str, data: RowsIn, current_user: dict = Depends(g
     idx = [int(i) for i in data.rows if isinstance(i, int) and 0 <= i < len(b["rows"])]
     t = await db.teachers.find_one({"_id": ObjectId(data.teacher_id)}, {"full_name": 1}) if ObjectId.is_valid(data.teacher_id) else None
     rm = await db.rooms.find_one({"_id": ObjectId(data.room_id)}, {"_id": 1}) if ObjectId.is_valid(data.room_id) else None
+    if idx and data.reset:
+        await db.schedule_upload_batches.update_one({"_id": b["_id"]}, {"$set": {**{f"rows.{i}.skip": False for i in idx}, **{f"rows.{i}.free": False for i in idx}}})
+        return {"message": "تم"}
     if idx and data.free is not None:
         await db.schedule_upload_batches.update_one({"_id": b["_id"]}, {"$set": {**{f"rows.{i}.skip": True for i in idx}, **{f"rows.{i}.free": data.free for i in idx}}})
         return {"message": "تم"}

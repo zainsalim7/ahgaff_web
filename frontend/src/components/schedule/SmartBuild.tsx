@@ -37,7 +37,7 @@ const Decision = ({ d, v, id, run }: { d: any; v: any; id: string; run: (p: Prom
           {d.need_teacher && <select value={val} onChange={(e) => setVal(e.target.value)} style={sel} data-testid="smart-noteacher-select"><option value="">— اختر المدرس —</option>{d.candidates.map((c: any) => <option key={c.id} value={c.id}>{c.name}</option>)}</select>}
           {d.need_room && <select value={pick} onChange={(e) => setPick(e.target.value)} style={sel} data-testid="smart-noroom-select"><option value="">— اختر القاعة —</option>{d.rooms.map((c: any) => <option key={c.id} value={c.id}>{c.name}</option>)}</select>}
           <button disabled={(d.need_teacher && !val) || (d.need_room && !pick)} style={{ ...b('#1565c0'), opacity: (d.need_teacher && !val) || (d.need_room && !pick) ? 0.5 : 1 }} onClick={() => run(api.post(`/schedule-upload/smart/${id}/rows`, { rows: d.rows, teacher_id: d.need_teacher ? val : '', room_id: d.need_room ? pick : '' }))} data-testid="smart-noteacher-confirm">إسناد</button>
-          {d.need_teacher && <button style={b('#64748b')} onClick={() => run(api.post(`/schedule-upload/smart/${id}/rows`, { rows: d.rows, free: true }))} data-testid="smart-noteacher-free">خانة حرة (تظهر في التصدير فقط)</button>}
+          {<button style={b('#64748b')} onClick={() => run(api.post(`/schedule-upload/smart/${id}/rows`, { rows: d.rows, free: true }))} data-testid="smart-noteacher-free">خانة حرة (تظهر في التصدير فقط)</button>}
           <button style={b('#f1f5f9', '#b91c1c')} onClick={() => run(api.post(`/schedule-upload/smart/${id}/rows`, { rows: d.rows, skip: true }))} data-testid="smart-noteacher-skip">اتركها بلا بناء</button>
         </>}
         {d.type === 'sheet' && <>
@@ -180,7 +180,7 @@ export const SmartBuild = ({ fac, dep, pdfKey, onDetails, resume }: { fac: strin
               {v.free.map((f: any) => (
                 <div key={f.i} style={{ fontSize: 12.5, color: '#64748b', marginTop: 5, display: 'flex', gap: 8, flexWrap: 'wrap' }} data-testid="smart-free-item">
                   • {f.text}
-                  {v.status === 'draft' && <span style={{ color: '#b91c1c', fontWeight: 700, cursor: 'pointer' }} onClick={() => run(api.post(`/schedule-upload/smart/${id}/rows`, { rows: [f.i], free: false }))} data-testid="smart-free-ignore">تجاهلها</span>}
+                  {v.status === 'draft' && <span style={{ color: '#b91c1c', fontWeight: 700, cursor: 'pointer' }} onClick={() => run(api.post(`/schedule-upload/smart/${id}/rows`, { rows: [f.i], reset: true }))} data-testid="smart-free-ignore">تراجع</span>}
                 </div>
               ))}
             </div>
