@@ -18,6 +18,7 @@ from .assistant_tools import _server
 from . import weekly_schedule as W
 from services import schedule_scope as _ss
 
+NEW = "مقرر جديد من الملف (خارج الخطة) — يُنشأ عند البناء"
 router = APIRouter(tags=["رفع البرنامج الأسبوعي"])
 
 FEM = {"الأولى": 1, "الثانية": 2, "الثالثة": 3, "الرابعة": 4, "الخامسة": 5, "السادسة": 6, "السابعة": 7, "الثامنة": 8, "التاسعة": 9, "العاشرة": 10}
@@ -186,6 +187,8 @@ async def _analyze(db, b: dict) -> dict:
     alias = {(a["kind"], a["key"], a.get("ctx", "")): a async for a in db.schedule_upload_aliases.find({"faculty_id": fac})}
     existing = await db.weekly_schedule.find({}).to_list(50000)
     acks = set(b.get("acks") or [])
+    newc = {(x["key"], x["ctx"]): x for x in b.get("new_courses") or []}
+    mins = {}
     t_by, r_by = {}, {}
     for i, n in teachers.items():
         t_by.setdefault(_tkey(n), []).append(i)
@@ -246,6 +249,8 @@ async def _analyze(db, b: dict) -> dict:
         cc = [c for c in cc_pool.get((dep, lvl), []) if _ckey(c.get("name")) == key]
         if not hit and len(cc) == 1:
             return None, str(cc[0]["_id"])
+        if not hit and not cc and (_ckey(raw), ctx) in newc:
+            return None, "new"
         allnames = sorted({c.get("name", "") for c in pool} | {c.get("name", "") for c in cc_pool.get((dep, lvl), [])})
         best = difflib.get_close_matches(key, [_ckey(n) for n in allnames], n=2, cutoff=0.8)
         sug = next(({"id": n, "name": n} for n in allnames if len(best) == 1 and _ckey(n) == best[0]), None)
@@ -288,6 +293,8 @@ async def _analyze(db, b: dict) -> dict:
         if wdays and day not in wdays:
             e["issues"].append(f"يوم {day} ليس من أيام العمل")
         cdoc, ccid = _course(row["course_raw"], dep, lvl, sec)
+        mk = (_ckey(row["course_raw"]), f"{dep}:{lvl}", sec)
+        mins[mk] = mins.get(mk, 0) + max((e["z"] or 0) - (e["a"] or 0), 0)
         if cdoc:
             e["c"], e["section"], e["cname"] = str(cdoc["_id"]), cdoc.get("section") or "", cdoc.get("name", "")
             if row.get("group_raw"):
@@ -296,6 +303,9 @@ async def _analyze(db, b: dict) -> dict:
                     e["g"] = g["key"]
                 else:
                     e["issues"].append(f"المجموعة «{row['group_raw']}» غير معرّفة في المقرر")
+        elif ccid == "new":
+            e["new"] = mk
+            e["issues"].append(NEW)
         elif ccid:
             e["cc"] = ccid
             e["issues"].append("المقرر في الخطة لكنه غير مولَّد لهذا الفصل/الشعبة")
@@ -391,7 +401,8 @@ async def _analyze(db, b: dict) -> dict:
         p = prefs.get(e["t"]) if e["t"] else None
         return not (p and W._is_period_unavailable(p, day, n))
 
-    conflicts, cases, missing = [], {}, {}
+    hrs = lambda k: round(mins.get(k, 0) / 30) / 2 or 3  # noqa: E731
+    conflicts, cases, missing, new = [], {}, {}, {}
     for row in b.get("rows") or []:
         e = eff[row["i"]]
         sh = sheets[row["sheet"]]
@@ -406,6 +417,10 @@ async def _analyze(db, b: dict) -> dict:
         if e.get("cc") and not e["skip"]:
             missing.setdefault((e["cc"], e["section"]), {"cc_id": e["cc"], "section": e["section"], "name": row["course_raw"],
                                                          "where": f"{deps.get(e['dep'], '')} م{e['level']}{' ' + e['section'] if e['section'] else ''}"})
+        if e.get("new") and not e["skip"]:
+            k = e["new"]
+            new.setdefault(k, {"key": k[0], "ctx": k[1], "section": k[2], "name": row["course_raw"], "department_id": e["dep"], "level": e["level"],
+                               "hours": newc[k[:2]].get("hours") or hrs(k), "where": f"{deps.get(e['dep'], '')} م{e['level']}{' ' + k[2] if k[2] else ''}"})
         conf = [x for x in e["issues"] if "تعارض" in x]
         if conf and not e["skip"]:
             alt_rooms = [{"id": i, "name": nm} for i, nm in rooms.items() if i != e["r"] and _free({**e, "t": None, "dep": None}, e["day"], e["n"], e["a"], e["z"], i)][:10] \
@@ -423,7 +438,8 @@ async def _analyze(db, b: dict) -> dict:
                          "issues": e["issues"], "notes": e["notes"], "cases": [c["key"] for c in e["cases"]], "moved": bool(row.get("o_day") or row.get("o_slot") or row.get("o_room_id"))})
     cnt = {k: sum(1 for r in out_rows if r["status"] == k) for k in ("ok", "exists", "blocked", "warn", "skipped")}
     return {"rows": out_rows, "eff": eff, "counts": {**cnt, "total": len(out_rows)}, "names": sorted(names.values(), key=lambda x: (x["kind"], x["raw"])),
-            "conflicts": conflicts, "cases": list(cases.values()), "missing": list(missing.values()),
+            "conflicts": conflicts, "cases": list(cases.values()), "missing": list(missing.values()), "new": list(new.values()),
+            "hours": {f"{k[0]}|{k[1]}": max(hrs(x) for x in mins if x[:2] == k[:2]) for k in mins},
             "sheets": [{"index": i, "name": s["name"], "department_raw": s.get("department_raw", ""), "department_id": s.get("department_id") or "",
                         "department_name": deps.get(s.get("department_id"), ""), "level": s.get("level"), "section": s.get("section") or "", "rows": s.get("rows", 0),
                         "error": s.get("error", "")} for i, s in enumerate(sheets)],
@@ -719,6 +735,36 @@ async def generate_missing(batch_id: str, current_user: dict = Depends(get_curre
         await db.schedule_upload_batches.update_one({"_id": b["_id"]}, {"$push": {"created_course_ids": {"$each": made}}})
         await log_activity(current_user, "generate_offerings", "courses", str(b["_id"]), b.get("filename", ""), {"summary": f"توليد {len(made)} مقرراً من الخطة عبر رفع البرنامج الأسبوعي"})
     return {"message": f"وُلّد {len(made)} مقرراً من الخطة", "created": len(made)}
+
+
+async def create_new_courses(batch_id: str, current_user: dict) -> int:
+    """مقررات وردت في الملف وليست في الخطة وقرّر المستخدم إضافتها: تُنشأ لشعبتها وتوسم «من الاستيراد» ولا تُضاف للخطة"""
+    from .curriculum import _has_manage
+    if not _has_manage(current_user):
+        raise HTTPException(status_code=403, detail="إضافة مقرر جديد يلزمها صلاحية إدارة الخطة الدراسية أو المقررات")
+    db = get_db()
+    b = await _batch(db, current_user, batch_id)
+    _draft(b)
+    an = await _analyze(db, b)
+    sem = await db.semesters.find_one({"_id": ObjectId(b["semester_id"])}) or {}
+    made = []
+    for m in an["new"]:
+        if m["department_id"] not in b["_deps"]:
+            continue
+        dep = await db.departments.find_one({"_id": ObjectId(m["department_id"])}, {"faculty_id": 1}) or {}
+        n = await db.courses.count_documents({"department_id": m["department_id"], "created_from_import": True}) + 1
+        while await db.courses.find_one({"department_id": m["department_id"], "code": f"IMP-{m['level']}{n:02d}"}, {"_id": 1}):
+            n += 1
+        r = await db.courses.insert_one({
+            "semester_id": b["semester_id"], "code": f"IMP-{m['level']}{n:02d}", "name": m["name"], "credit_hours": m["hours"], "weekly_hours": m["hours"],
+            "department_id": m["department_id"], "faculty_id": dep.get("faculty_id") or b["faculty_id"], "level": m["level"], "term": sem.get("term"),
+            "section": m["section"], "room": "", "teacher_id": None, "is_active": True, "academic_year": sem.get("academic_year") or "",
+            "created_at": datetime.now(timezone.utc), "created_by": current_user.get("id"), "created_from_import": True, "upload_batch_id": str(b["_id"])})
+        made.append(str(r.inserted_id))
+    if made:
+        await db.schedule_upload_batches.update_one({"_id": b["_id"]}, {"$push": {"created_course_ids": {"$each": made}}})
+        await log_activity(current_user, "create_import_courses", "courses", str(b["_id"]), b.get("filename", ""), {"summary": f"إنشاء {len(made)} مقرراً من الاستيراد (خارج الخطة) عبر البناء الذكي للجدول"})
+    return len(made)
 
 
 # ───────────────────────── الاعتماد والتراجع ─────────────────────────

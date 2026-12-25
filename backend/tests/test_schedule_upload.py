@@ -166,3 +166,36 @@ def test_full_flow(ctx):
 def test_permission(ctx):
     r = requests.get(f"{API}/schedule-upload/batches", params={"faculty_id": ctx["fac"]})
     assert r.status_code in (401, 403)
+
+
+def test_new_course_from_file(ctx):
+    """مقرر ليس في الخطة: قرار «أضفه كمقرر جديد» ← يُنشأ موسوماً من الاستيراد بساعات الجدول ← التراجع يحذفه"""
+    tn, rn, name = f"أ/ حسن سالم {TAG}", f"قاعة {TAG} 902", f"مقرر مستجد {TAG}"
+    xl = _book([(f"ج {TAG}", "ج", {("الأحد", 3): [name, tn, rn], ("الاثنين", 3): [name, tn, rn]})])
+    r = requests.post(f"{API}/schedule-upload/batches", headers=ctx["h"], data={"faculty_id": ctx["fac"]}, files={"file": (f"{TAG}-new.xlsx", xl)})
+    assert r.status_code == 200, r.text
+    bid = r.json()["id"]
+    S = f"{API}/schedule-upload/smart/{bid}"
+    v = requests.get(S, headers=ctx["h"]).json()
+    d = next(x for x in v["decisions"] if x["type"] == "name" and x["kind"] == "course")
+    assert d["hours"] == 3 and v["counts"]["ready"] == 0  # 2 × 90 دقيقة
+    assert requests.post(f"{S}/build", headers=ctx["h"], json={}).status_code == 409
+    assert requests.post(f"{S}/course", headers=ctx["h"], json={"raw": d["raw"], "ctx": d["ctx"], "action": "new", "hours": 2}).status_code == 200
+    v = requests.get(S, headers=ctx["h"]).json()
+    assert v["counts"]["to_create"] == 1 and v["counts"]["ready"] == 2 and v["new"][0]["hours"] == 2
+    assert not [x for x in v["decisions"] if x["type"] == "name" and x["kind"] == "course"]
+    assert db.courses.count_documents({"department_id": ctx["dep"], "name": name}) == 0  # لا كتابة قبل البناء
+    requests.post(f"{S}/course", headers=ctx["h"], json={"raw": d["raw"], "ctx": d["ctx"], "action": "undo"})
+    assert requests.get(S, headers=ctx["h"]).json()["counts"]["to_create"] == 0
+    requests.post(f"{S}/course", headers=ctx["h"], json={"raw": d["raw"], "ctx": d["ctx"], "action": "new", "hours": 2})
+    r = requests.post(f"{S}/build", headers=ctx["h"], json={})
+    assert r.status_code == 200 and r.json()["added"] == 1, r.text
+    assert _wait(ctx, bid, "committed")["results"]["created"] == 2
+    c = db.courses.find_one({"department_id": ctx["dep"], "name": name})
+    assert c["created_from_import"] and not c.get("curriculum_course_id") and c["credit_hours"] == 2 and c["section"] == "ج" and c["code"].startswith("IMP-") and c["teacher_id"] == ctx["t"][tn]
+    assert db.curriculum_courses.count_documents({"department_id": ctx["dep"], "name": name}) == 0
+    lst = requests.get(f"{API}/courses", headers=ctx["h"], params={"department_id": ctx["dep"]}).json()
+    assert next(x for x in (lst if isinstance(lst, list) else lst.get("courses") or lst.get("items")) if x["id"] == str(c["_id"]))["source"] == "import"
+    requests.post(f"{API}/schedule-upload/batches/{bid}/rollback", headers=ctx["h"])
+    _wait(ctx, bid, "rolled_back")
+    assert db.courses.find_one({"_id": c["_id"]})["is_deleted"] and db.weekly_schedule.count_documents({"course_id": str(c["_id"])}) == 0

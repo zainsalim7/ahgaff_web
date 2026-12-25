@@ -11,6 +11,8 @@ const Decision = ({ d, v, id, run }: { d: any; v: any; id: string; run: (p: Prom
   const [val, setVal] = useState<string>(d.suggest || '');
   const [dep, setDep] = useState<string>(d.department_id || '');
   const [lvl, setLvl] = useState<string>(d.level ? String(d.level) : '');
+  const [hrs, setHrs] = useState<string>(d.hours ? String(d.hours) : '');
+  const course = (action: string) => run(api.post(`/schedule-upload/smart/${id}/course`, { raw: d.raw, ctx: d.ctx, action, hours: +hrs || 0 }));
   const row = (body: any) => run(api.put(`/schedule-upload/batches/${id}/rows/${d.i}`, body));
   return (
     <div style={box} data-testid={`smart-decision-${d.type}`}>
@@ -22,7 +24,13 @@ const Decision = ({ d, v, id, run }: { d: any; v: any; id: string; run: (p: Prom
             <option value="">— اختر من النظام —</option>
             {d.candidates.map((c: any) => <option key={c.id} value={c.id}>{c.name}{c.id === d.suggest ? ' (مقترح)' : ''}</option>)}
           </select>
-          <button disabled={!val} style={{ ...b('#1565c0'), opacity: val ? 1 : 0.5 }} onClick={() => run(api.post(`/schedule-upload/batches/${id}/names`, { items: [{ kind: d.kind, raw: d.raw, ctx: d.ctx, target: val }] }))} data-testid="smart-name-confirm">تأكيد</button>
+          <button disabled={!val} style={{ ...b('#1565c0'), opacity: val ? 1 : 0.5 }} onClick={() => run(api.post(`/schedule-upload/batches/${id}/names`, { items: [{ kind: d.kind, raw: d.raw, ctx: d.ctx, target: val }] }))} data-testid="smart-name-confirm">{d.kind === 'course' ? 'هو هذا المقرر' : 'تأكيد'}</button>
+          {d.kind === 'course' && <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', width: '100%', borderTop: '1px dashed #e2e8f0', paddingTop: 8 }}>
+            <span style={{ fontSize: 12.5, color: '#475569' }}>ليس في الخطة؟ الساعات المعتمدة:</span>
+            <input value={hrs} onChange={(e) => setHrs(e.target.value)} style={{ ...sel, width: 64, textAlign: 'center' }} data-testid="smart-new-course-hours" />
+            <button disabled={!(+hrs > 0)} style={{ ...b('#e65100'), opacity: +hrs > 0 ? 1 : 0.5 }} onClick={() => course('new')} data-testid="smart-new-course-btn">أضفه كمقرر جديد (من الاستيراد)</button>
+            <button style={b('#f1f5f9', '#b91c1c')} onClick={() => course('skip')} data-testid="smart-course-skip-btn">اتركه بلا بناء</button>
+          </div>}
         </>}
         {d.type === 'noteacher' && <>
           <select value={val} onChange={(e) => setVal(e.target.value)} style={sel} data-testid="smart-noteacher-select"><option value="">— اختر المدرس —</option>{d.candidates.map((c: any) => <option key={c.id} value={c.id}>{c.name}</option>)}</select>
@@ -77,7 +85,7 @@ export const SmartBuild = ({ fac, dep, pdfKey, onDetails, resume }: { fac: strin
     return () => clearInterval(t);
   }, [id, v?.status, load]);
   const build = (skip: boolean) => {
-    if (!window.confirm(skip ? `سيُبنى الجاهز (${v.counts.ready} خانة) وتُترك ${v.counts.pending} خانة بلا بناء. متابعة؟` : `سيُولَّد ${v.counts.to_generate} مقرراً من الخطة وتُكتب ${v.counts.ready} خانة في جدول ${v.semester_name}. متابعة؟`)) return;
+    if (!window.confirm(skip ? `سيُبنى الجاهز (${v.counts.ready} خانة) وتُترك ${v.counts.pending} خانة بلا بناء. متابعة؟` : `سيُولَّد ${v.counts.to_generate} مقرراً من الخطة${v.counts.to_create ? ` ويُضاف ${v.counts.to_create} مقرراً جديداً من الاستيراد` : ''} وتُكتب ${v.counts.ready} خانة في جدول ${v.semester_name}. متابعة؟`)) return;
     run(api.post(`/schedule-upload/smart/${id}/build`, { skip_pending: skip }));
   };
   const c = v?.counts;
@@ -99,6 +107,17 @@ export const SmartBuild = ({ fac, dep, pdfKey, onDetails, resume }: { fac: strin
             قُرئت <b>{c.total}</b> خانة: <b style={{ color: '#0f766e' }}>{c.ready} جاهزة للبناء</b>{c.exists ? ` · ${c.exists} موجودة في الجدول من قبل` : ''}{c.pending ? <> · <b style={{ color: '#b45309' }}>{c.pending} تحتاج قرارك</b></> : null}{c.skipped ? ` · ${c.skipped} متروكة` : ''}.
             {c.to_generate > 0 && <><br />سيُولَّد <b>{c.to_generate}</b> مقرراً من الخطة عند البناء.</>}
           </div>
+          {v.new?.length > 0 && (
+            <div style={{ ...box, borderColor: '#fed7aa', background: '#fff7ed' }} data-testid="smart-new-courses">
+              <div style={{ fontWeight: 800, color: '#e65100', fontSize: 13 }}>مقررات جديدة ستُضاف عند البناء وتوسم «من الاستيراد» ({v.new.length}) — لا تُضاف للخطة، ورمزها مؤقت يمكن تعديله من صفحة المقررات</div>
+              {v.new.map((n: any) => (
+                <div key={`${n.key}-${n.ctx}-${n.section}`} style={{ fontSize: 12.5, color: '#1a2540', marginTop: 5, display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }} data-testid="smart-new-course-item">
+                  • {n.name} — {n.where} — {n.hours} ساعة
+                  {v.status === 'draft' && <span style={{ color: '#b91c1c', fontWeight: 700, cursor: 'pointer' }} onClick={() => run(api.post(`/schedule-upload/smart/${id}/course`, { raw: n.name, ctx: n.ctx, action: 'undo' }))} data-testid="smart-new-course-undo">تراجع</span>}
+                </div>
+              ))}
+            </div>
+          )}
           {!!v.ai_error && <div style={{ color: '#b45309', fontSize: 12.5, marginTop: 6 }} data-testid="smart-ai-error">• {v.ai_error}</div>}
           {v.auto.length > 0 && (
             <div style={{ marginTop: 8 }}>

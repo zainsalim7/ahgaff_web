@@ -205,14 +205,15 @@ def _view(b: dict, an: dict) -> dict:
     sm = b.get("smart") or {}
     rows = [r for r in an["rows"] if r["status"] != "skipped"]
     acked = {c["key"] for c in an["cases"] if c["acked"]}
-    gen_only = lambda r: r["status"] == "blocked" and r["issues"] == [GEN] and all(k in acked for k in r["cases"])  # noqa: E731
-    name_issue = lambda x: "غير مطابق" in x or x == GEN  # noqa: E731
+    gen_only = lambda r: r["status"] == "blocked" and r["issues"] in ([GEN], [U.NEW]) and all(k in acked for k in r["cases"])  # noqa: E731
+    name_issue = lambda x: "غير مطابق" in x or x in (GEN, U.NEW)  # noqa: E731
     dec = [{"type": "sheet", "index": s["index"], "text": f"ورقة «{s['name']}»: لم يُعرف {'القسم' if not s['department_id'] else 'المستوى'}" + (f" (المكتوب: {s['department_raw']})" if s["department_raw"] and not s["department_id"] else ""),
             "department_id": s["department_id"], "level": s["level"], "section": s["section"]} for s in an["sheets"] if not s["error"] and s["rows"] and (not s["department_id"] or not s["level"])]
     for nm in an["names"]:
         h = sm.get("hints", {}).get(f"{nm['kind']}|{nm['raw']}|{nm['ctx']}") or {}
         dec.append({"type": "name", "kind": nm["kind"], "raw": nm["raw"], "ctx": nm["ctx"], "count": nm["count"], "text": f"{KIND[nm['kind']]} «{nm['raw']}»{_lvl(nm)} غير موجود بهذا الاسم ({nm['count']} خانة)",
                     "suggest": h.get("target") or (nm["suggestion"] or {}).get("id") or "", "note": h.get("note", ""),
+                    **({"hours": an["hours"].get(f"{U._ckey(nm['raw'])}|{nm['ctx']}", 3)} if nm["kind"] == "course" else {}),
                     "candidates": nm["candidates"] if nm["kind"] == "course" else an["options"]["teachers" if nm["kind"] == "teacher" else "rooms"]})
     dec += [{"type": "case", "key": c["key"], "text": c["text"], "count": c["rows"]} for c in an["cases"] if not c["acked"]]
     dec += [{"type": "conflict", "i": c["i"], "text": f"{c['label']} — {c['course']}: " + "؛ ".join(c["messages"]), "rooms": c["rooms"], "cells": c["cells"]} for c in an["conflicts"]]
@@ -229,8 +230,8 @@ def _view(b: dict, an: dict) -> dict:
     dec += [{**g, "text": f"«{g['course']}» — {g['where']}: {len(g['rows'])} خانة لم يُكتب لها مدرس في الملف", "candidates": an["options"]["teachers"]} for g in nt.values()]
     ready = sum(1 for r in rows if r["status"] == "ok" or gen_only(r))
     return {"id": str(b["_id"]), "filename": b.get("filename", ""), "status": b.get("status"), "semester_name": an["semester_name"], "progress": b.get("progress"), "results": b.get("results"),
-            "counts": {"total": len(rows), "ready": ready, "exists": an["counts"]["exists"], "skipped": an["counts"]["skipped"], "to_generate": len(an["missing"]), "pending": len(rows) - ready - an["counts"]["exists"]},
-            "generate": [f"{m['name']} — {m['where']}" for m in an["missing"]], "auto": sm.get("auto", []), "ai_error": sm.get("ai_error", ""), "read_notes": b.get("parse_errors") or [],
+            "counts": {"total": len(rows), "ready": ready, "exists": an["counts"]["exists"], "skipped": an["counts"]["skipped"], "to_generate": len(an["missing"]), "to_create": len(an["new"]), "pending": len(rows) - ready - an["counts"]["exists"]},
+            "generate": [f"{m['name']} — {m['where']}" for m in an["missing"]], "new": an["new"], "auto": sm.get("auto", []), "ai_error": sm.get("ai_error", ""), "read_notes": b.get("parse_errors") or [],
             "decisions": dec, "options": an["options"], "sheets": an["sheets"],
             "pending_rows": [{"i": r["i"], "text": f"{r['label']} — {r['course']}: " + "؛ ".join(r["issues"])} for r in rows if r["status"] in ("blocked", "warn") and not gen_only(r)][:60]}
 
@@ -322,6 +323,36 @@ async def smart_rows(batch_id: str, data: RowsIn, current_user: dict = Depends(g
     return {"message": "تم"}
 
 
+class CourseIn(BaseModel):
+    raw: str
+    ctx: str
+    action: str  # new | undo | skip
+    hours: float = 0
+
+
+@router.post("/schedule-upload/smart/{batch_id}/course")
+async def smart_course(batch_id: str, data: CourseIn, current_user: dict = Depends(get_current_user)):
+    """قرار مقرر ليس في الخطة: إضافته كمقرر جديد (يوسم من الاستيراد) / التراجع عن ذلك / ترك خاناته"""
+    db = get_db()
+    b = await U._batch(db, current_user, batch_id)
+    U._draft(b)
+    key = U._ckey(data.raw)
+    if data.action == "skip":
+        idx = [r["i"] for r in b["rows"] if U._ckey(r["course_raw"]) == key and f"{b['sheets'][r['sheet']].get('department_id')}:{b['sheets'][r['sheet']].get('level')}" == data.ctx]
+        if idx:
+            await db.schedule_upload_batches.update_one({"_id": b["_id"]}, {"$set": {f"rows.{i}.skip": True for i in idx}})
+        return {"message": f"تُركت {len(idx)} خانة"}
+    if data.action not in ("new", "undo") or not key or not 0 <= data.hours <= 30:
+        raise HTTPException(status_code=400, detail="بيانات غير صالحة")
+    from .curriculum import _has_manage
+    if data.action == "new" and not _has_manage(current_user):
+        raise HTTPException(status_code=403, detail="إضافة مقرر جديد يلزمها صلاحية إدارة الخطة الدراسية أو المقررات")
+    await db.schedule_upload_batches.update_one({"_id": b["_id"]}, {"$pull": {"new_courses": {"key": key, "ctx": data.ctx}}})
+    if data.action == "new":
+        await db.schedule_upload_batches.update_one({"_id": b["_id"]}, {"$push": {"new_courses": {"key": key, "ctx": data.ctx, "hours": data.hours or None}}})
+    return {"message": "تم"}
+
+
 class BuildIn(BaseModel):
     skip_pending: bool = False
 
@@ -334,10 +365,11 @@ async def smart_build(batch_id: str, data: BuildIn, current_user: dict = Depends
     U._draft(b)
     an = await U._analyze(db, b)
     acked = {c["key"] for c in an["cases"] if c["acked"]}
-    pre = [r for r in an["rows"] if r["status"] in ("blocked", "warn") and not (r["issues"] == [GEN] and all(k in acked for k in r["cases"]))]
+    pre = [r for r in an["rows"] if r["status"] in ("blocked", "warn") and not (r["issues"] in ([GEN], [U.NEW]) and all(k in acked for k in r["cases"]))]
     if pre and not data.skip_pending:  # لا يُولَّد شيء قبل حسم القرارات
         raise HTTPException(status_code=409, detail=f"بقيت {len(pre)} خانة تحتاج قراراً — عالجها أو اختر «ابنِ الجاهز واترك الباقي»")
     made = (await U.generate_missing(batch_id, current_user))["created"] if an["missing"] else 0
+    added = await U.create_new_courses(batch_id, current_user) if an["new"] else 0
     b = await U._batch(db, current_user, batch_id)
     an = await U._analyze(db, b)
     left = [r["i"] for r in an["rows"] if r["status"] in ("blocked", "warn")]
@@ -346,4 +378,4 @@ async def smart_build(batch_id: str, data: BuildIn, current_user: dict = Depends
     if left:
         await db.schedule_upload_batches.update_one({"_id": b["_id"]}, {"$set": {**{f"rows.{i}.skip": True for i in left}, "smart.left": len(left)}})
     out = await U.commit_batch(batch_id, current_user)
-    return {**out, "generated": made, "left": len(left), "message": (f"وُلّد {made} مقرراً من الخطة. " if made else "") + out["message"] + (f" — تُركت {len(left)} خانة بلا بناء" if left else "")}
+    return {**out, "generated": made, "left": len(left), "added": added, "message": (f"وُلّد {made} مقرراً من الخطة. " if made else "") + (f"أُضيف {added} مقرراً جديداً من الاستيراد. " if added else "") + out["message"] + (f" — تُركت {len(left)} خانة بلا بناء" if left else "")}
