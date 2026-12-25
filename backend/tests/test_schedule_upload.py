@@ -278,3 +278,121 @@ def test_join_existing_shared(ctx):
     assert not db.courses.find_one({"_id": ObjectId(old["course_id"])}).get("shared_links")
     requests.post(f"{API}/schedule-upload/batches/{b1}/rollback", headers=ctx["h"])
     _wait(ctx, b1, "rolled_back")
+
+
+def _smart(ctx, sheets, fn, mode=None):
+    bid = requests.post(f"{API}/schedule-upload/batches", headers=ctx["h"], data={"faculty_id": ctx["fac"]}, files={"file": (f"{TAG}-{fn}.xlsx", _book(sheets))}).json()["id"]
+    S = f"{API}/schedule-upload/smart/{bid}"
+    if mode:
+        assert requests.post(f"{S}/mode", headers=ctx["h"], json={"mode": mode}).status_code == 200
+    return bid, S
+
+
+def _view(ctx, bid, S):
+    for d in [x for x in requests.get(S, headers=ctx["h"]).json()["decisions"] if x["type"] == "case"]:
+        requests.post(f"{API}/schedule-upload/batches/{bid}/ack", headers=ctx["h"], json={"key": d["key"], "on": True})
+    return requests.get(S, headers=ctx["h"]).json()
+
+
+def _cells(ctx, sec=None):
+    q = {"department_id": ctx["dep"], **({"section": sec} if sec else {})}
+    return sorted((s["section"], s["day"], s["slot_number"]) for s in db.weekly_schedule.find(q))
+
+
+def test_update_mode(ctx):
+    """تحديث جدول قائم: سؤال الوضع ← الفروقات ← تأكيد المسح ← المحاضرات المستقبلية تُحذف ← التراجع يعيد الممسوح"""
+    from datetime import date, timedelta
+    T1, T2, R1, R2 = f"د/ علي صالح {TAG}", f"أ/ عمر محمد {TAG}", f"قاعة {TAG} 901", f"قاعة {TAG} 902"
+    fq, nh = f"فقه {TAG} - 1", f"نحو {TAG}"
+    db.weekly_schedule.delete_many({"department_id": ctx["dep"]})
+    b1, S1 = _smart(ctx, [("م1 أ", "أ", {("السبت", 1): [fq, T1, R1], ("الأحد", 1): [nh, T2, R2]})], "u1")
+    v = _view(ctx, b1, S1)
+    assert not [d for d in v["decisions"] if d["type"] == "mode"]  # لا جدول قائم ← لا سؤال
+    assert requests.post(f"{S1}/build", headers=ctx["h"], json={}).status_code == 200
+    _wait(ctx, b1, "committed")
+    assert _cells(ctx) == [("أ", "الأحد", 1), ("أ", "السبت", 1)]
+    # «طلب تحديث»: الجدول القائم يُصدَّر في نموذج الأداة
+    from openpyxl import load_workbook
+    x = requests.get(f"{API}/schedule-upload/template", headers=ctx["h"], params={"faculty_id": ctx["fac"], "department_id": ctx["dep"], "with_schedule": True})
+    assert x.status_code == 200
+    txt = " ".join(str(c.value) for ws in load_workbook(io.BytesIO(x.content)).worksheets for row in ws.iter_rows() for c in row if c.value)
+    assert fq in txt and nh in txt and R2 in txt
+    old = db.weekly_schedule.find_one({"department_id": ctx["dep"], "day": "الأحد"})
+    st = db.schedule_settings.find_one({"_id": f"faculty_{ctx['fac']}"}) or db.schedule_settings.find_one({"_id": "global"})
+    start = old.get("actual_start_time") or next(s["start_time"] for s in st["time_slots"] if s["slot_number"] == 1)
+    d0 = date.today() + timedelta(days=7)
+    while d0.weekday() != 6:  # الأحد
+        d0 += timedelta(days=1)
+    lec = db.lectures.insert_one({"course_id": old["course_id"], "date": str(d0), "start_time": start, "end_time": "23:00", "status": "scheduled", "room": R2, "semester_id": ctx["sem"]}).inserted_id
+    # الملف المعدَّل: النحو نُقل من الأحد إلى الاثنين
+    b2, S2 = _smart(ctx, [("م1 أ", "أ", {("السبت", 1): [fq, T1, R1], ("الاثنين", 2): [nh, T2, R2]})], "u2")
+    v = _view(ctx, b2, S2)
+    assert [d["extra"] for d in v["decisions"] if d["type"] == "mode"] == [1] and not v["removals"]
+    assert requests.post(f"{S2}/build", headers=ctx["h"], json={}).status_code == 409
+    requests.post(f"{S2}/mode", headers=ctx["h"], json={"mode": "sync"})
+    v = _view(ctx, b2, S2)
+    assert len(v["removals"]) == 1 and v["removals"][0]["how"] == "delete" and v["impact"] == {"delete": 1, "keep": 0} and v["counts"]["exists"] == 1 and v["counts"]["ready"] == 1, v
+    assert requests.post(f"{S2}/build", headers=ctx["h"], json={}).status_code == 409  # بلا تأكيد
+    assert _cells(ctx) == [("أ", "الأحد", 1), ("أ", "السبت", 1)]
+    r = requests.post(f"{S2}/build", headers=ctx["h"], json={"confirm_remove": True})
+    assert r.status_code == 200, r.text
+    res = _wait(ctx, b2, "committed")["results"]
+    assert res["created"] == 1 and res["removed"] == 1 and not res["failed"], res
+    assert _cells(ctx) == [("أ", "الاثنين", 2), ("أ", "السبت", 1)] and db.lectures.find_one({"_id": lec}) is None
+    requests.post(f"{API}/schedule-upload/batches/{b2}/rollback", headers=ctx["h"])
+    assert _wait(ctx, b2, "rolled_back")["status"] == "rolled_back"
+    assert db.schedule_upload_batches.find_one({"_id": ObjectId(b2)})["rollback"]["restored"] == 1
+    assert _cells(ctx) == [("أ", "الأحد", 1), ("أ", "السبت", 1)] and db.weekly_schedule.find_one({"_id": old["_id"]})
+    # «أضف فقط» يبقى كما كان: لا مسح
+    b3, S3 = _smart(ctx, [("م1 أ", "أ", {("الاثنين", 3): [nh, T2, R2]})], "u3", "add")
+    v = _view(ctx, b3, S3)
+    assert not v["removals"] and not [d for d in v["decisions"] if d["type"] == "mode"]
+    requests.post(f"{API}/schedule-upload/batches/{b1}/rollback", headers=ctx["h"])
+    _wait(ctx, b1, "rolled_back")
+
+
+def test_update_shared_outside_file(ctx):
+    """تحديث يصيب محاضرة مشتركة مع شعبة خارج الملف: يُسأل ← «افصل» يبقي الأخرى، «انقل الكل» ينقل الشعبتين"""
+    T1, R1, fq = f"د/ علي صالح {TAG}", f"قاعة {TAG} 901", f"فقه {TAG} - 1"
+    db.weekly_schedule.delete_many({"department_id": ctx["dep"]})
+    cell = {("الاثنين", 1): [fq, T1, R1]}
+    b0, S0 = _smart(ctx, [("م1 أ", "أ", cell), ("م1 ب", "ب", cell)], "x0")
+    sh = next(d for d in _view(ctx, b0, S0)["decisions"] if d["type"] == "share")
+    requests.post(f"{S0}/share", headers=ctx["h"], json={"key": sh["key"], "yes": True, "primary": sh["members"][0]["i"]})
+    _view(ctx, b0, S0)
+    assert requests.post(f"{S0}/build", headers=ctx["h"], json={}).status_code == 200
+    _wait(ctx, b0, "committed")
+    home = ctx["c"][(fq, "أ")]
+    moved = [("م1 ب", "ب", {("الاثنين", 3): [fq, T1, R1]})]
+    # (1) افصل ب فقط
+    b1, S1 = _smart(ctx, moved, "x1", "sync")
+    v = _view(ctx, b1, S1)
+    xs = [d for d in v["decisions"] if d["type"] == "xshare"]
+    assert len(xs) == 1 and xs[0]["moved_to"] == "الاثنين الفترة 3" and not xs[0]["all_blocked"] and not v["removals"], v["decisions"]
+    assert requests.post(f"{S1}/build", headers=ctx["h"], json={"confirm_remove": True}).status_code == 409  # القرار أولاً
+    requests.post(f"{S1}/mode", headers=ctx["h"], json={"key": xs[0]["key"], "choice": "detach"})
+    v = _view(ctx, b1, S1)
+    assert [r["how"] for r in v["removals"]] == ["unjoin"] and v["counts"]["ready"] == 1, v
+    assert requests.post(f"{S1}/build", headers=ctx["h"], json={"confirm_remove": True}).status_code == 200
+    _wait(ctx, b1, "committed")
+    assert _cells(ctx) == [("أ", "الاثنين", 1), ("ب", "الاثنين", 3)]
+    a = db.weekly_schedule.find_one({"department_id": ctx["dep"], "section": "أ"})
+    bb = db.weekly_schedule.find_one({"department_id": ctx["dep"], "section": "ب"})
+    assert not a.get("merge_group_id") and a["course_id"] == home and bb["course_id"] == ctx["c"][(fq, "ب")] and not bb.get("merge_group_id")
+    requests.post(f"{API}/schedule-upload/batches/{b1}/rollback", headers=ctx["h"])
+    _wait(ctx, b1, "rolled_back")
+    two = list(db.weekly_schedule.find({"department_id": ctx["dep"]}))
+    assert _cells(ctx) == [("أ", "الاثنين", 1), ("ب", "الاثنين", 1)] and len({s["merge_group_id"] for s in two}) == 1 and two[0]["merge_group_id"]
+    # (2) انقل المحاضرة المشتركة كلها
+    b2, S2 = _smart(ctx, moved, "x2", "sync")
+    xs = [d for d in _view(ctx, b2, S2)["decisions"] if d["type"] == "xshare"]
+    requests.post(f"{S2}/mode", headers=ctx["h"], json={"key": xs[0]["key"], "choice": "all"})
+    v = _view(ctx, b2, S2)
+    assert sorted(r["how"] for r in v["removals"]) == ["group", "group"] and v["counts"]["ready"] == 1, v
+    assert requests.post(f"{S2}/build", headers=ctx["h"], json={"confirm_remove": True}).status_code == 200
+    res = _wait(ctx, b2, "committed")["results"]
+    assert not res["failed"], res
+    two = list(db.weekly_schedule.find({"department_id": ctx["dep"]}))
+    assert _cells(ctx) == [("أ", "الاثنين", 3), ("ب", "الاثنين", 3)] and {s["course_id"] for s in two} == {home} and len({s["merge_group_id"] for s in two}) == 1
+    # (3) اتركها كما هي
+    db.weekly_schedule.delete_many({"department_id": ctx["dep"]})

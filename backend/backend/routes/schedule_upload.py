@@ -167,6 +167,34 @@ async def _tpl(db, faculty_id: str):
     return {s["slot_number"]: (s.get("start_time", ""), s.get("end_time", "")) for s in st.get("time_slots", [])}, W.canon_days(st.get("working_days") or [])
 
 
+async def _impact(db, fac: str, ids: list) -> dict:
+    """أثر مسح الخانات على المحاضرات المولّدة — بقاعدة الجدول القائمة نفسها: الماضية وذات الحضور والمعاد جدولتها لا تُمس"""
+    from datetime import timedelta
+    if not ids:
+        return {"delete": 0, "keep": 0}
+    times = await W._faculty_slot_times(db, fac)
+    today = (datetime.now(timezone.utc) + timedelta(hours=3)).strftime("%Y-%m-%d")
+    seen, dele, keep = set(), 0, 0
+    async for s in db.weekly_schedule.find({"_id": {"$in": [ObjectId(i) for i in ids]}}):
+        wd, st = W._ARABIC_DAY_TO_WEEKDAY.get(s.get("day", "")), s.get("actual_start_time") or times.get(s.get("slot_number"), ("", ""))[0]
+        k = (s.get("course_id"), wd, st)
+        if wd is None or not st or k in seen:
+            continue
+        seen.add(k)
+        lecs = []
+        async for x in db.lectures.find({"course_id": s.get("course_id", ""), "date": {"$gte": today}, "status": "scheduled", "start_time": st}, {"date": 1, "original_date": 1, "last_rescheduled_from": 1}):
+            try:
+                if datetime.strptime(x.get("date", ""), "%Y-%m-%d").weekday() == wd:
+                    lecs.append(x)
+            except (ValueError, TypeError):
+                continue
+        free = [str(x["_id"]) for x in lecs if not (x.get("original_date") or x.get("last_rescheduled_from"))]
+        att = {a["lecture_id"] async for a in db.attendance.find({"lecture_id": {"$in": free}}, {"lecture_id": 1})} if free else set()
+        dele += len(free) - len(att)
+        keep += len(lecs) - (len(free) - len(att))
+    return {"delete": dele, "keep": keep}
+
+
 # ───────────────────────── التحليل (قراءة فقط) ─────────────────────────
 async def _analyze(db, b: dict) -> dict:
     fac, sem = b["faculty_id"], b.get("semester_id")
@@ -266,7 +294,8 @@ async def _analyze(db, b: dict) -> dict:
             a0, a1 = _m(t[0]), _m(t[1])
         occ.setdefault(s.get("day"), []).append({"src": "db", "id": str(s["_id"]), "t": s.get("teacher_id"), "r": s.get("room_id"), "c": s.get("course_id"),
                                                  "sec": (s.get("department_id"), int(s.get("level") or 0), _norm(s.get("section") or "")),
-                                                 "g": s.get("group") or "", "n": s.get("slot_number"), "a": a0, "z": a1, "mg": s.get("merge_group_id") or ""})
+                                                 "g": s.get("group") or "", "n": s.get("slot_number"), "a": a0, "z": a1, "mg": s.get("merge_group_id") or "",
+                                                 "day": s.get("day"), "secraw": s.get("section") or ""})
 
     sheets = b.get("sheets") or []
     out_rows, eff = [], {}
@@ -337,14 +366,14 @@ async def _analyze(db, b: dict) -> dict:
     grp, shares = {}, []
     cmap = {str(c["_id"]): c for c in courses}
     _sec = lambda m: (m["dep"], int(m["level"] or 0), _norm(m["section"]))  # noqa: E731
-    def _follow(m, c, cname, r):
+    def _follow(m, c, cname, r, room=True):
         """شعبة تابعة في محاضرة مشتركة: مقررها مقرر الأساس، فلا قرار اسم ولا توليد لمقررها"""
         nk = ("course", raw_of[m["i"]]["course_raw"], f"{m['dep']}:{m['level']}")
         if not m["c"] and nk in names:
             names[nk]["count"] -= 1
             if names[nk]["count"] <= 0:
                 del names[nk]
-        m["issues"] = [x for x in m["issues"] if "المقرر" not in x and "مقرر جديد" not in x and "قاعة" not in x]
+        m["issues"] = [x for x in m["issues"] if "المقرر" not in x and "مقرر جديد" not in x and not (room and "قاعة" in x)]
         m.pop("cc", None)
         m.pop("new", None)
         m.update({"c": c, "cname": cname, "r": r})
@@ -359,6 +388,60 @@ async def _analyze(db, b: dict) -> dict:
                 _follow(e, hit["c"], (cmap.get(hit["c"]) or {}).get("name", ""), hit["r"])
         elif e["t"] and not e["g"] and e["n"] in tpl:
             grp.setdefault(f"{e['t']}|{e['day']}|{e['n']}", []).append(e)
+    # 🔄 وضع التحديث: خانات قائمة لشعب الملف وليست فيه ← تُمسح (على قدر الملف فقط؛ خانات المجموعات الطلابية لا تُمس)
+    scope = {(s.get("department_id"), int(s.get("level") or 0), _norm(s.get("section") or "")) for s in sheets if s.get("department_id") in b["_deps"] and s.get("level") and not s.get("error")}
+    flat = [o for lst in occ.values() for o in lst]
+    kept = {e.get("exists") for e in live}
+    extra = [o for o in flat if o["sec"] in scope and o["id"] not in kept and not o["g"]]
+    _lab = lambda sec: f"{deps.get(sec[0], '')} م{sec[1]}{' شعبة ' + sec[2] if sec[2] else ''}"  # noqa: E731
+    gone, xshares = {}, []
+    if b.get("mode") == "sync":
+        xdec = {x["key"]: x["choice"] for x in b.get("xshares") or []}
+        bymg = {}
+        for o in flat:
+            if o["mg"]:
+                bymg.setdefault(o["mg"], []).append(o)
+        for o in extra:
+            if o["id"] in gone:
+                continue
+            mates = bymg.get(o["mg"], []) if o["mg"] else []
+            out = [m for m in mates if m["sec"] not in scope]
+            if not out:
+                gone[o["id"]] = "delete"
+                continue
+            # محاضرة مشتركة مع شعبة خارج الملف: لا يُحسم إلا بقرار
+            pair = [e for e in live if not e.get("exists") and not e["g"] and _sec(e) == o["sec"] and e["t"] and (e["t"] == o["t"] or (e["day"] == o["day"] and e["n"] == o["n"]))]
+            pair = pair[0] if len(pair) == 1 else None
+            oc = cmap.get(o["c"]) or {}
+            hsec = (oc.get("department_id"), int(oc.get("level") or 0), _norm(oc.get("section") or ""))
+            blocked = ""
+            if pair:
+                busy = next((x for x in occ.get(pair["day"], []) if x["sec"] in {m["sec"] for m in out} and x["mg"] != o["mg"] and _hit(pair, x)), None)
+                if busy:
+                    blocked = f"{_lab(busy['sec'])} مشغولة في الموعد الجديد بمقرر «{(cmap.get(busy['c']) or {}).get('name', '')}»"
+                elif hsec not in {m["sec"] for m in mates}:
+                    blocked = "تعذّر تحديد الشعبة الأساسية للمقرر المشترك"
+            key = f"x:{o['id']}"
+            ch = xdec.get(key)
+            ch = None if ch == "all" and blocked else ch
+            xshares.append({"key": key, "choice": ch, "course": oc.get("name", ""), "where": _lab(o["sec"]), "when": f"{o['day']} الفترة {o['n']}", "others": " + ".join(_lab(m["sec"]) for m in out),
+                            "moved_to": f"{pair['day']} الفترة {pair['n']}" if pair else "", "changed": bool(pair and pair["day"] == o["day"] and pair["n"] == o["n"]), "all_blocked": blocked})
+            if ch == "detach":
+                gone[o["id"]] = "unjoin"
+            elif ch == "all":
+                for m in mates:
+                    gone[m["id"]] = "group"
+                if pair:  # الخانة الجديدة تُكتب مشتركة لكل شعب المجموعة، وأساسها شعبة المقرر
+                    hm = next(m for m in mates if m["sec"] == hsec)
+                    _follow(pair, o["c"], oc.get("name", ""), pair["r"], room=False)
+                    pair.update({"xall": True, "home": (hm["sec"][0], hm["sec"][1], hm["secraw"]), "merge": [(m["sec"][0], m["sec"][1], m["secraw"]) for m in mates if m["sec"] != hsec]})
+                    pair["notes"].append(f"محاضرة مشتركة — تنتقل معها {' + '.join(_lab(m['sec']) for m in out)}")
+        for o in flat:  # عضو مجموعة مشتركة يبقى بعض أعضائها: يُخرج وحده ولا تُحذف المجموعة
+            if gone.get(o["id"]) == "delete" and o["mg"] and any(m["id"] not in gone for m in bymg[o["mg"]]):
+                gone[o["id"]] = "unjoin"
+        occ = {d: [o for o in lst if o["id"] not in gone] for d, lst in occ.items()}
+    removals = [{"id": o["id"], "how": gone[o["id"]], "label": f"{_lab(o['sec'])} — {o['day']} الفترة {o['n']}", "course": (cmap.get(o["c"]) or {}).get("name", ""),
+                 "teacher": teachers.get(o["t"], ""), "outside": o["sec"] not in scope} for o in flat if o["id"] in gone]
     for key, mem in grp.items():
         secs = {_sec(m) for m in mem}
         old = [o for o in occ.get(mem[0]["day"], []) if o["t"] == mem[0]["t"] and o["n"] == mem[0]["n"] and not o["g"]]
@@ -522,6 +605,7 @@ async def _analyze(db, b: dict) -> dict:
     cnt = {k: sum(1 for r in out_rows if r["status"] == k) for k in ("ok", "exists", "blocked", "warn", "skipped")}
     return {"rows": out_rows, "eff": eff, "counts": {**cnt, "total": len(out_rows)}, "names": sorted(names.values(), key=lambda x: (x["kind"], x["raw"])),
             "conflicts": conflicts, "cases": list(cases.values()), "missing": list(missing.values()), "new": list(new.values()), "shares": shares,
+            "mode": b.get("mode") or "", "extra": len(extra), "removals": removals, "xshares": xshares, "impact": await _impact(db, fac, [r["id"] for r in removals if r["how"] != "unjoin"]),
             "hours": {f"{k[0]}|{k[1]}": max(hrs(x) for x in mins if x[:2] == k[:2]) for k in mins},
             "sheets": [{"index": i, "name": s["name"], "department_raw": s.get("department_raw", ""), "department_id": s.get("department_id") or "",
                         "department_name": deps.get(s.get("department_id"), ""), "level": s.get("level"), "section": s.get("section") or "", "rows": s.get("rows", 0),
@@ -539,7 +623,7 @@ def _public(b: dict, an: dict) -> dict:
 
 # ───────────────────────── القالب ─────────────────────────
 @router.get("/schedule-upload/template")
-async def upload_template(faculty_id: str, department_id: str = "", current_user: dict = Depends(get_current_user)):
+async def upload_template(faculty_id: str, department_id: str = "", with_schedule: bool = False, current_user: dict = Depends(get_current_user)):
     _can(current_user)
     from openpyxl import Workbook
     from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
@@ -562,6 +646,20 @@ async def upload_template(faculty_id: str, department_id: str = "", current_user
         q = {"department_id": {"$in": list(deps)}, "is_active": {"$ne": False}, **({"term": semdoc["term"]} if (semdoc or {}).get("term") else {})}
         async for c in db.curriculum_courses.find(q, {"department_id": 1, "level": 1}):
             groups.add((c["department_id"], int(c.get("level") or 1), ""))
+    filled = {}
+    if with_schedule:  # 🔄 «طلب تحديث»: النموذج نفسه معبأً بالجدول القائم ليُعدَّل ويُرفع في خانة التحديث
+        tn = {str(t["_id"]): t.get("full_name", "") async for t in db.teachers.find({}, {"full_name": 1})}
+        rn = {str(r["_id"]): r.get("name", "") async for r in db.rooms.find({}, {"name": 1})}
+        groups = set()
+        async for s in db.weekly_schedule.find({"department_id": {"$in": list(deps)}}):
+            if s.get("group"):
+                continue
+            c = await db.courses.find_one({"_id": ObjectId(s["course_id"])}, {"name": 1}) if ObjectId.is_valid(s.get("course_id") or "") else None
+            g = (s["department_id"], int(s.get("level") or 1), s.get("section") or "")
+            groups.add(g)
+            filled[(g, s.get("day"), s.get("slot_number"))] = "\n".join(x for x in ((c or {}).get("name", ""), tn.get(s.get("teacher_id") or "", ""), rn.get(s.get("room_id") or "", "")) if x)
+        if not groups:
+            raise HTTPException(status_code=400, detail="لا يوجد جدول قائم لهذا النطاق")
     groups = sorted(groups, key=lambda g: (deps[g[0]], g[1], g[2])) or [(k, 1, "") for k in deps]
     wb = Workbook()
     wb.remove(wb.active)
@@ -588,7 +686,7 @@ async def upload_template(faculty_id: str, department_id: str = "", current_user
         for r, d in enumerate(wdays, 8):
             ws.row_dimensions[r].height = 62
             for c in range(1, len(cols) + 1):
-                x = ws.cell(row=r, column=c, value=d if c == 1 else None)
+                x = ws.cell(row=r, column=c, value=d if c == 1 else filled.get(((dep, lvl, sec), d, sorted(tpl)[c - 2])))
                 x.alignment, x.border = mid, box
                 if c == 1:
                     x.font = Font(bold=True)
@@ -605,7 +703,7 @@ async def upload_template(faculty_id: str, department_id: str = "", current_user
     wb.save(buf)
     buf.seek(0)
     return StreamingResponse(buf, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                             headers={"Content-Disposition": f"attachment; filename*=UTF-8''{__import__('urllib.parse').parse.quote('نموذج البرنامج الأسبوعي ' + export_stamp())}.xlsx"})
+                             headers={"Content-Disposition": f"attachment; filename*=UTF-8''{__import__('urllib.parse').parse.quote(('تحديث الجدول الأسبوعي ' if with_schedule else 'نموذج البرنامج الأسبوعي ') + export_stamp())}.xlsx"})
 
 
 # ───────────────────────── الرفع والمعاينة ─────────────────────────
@@ -874,21 +972,36 @@ async def _join_existing(db, e: dict, user: dict) -> str:
     return str(r.inserted_id)
 
 
-async def _unjoin(db, sid: str) -> int:
+async def _unjoin(db, sid: str, always: bool = False) -> int:
     """التراجع عن الضم: تُحذف خانة الشعبة المضمومة وحدها، والخانة القائمة تبقى (وتعود منفردة إن لم يبق معها غيرها)"""
     s = await db.weekly_schedule.find_one({"_id": ObjectId(sid)})
     if not s:
         return 0
     await db.weekly_schedule.delete_one({"_id": s["_id"]})
     rest = await db.weekly_schedule.find({"merge_group_id": s.get("merge_group_id")}).to_list(50)
-    if len(rest) == 1 and s.get("joined_fresh_group"):
+    if len(rest) == 1 and (always or s.get("joined_fresh_group")):
         await db.weekly_schedule.update_one({"_id": rest[0]["_id"]}, {"$unset": {"merge_group_id": "", "merge_key": ""}})
     await W._sync_course_shared_links(db, s.get("course_id"))
     return 1
 
 
-async def _run_commit(db, b: dict, todo: list, user: dict):
+async def _run_commit(db, b: dict, todo: list, user: dict, removals: tuple = ()):
     srv, res, ok, ids = _server(), [], 0, []
+    wiped = 0
+    if removals:  # 🔄 وضع التحديث: تُحفظ نسخة ثم تُمسح الخانات القائمة التي ليست في الملف
+        docs = await db.weekly_schedule.find({"_id": {"$in": [ObjectId(r["id"]) for r in removals]}}).to_list(5000)
+        await db.schedule_upload_batches.update_one({"_id": b["_id"]}, {"$set": {"removed_slots": docs}})
+        for r in removals:
+            try:
+                if r["how"] == "unjoin":
+                    wiped += await _unjoin(db, r["id"], always=True)
+                elif await db.weekly_schedule.find_one({"_id": ObjectId(r["id"])}):
+                    await W.delete_schedule_slot(r["id"], user)
+                    wiped += 1
+                elif r["how"] == "group":
+                    wiped += 1
+            except Exception as x:  # noqa: BLE001
+                res.append({"i": -1, "ok": False, "slot_id": None, "error": f"تعذّر مسح «{r['course']}» ({r['label']}): {getattr(x, 'detail', x)}"})
     done_course = set()
     subs = [e for e in todo if e.get("share_of") is not None or e.get("join")]
     todo = [e for e in todo if e.get("share_of") is None and not e.get("join")]
@@ -907,10 +1020,11 @@ async def _run_commit(db, b: dict, todo: list, user: dict):
                     err = f"لم يُسند المدرس للمقرر ({x.detail}) — الخانة أُضيفت"
             tok = W._PREF_ACK.set(any(c["key"].split(":")[0] in ("unavail", "max") for c in e["cases"]))
             try:
+                hd, hl, hs = e.get("home") or (e["dep"], e["level"], e["section"])
                 r = await W.create_schedule_slot(W.ScheduleSlotCreate(
-                    faculty_id=b["faculty_id"], department_id=e["dep"], level=int(e["level"]), section=e["section"], day=e["day"], slot_number=e["n"],
+                    faculty_id=b["faculty_id"], department_id=hd, level=int(hl), section=hs, day=e["day"], slot_number=e["n"],
                     course_id=e["c"], teacher_id=e["t"], room_id=e["r"], group=e["g"] or None,
-                    merge_with=[W.MergeTarget(department_id=d, level=lv, section=sc) for d, lv, sc in e.get("merge") or [] if (e["i"], d, lv, sc) in live_subs] or None), user)
+                    merge_with=[W.MergeTarget(department_id=d, level=lv, section=sc) for d, lv, sc in e.get("merge") or [] if e.get("xall") or (e["i"], d, lv, sc) in live_subs] or None), user)
             finally:
                 W._PREF_ACK.reset(tok)
             sid = r["id"]
@@ -924,7 +1038,7 @@ async def _run_commit(db, b: dict, todo: list, user: dict):
         res.append({"i": e["i"], "ok": bool(sid), "slot_id": sid, "error": err})
         if k % 5 == 4 or k == len(todo) - 1:
             await db.schedule_upload_batches.update_one({"_id": b["_id"]}, {"$set": {"progress": {"done": k + 1, "total": len(todo), "ok": ok, "stage": "إضافة الخانات"}}})
-    by_i = {r["i"]: r for r in res}
+    by_i = {r["i"]: r for r in res if r["i"] >= 0}
     for e in subs:  # خانات الشعب المشاركة كُتبت مع أساسها
         if e.get("join"):
             try:
@@ -948,7 +1062,7 @@ async def _run_commit(db, b: dict, todo: list, user: dict):
         except Exception as x:  # noqa: BLE001
             by_i[e["i"]]["error"] = f"أُضيفت بوقت الفترة — تعذّر تثبيت وقت الملف: {x}"
     await db.schedule_upload_batches.update_one({"_id": b["_id"]}, {"$set": {
-        "status": "committed", "created_slot_ids": ids, "joined_slot_ids": joined, "results": {"created": ok, "failed": [r for r in res if not r["ok"]], "notes": [r for r in res if r["ok"] and r["error"]]},
+        "status": "committed", "created_slot_ids": ids, "joined_slot_ids": joined, "results": {"created": ok, "removed": wiped, "failed": [r for r in res if not r["ok"]], "notes": [r for r in res if r["ok"] and r["error"]]},
         "progress": {"done": len(todo), "total": len(todo), "ok": ok, "stage": "اكتمل"}, "committed_at": datetime.now(timezone.utc).isoformat()}})
     await log_activity(user, "schedule_upload_commit", "weekly_schedule", str(b["_id"]), b.get("filename", ""),
                        {"summary": f"اعتماد رفع البرنامج الأسبوعي «{b.get('filename', '')}»: {ok} خانة من {len(todo)}"})
@@ -961,7 +1075,7 @@ def _spawn(coro):
 
 
 @router.post("/schedule-upload/batches/{batch_id}/commit")
-async def commit_batch(batch_id: str, current_user: dict = Depends(get_current_user)):
+async def commit_batch(batch_id: str, confirm_remove: bool = False, current_user: dict = Depends(get_current_user)):
     db = get_db()
     b = await _batch(db, current_user, batch_id)
     _draft(b)
@@ -972,14 +1086,19 @@ async def commit_batch(batch_id: str, current_user: dict = Depends(get_current_u
     if c["blocked"] or c["warn"]:
         raise HTTPException(status_code=409, detail=f"لا يمكن الاعتماد: {c['blocked']} خانة بها مشكلة و{c['warn']} تنتظر موافقة. عالجها أو تخطَّها أولاً.")
     todo = [an["eff"][r["i"]] for r in an["rows"] if r["status"] == "ok"]
-    if not todo:
+    rem = an["removals"]
+    if any(x["choice"] is None for x in an["xshares"]):
+        raise HTTPException(status_code=409, detail="بقيت محاضرات مشتركة مع شعب خارج الملف تنتظر قراراً")
+    if rem and not confirm_remove:
+        raise HTTPException(status_code=409, detail=f"هذا التحديث يمسح {len(rem)} خانة قائمة — يلزم تأكيد صريح")
+    if not todo and not rem:
         raise HTTPException(status_code=400, detail="لا توجد خانات جديدة للإضافة")
     got = await db.schedule_upload_batches.update_one({"_id": b["_id"], "status": "draft"},
                                                       {"$set": {"status": "committing", "progress": {"done": 0, "total": len(todo), "ok": 0, "stage": "إضافة الخانات"}}})
     if not got.modified_count:
         raise HTTPException(status_code=409, detail="الدفعة قيد التنفيذ")
-    _spawn(_run_commit(db, b, todo, current_user))
-    return {"message": f"بدأ إضافة {len(todo)} خانة", "total": len(todo)}
+    _spawn(_run_commit(db, b, todo, current_user, tuple(rem)))
+    return {"message": (f"تُمسح {len(rem)} خانة قائمة ثم " if rem else "") + f"بدأ إضافة {len(todo)} خانة", "total": len(todo)}
 
 
 async def _run_rollback(db, b: dict, user: dict):
@@ -995,13 +1114,36 @@ async def _run_rollback(db, b: dict, user: dict):
             pass
         if k % 5 == 4:
             await db.schedule_upload_batches.update_one({"_id": b["_id"]}, {"$set": {"progress": {"done": k + 1, "total": len(ids), "ok": n, "stage": "حذف الخانات"}}})
+    back = lost = 0
+    for d in b.get("removed_slots") or []:  # ↩️ إعادة الخانات التي مسحها التحديث (المحاضرات المحذوفة تُعاد بالتوليد)
+        if await db.weekly_schedule.find_one({"_id": d["_id"]}):
+            continue
+        try:
+            solo = []
+            if d.get("merge_group_id"):  # شريك صار منفرداً عند الإخراج: يُعاد ربطه أولاً ليُقبل الإدراج
+                solo = await db.weekly_schedule.find({"course_id": d.get("course_id"), "teacher_id": d.get("teacher_id"), "day": d.get("day"), "slot_number": d.get("slot_number"),
+                                                      "merge_group_id": {"$in": [None, ""]}}).to_list(20)
+                for m in solo:
+                    await db.weekly_schedule.update_one({"_id": m["_id"]}, {"$set": {
+                        "merge_group_id": d["merge_group_id"], "merge_key": f"{d['merge_group_id']}:{m.get('department_id', '')}:{m.get('level')}:{m.get('section', '') or ''}"}})
+            try:
+                await db.weekly_schedule.insert_one(d)
+            except Exception:
+                for m in solo:
+                    await db.weekly_schedule.update_one({"_id": m["_id"]}, {"$unset": {"merge_group_id": "", "merge_key": ""}})
+                raise
+            back += 1
+            if d.get("course_id"):
+                await W._sync_course_shared_links(db, d["course_id"])
+        except Exception:  # noqa: BLE001
+            lost += 1
     gone = 0
     for cid in b.get("created_course_ids") or []:
         if await db.weekly_schedule.find_one({"course_id": cid}) or await db.enrollments.find_one({"course_id": cid}) or await db.lectures.find_one({"course_id": cid}):
             continue
         gone += (await db.courses.update_one({"_id": ObjectId(cid), "upload_batch_id": str(b["_id"]), "is_deleted": {"$ne": True}},
                                              {"$set": {"is_deleted": True, "is_active": False, "deleted_at": datetime.now(timezone.utc)}})).modified_count
-    await db.schedule_upload_batches.update_one({"_id": b["_id"]}, {"$set": {"status": "rolled_back", "rollback": {"slots": n, "courses": gone},
+    await db.schedule_upload_batches.update_one({"_id": b["_id"]}, {"$set": {"status": "rolled_back", "rollback": {"slots": n, "courses": gone, "restored": back, "restore_failed": lost},
                                                                               "progress": {"done": len(ids), "total": len(ids), "ok": n, "stage": "اكتمل التراجع"}}})
     await log_activity(user, "schedule_upload_rollback", "weekly_schedule", str(b["_id"]), b.get("filename", ""),
                        {"summary": f"تراجع عن رفع «{b.get('filename', '')}»: حُذفت {n} خانة و{gone} مقرراً مولَّداً"})

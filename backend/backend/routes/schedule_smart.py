@@ -217,6 +217,13 @@ def _view(b: dict, an: dict) -> dict:
                     **({"hours": an["hours"].get(f"{U._ckey(nm['raw'])}|{nm['ctx']}", 3)} if nm["kind"] == "course" else {}),
                     "candidates": nm["candidates"] if nm["kind"] == "course" else an["options"]["teachers" if nm["kind"] == "teacher" else "rooms"]})
     dec += [{"type": "case", "key": c["key"], "text": c["text"], "count": c["rows"]} for c in an["cases"] if not c["acked"]]
+    need_mode = not an["mode"] and an["extra"] > 0
+    if need_mode:
+        dec.append({"type": "mode", "extra": an["extra"], "text": f"لشعب هذا الملف جدول قائم، وفيه {an['extra']} خانة ليست في الملف (أو تغيّرت فيه). هل تريد أن يصير الجدول مطابقاً للملف، أم تُضاف خانات الملف فقط ويبقى القديم كما هو؟"})
+    for x in an["xshares"]:
+        if x["choice"] is None:
+            what = (f"الملف يغيّر مدرسها أو قاعتها في الموعد نفسه" if x["changed"] else f"الملف ينقلها إلى {x['moved_to']}") if x["moved_to"] else "ليست في الملف"
+            dec.append({"type": "xshare", **x, "text": f"«{x['course']}» ({x['when']}) محاضرة مشتركة بين {x['where']} (في الملف) و {x['others']} (خارج الملف) — {what}."})
     ask = {i for s in an["shares"] if s["yes"] is None for i in s["rows"]}  # يُسأل عن الاشتراك أولاً بدل عرضه تعارضاً
     dec += [{"type": "share", **s, "text": f"{s['teacher']} — {s['when']}: " + " و ".join(f"«{m['course']}» ({m['where']})" for m in s["members"])
              + (f" مع خانة قائمة في الجدول «{s['existing']['course']}» ({s['existing']['where']})" if s.get("existing") else "") + " — المدرس والوقت واحد"
@@ -234,15 +241,16 @@ def _view(b: dict, an: dict) -> dict:
             dec.append({"type": "row", "i": r["i"], "text": f"{r['label']} — {r['course']}: " + "؛ ".join(rest)})
     dec += [{**g, "text": f"«{g['course']}» — {g['where']}: {len(g['rows'])} خانة لم يُكتب لها مدرس في الملف", "candidates": an["options"]["teachers"]} for g in nt.values()]
     ready = sum(1 for r in rows if r["status"] == "ok" or gen_only(r))
-    return {"id": str(b["_id"]), "filename": b.get("filename", ""), "status": b.get("status"), "semester_name": an["semester_name"], "progress": b.get("progress"), "results": b.get("results"),
+    return {"id": str(b["_id"]), "filename": b.get("filename", ""), "status": b.get("status"), "semester_name": an["semester_name"], "progress": b.get("progress"), "results": b.get("results"), "rollback": b.get("rollback"),
             "counts": {"total": len(rows), "ready": ready, "exists": an["counts"]["exists"], "skipped": an["counts"]["skipped"], "to_generate": len(an["missing"]), "to_create": len(an["new"]), "pending": len(rows) - ready - an["counts"]["exists"]},
+            "mode": an["mode"], "need_mode": need_mode, "removals": an["removals"], "impact": an["impact"], "xdone": [x for x in an["xshares"] if x["choice"]],
             "generate": [f"{m['name']} — {m['where']}" for m in an["missing"]], "new": an["new"], "shared": [s for s in an["shares"] if s["yes"]], "auto": sm.get("auto", []), "ai_error": sm.get("ai_error", ""), "read_notes": b.get("parse_errors") or [],
             "decisions": dec, "options": an["options"], "sheets": an["sheets"],
             "pending_rows": [{"i": r["i"], "text": f"{r['label']} — {r['course']}: " + "؛ ".join(r["issues"])} for r in rows if r["status"] in ("blocked", "warn") and not gen_only(r)][:60]}
 
 
 @router.post("/schedule-upload/smart")
-async def smart_start(faculty_id: str = Form(...), department_id: str = Form(""), file: UploadFile = File(...), current_user: dict = Depends(get_current_user)):
+async def smart_start(faculty_id: str = Form(...), department_id: str = Form(""), mode: str = Form(""), file: UploadFile = File(...), current_user: dict = Depends(get_current_user)):
     """PDF ← قراءة ومطابقة في الخلفية ← دفعة جاهزة للقرارات"""
     U._can(current_user)
     db = get_db()
@@ -287,7 +295,7 @@ async def smart_start(faculty_id: str = Form(...), department_id: str = Form("")
     async def after(xlsx: bytes) -> dict:
         from openpyxl import load_workbook
         try:
-            made = await U._make_batch(db, current_user, faculty_id, sem, load_workbook(io.BytesIO(xlsx), data_only=True), name, {"source": "smart_pdf"})  # المصدر: أي ملف عبر البناء الذكي
+            made = await U._make_batch(db, current_user, faculty_id, sem, load_workbook(io.BytesIO(xlsx), data_only=True), name, {"source": "smart_pdf", **({"mode": "sync"} if mode == "sync" else {})})  # المصدر: أي ملف عبر البناء الذكي
             return await _resolve(db, current_user, made["id"], department_id)
         except HTTPException as e:
             logging.warning(f"[schedule smart] {name}: {e.detail}")
@@ -376,8 +384,33 @@ async def smart_share(batch_id: str, data: ShareIn, current_user: dict = Depends
     return {"message": "تم"}
 
 
+class ModeIn(BaseModel):
+    mode: str = ""  # sync = طابق الملف (يمسح ما ليس فيه) | add = أضف فقط | "" = إعادة السؤال
+    key: str = ""  # قرار محاضرة مشتركة مع شعبة خارج الملف
+    choice: Optional[str] = None  # all | detach | keep
+
+
+@router.post("/schedule-upload/smart/{batch_id}/mode")
+async def smart_mode(batch_id: str, data: ModeIn, current_user: dict = Depends(get_current_user)):
+    db = get_db()
+    b = await U._batch(db, current_user, batch_id)
+    U._draft(b)
+    if data.key:
+        if data.choice not in (None, "all", "detach", "keep"):
+            raise HTTPException(status_code=400, detail="خيار غير صالح")
+        await db.schedule_upload_batches.update_one({"_id": b["_id"]}, {"$pull": {"xshares": {"key": data.key}}})
+        if data.choice:
+            await db.schedule_upload_batches.update_one({"_id": b["_id"]}, {"$push": {"xshares": {"key": data.key, "choice": data.choice}}})
+    else:
+        if data.mode not in ("", "sync", "add"):
+            raise HTTPException(status_code=400, detail="خيار غير صالح")
+        await db.schedule_upload_batches.update_one({"_id": b["_id"]}, {"$set": {"mode": data.mode}})
+    return {"message": "تم"}
+
+
 class BuildIn(BaseModel):
     skip_pending: bool = False
+    confirm_remove: bool = False
 
 
 @router.post("/schedule-upload/smart/{batch_id}/build")
@@ -388,6 +421,12 @@ async def smart_build(batch_id: str, data: BuildIn, current_user: dict = Depends
     U._draft(b)
     an = await U._analyze(db, b)
     acked = {c["key"] for c in an["cases"] if c["acked"]}
+    if (not an["mode"] and an["extra"]) or any(x["choice"] is None for x in an["xshares"]):
+        raise HTTPException(status_code=409, detail="حدّد أولاً: مطابقة الجدول للملف أم الإضافة فقط، وقرار المحاضرات المشتركة مع شعب خارج الملف")
+    if an["removals"] and data.skip_pending:
+        raise HTTPException(status_code=409, detail="في وضع التحديث لا يُبنى جزء ويُترك جزء: احسم الخانات المعلّقة أو اتركها واحدة واحدة حتى لا تُمسح خانة دون بديلها")
+    if an["removals"] and not data.confirm_remove:
+        raise HTTPException(status_code=409, detail=f"هذا التحديث يمسح {len(an['removals'])} خانة قائمة — يلزم تأكيد صريح")
     pre = [r for r in an["rows"] if r["status"] in ("blocked", "warn") and not (r["issues"] in ([GEN], [U.NEW]) and all(k in acked for k in r["cases"]))]
     if pre and not data.skip_pending:  # لا يُولَّد شيء قبل حسم القرارات
         raise HTTPException(status_code=409, detail=f"بقيت {len(pre)} خانة تحتاج قراراً — عالجها أو اختر «ابنِ الجاهز واترك الباقي»")
@@ -400,5 +439,5 @@ async def smart_build(batch_id: str, data: BuildIn, current_user: dict = Depends
         raise HTTPException(status_code=409, detail=f"بقيت {len(left)} خانة تحتاج قراراً — عالجها أو اختر «ابنِ الجاهز واترك الباقي»")
     if left:
         await db.schedule_upload_batches.update_one({"_id": b["_id"]}, {"$set": {**{f"rows.{i}.skip": True for i in left}, "smart.left": len(left)}})
-    out = await U.commit_batch(batch_id, current_user)
+    out = await U.commit_batch(batch_id, data.confirm_remove, current_user)
     return {**out, "generated": made, "left": len(left), "added": added, "message": (f"وُلّد {made} مقرراً من الخطة. " if made else "") + (f"أُضيف {added} مقرراً جديداً من الاستيراد. " if added else "") + out["message"] + (f" — تُركت {len(left)} خانة بلا بناء" if left else "")}
