@@ -66,7 +66,7 @@ def _times(txt):
             s += 720
         while e <= s:
             e += 720
-        if e - s <= 240:
+        if e - s <= 420:  # حتى يوم كامل (OFF 08:00-14:00) أو محاضرة ممتدة على ثلاث فترات
             return _ss._hm(s), _ss._hm(e)
     return None, None
 
@@ -335,6 +335,7 @@ async def _analyze(db, b: dict) -> dict:
         mk = (_ckey(row["course_raw"]), f"{dep}:{lvl}", sec)
         mins[mk] = mins.get(mk, 0) + max((e["z"] or 0) - (e["a"] or 0), 0)
         graw = str(row.get("group_raw") or "").strip()
+        e["graw"] = graw
         gfound = next((x for x in (cdoc or {}).get("groups") or [] if _ckey(x.get("name")) == _ckey(graw) or str(x.get("key")) == graw or str(x.get("key")) == _digits(graw).strip()), None) if graw else None
         if graw and not gfound:  # 👥 مجموعة في الملف غير معرّفة في المقرر: تُنشأ فارغة بقرار، ولا تُرفض
             gk = mk[:2]
@@ -507,7 +508,7 @@ async def _analyze(db, b: dict) -> dict:
             prim["merge"].append((m["dep"], int(m["level"]), m["section"]))
     file_occ = {}
     for e in live:
-        file_occ.setdefault(e["day"], []).append({"src": "file", "id": e["i"], "t": e["t"], "r": e["r"], "c": e["c"], "g": e["g"],
+        file_occ.setdefault(e["day"], []).append({"src": "file", "id": e["i"], "t": e["t"], "r": e["r"], "c": e["c"], "g": e["g"] or e.get("graw") or "",
                                                  "sec": (e["dep"], int(e["level"] or 0), _norm(e["section"])), "n": e["n"], "a": e["a"], "z": e["z"]})
     cteach = {}
     for e in live:
@@ -543,7 +544,7 @@ async def _analyze(db, b: dict) -> dict:
                 e["issues"].append(f"تعارض مدرس مع {_where(o)}")
             if e["r"] and o["r"] == e["r"]:
                 e["issues"].append(f"تعارض قاعة مع {_where(o)}")
-            if o["sec"] == sec and not (e["g"] and o["g"]):
+            if o["sec"] == sec and not ((e["g"] or e.get("graw")) and o["g"]):  # مجموعتان متوازيتان (ولو لم تُعرَّفا بعد) ليستا تعارضاً
                 e["issues"].append(f"تعارض شعبة مع {_where(o)}")
         if e["c"] and len(cteach.get(e["c"], ())) > 1:
             e["issues"].append("المقرر نفسه له أكثر من مدرس في الملف لهذه الشعبة")
@@ -753,6 +754,13 @@ async def create_batch(faculty_id: str = Form(...), file: UploadFile = File(...)
     return await _make_batch(db, current_user, faculty_id, sem, wb, file.filename or "")
 
 
+def _file_level(filename: str) -> Optional[int]:
+    """المستوى من اسم الملف («… المستوى الثالث.docx») حين لا تذكره ترويسة الجدول — يُهمل إن ذُكرت عدة مستويات"""
+    m = re.findall(r"(?:المستوى|مستوى|level)\s*[:\-_]?\s*([^\s._()]+)", filename or "", re.I)
+    lv = {_level(x) for x in m if len(re.findall(r"\d+", _digits(x))) <= 1}
+    return lv.pop() if len(lv) == 1 and None not in lv else None
+
+
 async def _make_batch(db, current_user: dict, faculty_id: str, sem: str, wb, filename: str, extra: Optional[dict] = None) -> dict:
     tpl, _ = await _tpl(db, faculty_id)
     nums = sorted(tpl)
@@ -766,7 +774,7 @@ async def _make_batch(db, current_user: dict, faculty_id: str, sem: str, wb, fil
         meta = p.get("meta") or {}
         draw = meta.get("department", "")
         sh = {"name": ws.title, "department_raw": draw, "department_id": dn.get(_ckey(draw)) or da.get(_ckey(draw)) or "",
-              "level": _level(meta.get("level") or "") or _level(ws.title), "section": (meta.get("section") or "").strip(), "rows": 0}
+              "level": _level(meta.get("level") or "") or _file_level(filename) or (None if re.fullmatch(r"(ص|جدول|ورقه|ورقة|sheet)\s*\d+", ws.title.strip(), re.I) else _level(ws.title)), "section": (meta.get("section") or "").strip(), "rows": 0}
         if p.get("error"):
             sh["error"] = p["error"]
             errors.append(f"ورقة «{ws.title}»: {p['error']} — تُخطّيت")

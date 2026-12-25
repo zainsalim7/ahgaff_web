@@ -65,7 +65,7 @@ def _hm_range(t) -> str:
     a, b = (int(h) * 60 + int(mm or 0) for h, mm in m)
     a, b = (a + 720 if a < 7 * 60 else a), (b + 720 if b < 7 * 60 else b)
     a, b = min(a, b), max(a, b)
-    return f"{a // 60:02d}:{a % 60:02d}-{b // 60:02d}:{b % 60:02d}" if 0 < b - a <= 240 else ""
+    return f"{a // 60:02d}:{a % 60:02d}-{b // 60:02d}:{b % 60:02d}" if 0 < b - a <= 420 else ""
 
 
 def _spawn(coro):
