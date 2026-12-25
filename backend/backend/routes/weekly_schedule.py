@@ -3187,7 +3187,7 @@ async def export_visual_pdf(
                         sec = s.get("section")
                         if sec and not section and not hide_section:
                             name += f" - شعبة {sec}"
-                        lines.append((name, "#0d47a1" if s.get("group") else None))
+                        lines.append((name, "#94a3b8" if s.get("is_free") else ("#0d47a1" if s.get("group") else None)))
                         if teacher.get("full_name") and not teacher_id and not suppress_teacher:
                             lines.append((teacher.get("full_name", ""), None))
                         if room.get("name") and not room_id:
@@ -3447,7 +3447,10 @@ async def export_visual_excel(
                 c.fill = empty_fill if not cell_val else cell_fill
                 c.alignment = center
                 c.border = border
-                c.font = Font(size=10)
+                _all_free = bool(cell_slots) and all(x.get("is_free") for x in cell_slots)
+                c.font = Font(size=10, italic=True, color="94A3B8") if _all_free else Font(size=10)
+                if _all_free:
+                    c.fill = empty_fill
             # 🕐 دمج خلايا المقررات ذات الوقت الممتد مع الفترات التالية الفارغة
             span_fill = PatternFill(start_color="fffde7", end_color="fffde7", fill_type="solid")
             for i, ts in enumerate(time_slots_cfg):
