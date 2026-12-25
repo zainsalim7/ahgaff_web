@@ -137,13 +137,20 @@ async def _read_text(db, kind: str, text: str) -> dict:
         chat = _build_chat(st, str(uuid.uuid4()), "تقرأ جداول المحاضرات وتعيد JSON فقط.", timeout=240).with_params(timeout=240, max_tokens=8000 if st["provider"] == "deepseek" else 32000)
     except HTTPException as e:
         raise ValueError(str(e.detail))
-    out = []
-    async for ev in chat.stream_message(UserMessage(text=P.PROMPT + TEXT_NOTE.format(kind=kind) + text[:40000])):
-        if isinstance(ev, TextDelta):
-            out.append(ev.content)
-        elif isinstance(ev, StreamDone):
-            break
-    return P._parse_reply("".join(out))
+    for attempt in range(3):  # النموذج يعيد أحياناً رداً فارغاً أو مبتوراً: تُعاد المحاولة قبل إبلاغ المستخدم
+        out = []
+        async for ev in chat.stream_message(UserMessage(text=P.PROMPT + TEXT_NOTE.format(kind=kind) + text[:40000])):
+            if isinstance(ev, TextDelta):
+                out.append(ev.content)
+            elif isinstance(ev, StreamDone):
+                break
+        try:
+            return P._parse_reply("".join(out))
+        except ValueError as e:
+            logging.warning(f"[schedule smart] read attempt {attempt + 1}: {e} — reply[:200]={''.join(out)[:200]!r}")
+            if attempt == 2:
+                raise
+            chat = _build_chat(st, str(uuid.uuid4()), "تقرأ جداول المحاضرات وتعيد JSON فقط.", timeout=240).with_params(timeout=240, max_tokens=8000 if st["provider"] == "deepseek" else 32000)
 
 
 async def _alias(db, fac: str, kind: str, raw: str, ctx: str, target: str, by: str):
