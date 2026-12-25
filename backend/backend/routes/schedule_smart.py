@@ -84,12 +84,26 @@ def _docx_blocks(raw: bytes) -> list:
     from docx.text.paragraph import Paragraph
     doc = Document(io.BytesIO(raw))
     parts, head = [], []
+    W_NS = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+
+    def boxes(el) -> list:
+        """نصوص مربعات النص (ترويسة المستوى/القسم/القاعة تُكتب فيها غالباً) — python-docx لا يقرؤها"""
+        out = []
+        for bx in el.iter(W_NS + "txbxContent"):
+            for bp in bx.iter(W_NS + "p"):
+                t = _clean("".join(x.text or "" for x in bp.iter(W_NS + "t")))
+                if t and t not in out:
+                    out.append(t)
+        return out
+
     for el in doc.element.body.iterchildren():
         if el.tag.endswith("}p"):
             t = Paragraph(el, doc).text.strip()
             if t:
                 head.append(t)
+            head += [x for x in boxes(el) if x not in head]
         elif el.tag.endswith("}tbl"):
+            head += [x for x in boxes(el) if x not in head]
             lines = []
             for row in Table(el, doc).rows:
                 cells, prev = [], None
@@ -101,6 +115,8 @@ def _docx_blocks(raw: bytes) -> list:
             if len(lines) >= 3:
                 parts.append("\n".join(head[-6:] + lines))
             head = []
+    if head and len(parts) == 1 and "ترويسة" not in parts[0]:  # مربعات نص مثبتة بعد الجدول الوحيد
+        parts[0] = "\n".join(head[-6:]) + "\n" + parts[0]
     out, buf = [], ""
     for ptxt in parts:
         if buf and len(buf) + len(ptxt) > MAXC:
