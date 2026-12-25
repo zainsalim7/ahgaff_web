@@ -596,7 +596,9 @@ function WeeklyScheduleInner({ readOnly }: { readOnly: boolean }) {
   // ============= Visual Export =============
   const [showExportModal, setShowExportModal] = useState(false);
   const [exportFormat, setExportFormat] = useState<'pdf' | 'excel'>('pdf');
-  const [exportScope, setExportScope] = useState<'all' | 'teacher' | 'all_teachers' | 'room' | 'section' | 'department'>('all');
+  const [exportScope, setExportScope] = useState<'all' | 'teacher' | 'all_teachers' | 'room' | 'section' | 'department' | 'combined'>('all');
+  const [cmbGroups, setCmbGroups] = useState<{ key: string; label: string }[]>([]);
+  const [cmbPick, setCmbPick] = useState<string[]>([]);
   const [exportTeacherId, setExportTeacherId] = useState('');
   const [exportTeacherSearch, setExportTeacherSearch] = useState('');
   const [exportRoomId, setExportRoomId] = useState('');
@@ -629,9 +631,16 @@ function WeeklyScheduleInner({ readOnly }: { readOnly: boolean }) {
   const exportReady =
     exportScope === 'all' ? true :
     exportScope === 'department' ? !!exportDept :
+    exportScope === 'combined' ? !!exportDept && cmbPick.length > 0 :
     exportScope === 'section' ? !!exportDept && !!exportLevel :
     exportScope === 'teacher' ? !!exportTeacherId :
     exportScope === 'room' ? !!exportRoomId : true;
+
+  useEffect(() => {
+    if (!showExportModal || exportScope !== 'combined' || !exportDept || !selectedFaculty) { setCmbGroups([]); setCmbPick([]); return; }
+    api.get('/weekly-schedule/export-combined/groups', { params: { faculty_id: selectedFaculty, department_id: exportDept } })
+      .then((r) => { setCmbGroups(r.data); setCmbPick(r.data.map((g: any) => g.key)); }).catch(() => { setCmbGroups([]); setCmbPick([]); });
+  }, [showExportModal, exportScope, exportDept, selectedFaculty]);
 
   const handleExport = async () => {
     if (!exportReady) { if (Platform.OS === 'web') window.alert('اختر نطاق التصدير أولاً (القسم/المستوى/الأستاذ/القاعة)'); return; }
@@ -648,6 +657,9 @@ function WeeklyScheduleInner({ readOnly }: { readOnly: boolean }) {
       params.room_id = exportRoomId;
     } else if (exportScope === 'department') {
       params.department_id = exportDept;
+    } else if (exportScope === 'combined') {
+      params.department_id = exportDept;
+      params.groups = cmbGroups.filter((g) => cmbPick.includes(g.key)).map((g) => g.key).join(',');
     } else if (exportScope === 'section') {
       params.department_id = exportDept;
       if (exportLevel) params.level = parseInt(exportLevel);
@@ -656,7 +668,7 @@ function WeeklyScheduleInner({ readOnly }: { readOnly: boolean }) {
 
     try {
       // نستخدم قناة axios الموحدة (API_URL الصحيح لكل بيئة + التوكن تلقائياً)
-      const res = await api.get(`/weekly-schedule/export-visual/${exportFormat}`, {
+      const res = await api.get(`/weekly-schedule/${exportScope === 'combined' ? 'export-combined' : 'export-visual'}/${exportFormat}`, {
         params,
         responseType: 'blob',
       });
@@ -2331,6 +2343,7 @@ function WeeklyScheduleInner({ readOnly }: { readOnly: boolean }) {
                 { v: 'teacher', l: '👨‍🏫 معلم محدد' },
                 { v: 'all_teachers', l: '👥 كل الأساتذة (جدول لكل أستاذ)' },
                 { v: 'room', l: '🏠 قاعة محددة' },
+                { v: 'combined', l: '🗂 شعب القسم متجاورة في ورقة واحدة' },
               ].map(o => (
                 <button key={o.v} onClick={() => setExportScope(o.v as any)} data-testid={`export-scope-${o.v}`}
                   style={{ padding: 8, borderRadius: 6, border: `1.5px solid ${exportScope === o.v ? '#00838f' : '#e0e0e0'}`, backgroundColor: exportScope === o.v ? '#e0f2f1' : '#fff', cursor: 'pointer', fontWeight: 600, fontSize: 12 }}>
@@ -2372,7 +2385,7 @@ function WeeklyScheduleInner({ readOnly }: { readOnly: boolean }) {
               </div>
             )}
 
-            {(exportScope === 'department' || exportScope === 'section' || exportScope === 'all_teachers') && (
+            {(exportScope === 'department' || exportScope === 'section' || exportScope === 'all_teachers' || exportScope === 'combined') && (
               <div style={{ marginBottom: 10 }}>
                 <label style={{ fontSize: 12, fontWeight: 700, color: '#444' }}>القسم {exportScope === 'all_teachers' ? '(اختياري — فارغ = كل الكلية)' : ''}</label>
                 <select value={exportDept} onChange={(e: any) => { setExportDept(e.target.value); setExportSection(''); }} data-testid="export-dept-select"
@@ -2403,8 +2416,24 @@ function WeeklyScheduleInner({ readOnly }: { readOnly: boolean }) {
               </div>
             )}
 
+            {exportScope === 'combined' && !!exportDept && (
+              <div style={{ marginBottom: 10 }} data-testid="export-combined-groups">
+                <label style={{ fontSize: 12, fontWeight: 700, color: '#444' }}>الشعب التي تظهر في الورقة (حتى 4 في الورقة، والزائد في ورقة تالية)</label>
+                {!selectedFaculty && <div style={{ fontSize: 12, color: '#b91c1c', marginTop: 4 }}>اختر الكلية في فلتر الجدول أولاً</div>}
+                {!!selectedFaculty && !cmbGroups.length && <div style={{ fontSize: 12, color: '#64748b', marginTop: 4 }}>لا يوجد جدول لهذا القسم</div>}
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 6 }}>
+                  {cmbGroups.map((g) => (
+                    <label key={g.key} style={{ display: 'flex', gap: 5, alignItems: 'center', padding: '6px 10px', borderRadius: 999, border: `1.5px solid ${cmbPick.includes(g.key) ? '#00838f' : '#e0e0e0'}`, backgroundColor: cmbPick.includes(g.key) ? '#e0f2f1' : '#fff', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>
+                      <input type="checkbox" checked={cmbPick.includes(g.key)} onChange={() => setCmbPick((p) => (p.includes(g.key) ? p.filter((x) => x !== g.key) : [...p, g.key]))} data-testid={`export-combined-group-${g.key}`} />{g.label}
+                    </label>
+                  ))}
+                </div>
+              </div>
+            )}
+
             <div style={{ backgroundColor: '#f5f5f5', borderRadius: 8, padding: 10, marginBottom: 14, fontSize: 11, color: '#555' }} data-testid="export-scope-hint">
-              💡 {exportScope === 'all' ? (selectedDept ? `تصدير كامل جدول القسم المحدد في الفلتر` : 'تصدير كامل جدول الكلية بكل أقسامها') :
+              💡 {exportScope === 'combined' ? (exportDept ? `ورقة أفقية تجمع ${cmbPick.length} شعبة من القسم متجاورة: الأيام من السبت، والوقت فوق كل محاضرة` : 'اختر القسم') :
+                  exportScope === 'all' ? (selectedDept ? `تصدير كامل جدول القسم المحدد في الفلتر` : 'تصدير كامل جدول الكلية بكل أقسامها') :
                   exportScope === 'department' ? (exportDept ? `سيتم تصدير جدول قسم: ${exportDeptOptions.find((d: any) => d.id === exportDept)?.name || ''}` : 'اختر القسم المطلوب تصديره') :
                   exportScope === 'section' ? (exportDept && exportLevel ? `سيتم التصدير لـ المستوى ${exportLevel}${exportSection ? ` شعبة ${exportSection}` : ' (كل الشعب)'} — قسم ${exportDeptOptions.find((d: any) => d.id === exportDept)?.name || ''}` : 'اختر القسم والمستوى (والشعبة اختيارياً)') :
                   exportScope === 'teacher' ? (exportTeacherId ? `تصدير جدول الأستاذ: ${allTeachers.find((t: any) => t.id === exportTeacherId)?.full_name || ''}` : 'اختر الأستاذ') :

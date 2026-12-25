@@ -243,6 +243,7 @@ from routes.schedule_resolver import router as schedule_resolver_router
 from routes.schedule_upload import router as schedule_upload_router
 from routes.schedule_upload_pdf import router as schedule_upload_pdf_router
 from routes.schedule_smart import router as schedule_smart_router
+from routes.schedule_combined import router as schedule_combined_router
 from routes.student_counts_report import router as student_counts_router
 from routes.stats_center import router as stats_center_router
 from routes.stats_center_pdf import router as stats_center_pdf_router
@@ -20099,6 +20100,7 @@ app.include_router(schedule_resolver_router, prefix="/api")
 app.include_router(schedule_upload_router, prefix="/api")
 app.include_router(schedule_upload_pdf_router, prefix="/api")
 app.include_router(schedule_smart_router, prefix="/api")
+app.include_router(schedule_combined_router, prefix="/api")
 app.include_router(student_counts_router, prefix="/api")
 app.include_router(stats_center_router, prefix="/api")
 app.include_router(stats_center_pdf_router, prefix="/api")
