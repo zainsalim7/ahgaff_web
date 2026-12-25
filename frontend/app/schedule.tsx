@@ -93,6 +93,16 @@ export default function ScheduleScreen() {
     } finally { setReverting(''); }
   };
 
+  const diagnoseDay = async () => {
+    try {
+      const d = (await api.get(`/lectures/day-diagnose?date=${selectedDate}`)).data;
+      const rows = Object.entries(d.groups || {}).map(([k, g]: any) => `• ${k}: ${g.lectures} محاضرة — تظهر ${g.shown}` +
+        (g.other_semester ? `، فصل آخر ${g.other_semester}` : '') + (g.course_inactive ? `، مقرر غير نشط ${g.course_inactive}` : '') + (g.course_missing ? `، مقرر محذوف ${g.course_missing}` : '') +
+        (g.no_semester_out_of_range ? `، بلا فصل وخارج تاريخه ${g.no_semester_out_of_range}` : '') + (g.beyond_500_cap ? `، بعد المقرر رقم 500 ${g.beyond_500_cap}` : ''));
+      window.alert(`تشخيص ${d.date}\nمحاضرات هذا التاريخ في القاعدة: ${d.lectures_on_date}\nالمقررات النشطة (كل الفصول): ${d.active_courses_total}\nالفصل المستخدم: ${d.active_semester_used?.name || '—'} (${d.active_semester_used?.start_date || ''} → ${d.active_semester_used?.end_date || ''})\nفصول معلَّمة نشطة: ${(d.semesters_marked_active || []).map((x: any) => x.name).join('، ')}\n\n${rows.join('\n') || 'لا توجد محاضرات مولَّدة بهذا التاريخ'}`);
+    } catch (e: any) { window.alert(e?.response?.data?.detail || 'تعذّر التشخيص'); }
+  };
+
   const fetchLectures = useCallback(async (date: string) => {
     try {
       setLoading(true);
@@ -415,6 +425,11 @@ export default function ScheduleScreen() {
                 <TouchableOpacity style={[n.qBtn, { backgroundColor: '#f1f5f9' }]} onPress={() => fetchLectures(selectedDate)} testID="refresh-btn">
                   <Ionicons name="refresh" size={14} color="#1a2540" /><Text style={n.qBtnText}>تحديث</Text>
                 </TouchableOpacity>
+                {user?.role === 'admin' && Platform.OS === 'web' && (
+                  <TouchableOpacity style={[n.qBtn, { backgroundColor: '#f1f5f9' }]} onPress={diagnoseDay} testID="day-diagnose-btn">
+                    <Ionicons name="search" size={14} color="#1a2540" /><Text style={n.qBtnText}>تشخيص اليوم</Text>
+                  </TouchableOpacity>
+                )}
                 {!isToday && (
                   <TouchableOpacity style={[n.qBtn, { backgroundColor: '#e3f2fd' }]} onPress={() => setSelectedDate(getToday())} testID="go-today-btn">
                     <Ionicons name="today-outline" size={14} color="#1565c0" /><Text style={[n.qBtnText, { color: '#1565c0' }]}>اليوم</Text>

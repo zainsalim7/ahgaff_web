@@ -125,7 +125,7 @@ export default function ScheduleUpload() {
             {!!fac && (
               <View style={card} testID="su-list-card">
                 <Text style={{ textAlign: 'right', fontWeight: '800', color: '#1a2540', fontSize: 15, marginBottom: 2 }}>آخر الملفات المرفوعة</Text>
-                <Text testID="build-number" style={{ textAlign: 'right', color: '#94a3b8', fontSize: 11 }}>رقم التحديث: واجهة 2027.01.07-4 · خادم {build || '…'}</Text>
+                <Text testID="build-number" style={{ textAlign: 'right', color: '#94a3b8', fontSize: 11 }}>رقم التحديث: واجهة 2027.01.07-5 · خادم {build || '…'}</Text>
                 <Text style={{ textAlign: 'right', color: '#64748b', fontSize: 12, marginBottom: 6 }}>المسودة تُفتح لإكمالها. الملف «المعتمد» يبقى لأنه سجل ما بُني ومنه «التراجع عن البناء». المسودات والمتراجَع عنها يمكن حذفها.</Text>
                 {!list.length && <Text style={{ textAlign: 'right', color: '#64748b', fontSize: 12.5 }}>لم يُرفع ملف لهذه الكلية بعد.</Text>}
                 {list.map((b) => (

@@ -634,7 +634,7 @@ async def root_health_check():
 @app.get("/api/health")
 async def api_health_check_direct():
     """Direct API health check endpoint"""
-    return {"status": "ok", "message": "Server is running", "build": "2027.01.07-4"}
+    return {"status": "ok", "message": "Server is running", "build": "2027.01.07-5"}
 
 @app.get("/")
 async def root():
@@ -8896,6 +8896,46 @@ async def get_all_schedule_lectures(
         "date": date,
         "total": len(result),
     }
+
+
+@api_router.get("/lectures/day-diagnose")
+async def diagnose_day_lectures(date: str, current_user: dict = Depends(get_current_user)):
+    """🔎 تشخيص (قراءة فقط): لماذا لا تظهر محاضرات يومٍ في الجدول اليومي — يعدّ محاضرات التاريخ لكل كلية/قسم ويبيّن سبب حجب كل مجموعة"""
+    if current_user["role"] != UserRole.ADMIN:
+        raise HTTPException(status_code=403, detail="غير مصرح")
+    from routes._active_semester import get_active_semester as _gas
+    sem = await _gas(db)
+    actives = [{"id": str(x["_id"]), "name": x.get("name", ""), "status": x.get("status"), "is_active": x.get("is_active")}
+               async for x in db.semesters.find({"$or": [{"status": "active"}, {"is_active": True}]})]
+    lecs = await db.lectures.find({"date": date}, {"course_id": 1, "semester_id": 1}).to_list(None)
+    cids = list({l.get("course_id") for l in lecs if l.get("course_id") and ObjectId.is_valid(str(l.get("course_id")))})
+    cmap = {str(c["_id"]): c async for c in db.courses.find({"_id": {"$in": [ObjectId(x) for x in cids]}}, {"department_id": 1, "is_active": 1, "semester_id": 1})}
+    deps = {str(d["_id"]): d async for d in db.departments.find({}, {"name": 1, "faculty_id": 1})}
+    facs = {str(f["_id"]): f.get("name", "") async for f in db.faculties.find({}, {"name": 1})}
+    first500 = {str(c["_id"]) async for c in db.courses.find({"is_active": True}, {"_id": 1}).limit(500)}
+    sd, ed = (sem or {}).get("start_date"), (sem or {}).get("end_date")
+    groups: dict = {}
+    for l in lecs:
+        c = cmap.get(str(l.get("course_id")))
+        d = deps.get(str((c or {}).get("department_id") or "")) or {}
+        key = f"{facs.get(str(d.get('faculty_id') or ''), 'بلا كلية')} / {d.get('name', 'بلا قسم')}"
+        g = groups.setdefault(key, {"lectures": 0, "shown": 0, "course_missing": 0, "course_inactive": 0, "other_semester": 0, "no_semester_out_of_range": 0, "beyond_500_cap": 0})
+        g["lectures"] += 1
+        ls = l.get("semester_id")
+        if not c:
+            g["course_missing"] += 1
+        elif c.get("is_active") is not True:
+            g["course_inactive"] += 1
+        elif sem and ls and str(ls) != sem["id"]:
+            g["other_semester"] += 1
+        elif sem and not ls and ((sd and date < sd) or (ed and date > ed)):
+            g["no_semester_out_of_range"] += 1
+        else:
+            g["shown"] += 1
+            if str(c["_id"]) not in first500:
+                g["beyond_500_cap"] += 1
+    return {"date": date, "active_semester_used": sem, "semesters_marked_active": actives, "active_courses_total": await db.courses.count_documents({"is_active": True}),
+            "lectures_on_date": len(lecs), "groups": groups}
 
 
 @api_router.get("/lectures/month/{year}/{month}")
