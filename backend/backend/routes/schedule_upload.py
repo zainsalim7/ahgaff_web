@@ -526,7 +526,8 @@ async def _analyze(db, b: dict) -> dict:
         if o["src"] == "file":
             x = eff[o["id"]]
             return f"خانة أخرى في الملف ({deps.get(x['dep'], '')} م{x['level']}{' ' + x['section'] if x['section'] else ''} — {x.get('cname', '')})"
-        return f"الجدول القائم ({(cmap.get(o['c']) or {}).get('name', 'مقرر')})"
+        tm = f" {_ss._hm(o['a'])}–{_ss._hm(o['z'])}" if o["a"] is not None and o["z"] is not None else f" الفترة {o['n']}"
+        return f"الجدول القائم ({(cmap.get(o['c']) or {}).get('name', 'مقرر')} — م{o['sec'][1]}{' ' + o['secraw'] if o.get('secraw') else ''}{tm})"
 
     for e in live:
         me = {"n": e["n"], "a": e["a"], "z": e["z"]}
