@@ -3194,7 +3194,7 @@ async def export_visual_pdf(
                             lines.append((f"[{room.get('name','')}]", "#546e7a"))
                         _est, _een, _ch = _effective_times(s, ts.get("start_time", ""), ts.get("end_time", ""))
                         if _ch:
-                            lines.append((f"({_est} - {_een})", "#e65100"))
+                            lines.append((f"({_een} - {_est})", "#e65100"))  # البداية يميناً (RTL)
                         paras.append(_para(lines, small=_multi))
                     cells.append(paras[0] if len(paras) == 1 else _entries_table(paras))
             # 🕐 تمدد الخلايا: المقرر الممتد وقته يندمج مع الفترات التالية الفارغة
@@ -3401,7 +3401,7 @@ async def export_visual_excel(
         cell.alignment = Alignment(horizontal="center", vertical="center")
         ws.row_dimensions[1].height = 30
 
-        headers = ["اليوم"] + [f"الفترة {ts.get('slot_number')}\n{ts.get('start_time','')} - {ts.get('end_time','')}" for ts in time_slots_cfg]
+        headers = ["اليوم"] + [f"الفترة {ts.get('slot_number')}\n\u200f{ts.get('start_time','')} - {ts.get('end_time','')}" for ts in time_slots_cfg]
         for col_idx, h in enumerate(headers, start=1):
             c = ws.cell(row=3, column=col_idx, value=h)
             c.fill = header_fill
@@ -3436,7 +3436,7 @@ async def export_visual_excel(
                             line += f"\n[{room.get('name','')}]"
                         _est, _een, _ch = _effective_times(s, ts.get("start_time", ""), ts.get("end_time", ""))
                         if _ch:
-                            line += f"\n⏱ {_est} - {_een}"
+                            line += f"\n\u200f⏱ {_est} - {_een}"
                         sec = s.get("section")
                         if sec and not section and not hide_section:
                             line += f" - ش/{sec}"
