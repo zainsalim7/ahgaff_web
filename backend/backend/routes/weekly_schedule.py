@@ -794,7 +794,7 @@ async def get_teacher_preferences(teacher_id: str, current_user: dict = Depends(
     if not unavailable_periods and (pref.get("unavailable_days") or pref.get("unavailable_slots")):
         # اشتق الشبكة من الحقول القديمة باستخدام أيام العمل والفترات الحالية
         settings = await db.schedule_settings.find_one({})
-        working_days = (settings or {}).get("working_days", ["السبت", "الأحد", "الاثنين", "الثلاثاء", "الأربعاء", "الخميس"])
+        working_days = canon_days((settings or {}).get("working_days", ["السبت", "الأحد", "الاثنين", "الثلاثاء", "الأربعاء", "الخميس"]))
         ts_docs = await db.time_slots.find({}).to_list(20)
         slot_numbers = sorted([ts.get("slot_number") for ts in ts_docs if ts.get("slot_number")])
         if not slot_numbers:
@@ -828,7 +828,7 @@ async def update_teacher_preferences(
     # 🔧 الحقول القديمة تُدمج فقط إن كانت الشبكة الجديدة غير مرسلة (عميل قديم)
     # وإلا فالشبكة هي مصدر الحقيقة الوحيد — يمنع "عودة" الخلايا الملغاة من الحقول القديمة
     settings = await db.schedule_settings.find_one({})
-    working_days = (settings or {}).get("working_days", ["السبت", "الأحد", "الاثنين", "الثلاثاء", "الأربعاء", "الخميس"])
+    working_days = canon_days((settings or {}).get("working_days", ["السبت", "الأحد", "الاثنين", "الثلاثاء", "الأربعاء", "الخميس"]))
     ts_docs = await db.time_slots.find({}).to_list(20)
     slot_numbers = sorted([ts.get("slot_number") for ts in ts_docs if ts.get("slot_number")])
     if not slot_numbers:
@@ -2404,7 +2404,7 @@ async def auto_generate_schedule(
         raise HTTPException(status_code=400, detail="يرجى إعداد الفترات الزمنية أولاً")
 
     time_slots = settings.get("time_slots", [])
-    working_days = settings.get("working_days", [])
+    working_days = canon_days(settings.get("working_days", []))
     if not time_slots:
         raise HTTPException(status_code=400, detail="يرجى إعداد الفترات الزمنية أولاً — تبويب «الفترات» ثم حفظ")
     if not working_days:
@@ -3065,7 +3065,7 @@ async def export_visual_pdf(
     if not settings:
         settings = await db.schedule_settings.find_one({"_id": "global"})
     time_slots_cfg = sorted((settings or {}).get("time_slots", []), key=lambda x: x.get("slot_number", 0))
-    working_days = (settings or {}).get("working_days", ["السبت", "الأحد", "الاثنين", "الثلاثاء", "الأربعاء"])
+    working_days = canon_days((settings or {}).get("working_days", ["السبت", "الأحد", "الاثنين", "الثلاثاء", "الأربعاء"]))
 
     course_ids = {s.get("course_id") for s in slots if s.get("course_id")}
     teacher_ids = {s.get("teacher_id") for s in slots if s.get("teacher_id")}
@@ -3363,7 +3363,7 @@ async def export_visual_excel(
     if not settings:
         settings = await db.schedule_settings.find_one({"_id": "global"})
     time_slots_cfg = sorted((settings or {}).get("time_slots", []), key=lambda x: x.get("slot_number", 0))
-    working_days = (settings or {}).get("working_days", ["السبت", "الأحد", "الاثنين", "الثلاثاء", "الأربعاء"])
+    working_days = canon_days((settings or {}).get("working_days", ["السبت", "الأحد", "الاثنين", "الثلاثاء", "الأربعاء"]))
 
     wb = Workbook()
 
@@ -6304,7 +6304,7 @@ async def get_valid_slots(
     if not settings:
         settings = await db.schedule_settings.find_one({"_id": "global"})
     time_slots = sorted((settings or {}).get("time_slots", []), key=lambda x: x.get("slot_number", 0))
-    working_days = (settings or {}).get("working_days", [])
+    working_days = canon_days((settings or {}).get("working_days", []))
 
     exclude_oid = ObjectId(exclude_slot_id) if exclude_slot_id else None
 
@@ -6376,7 +6376,7 @@ async def auto_place_unscheduled(
     if not settings:
         settings = await db.schedule_settings.find_one({"_id": "global"})
     time_slots = sorted((settings or {}).get("time_slots", []), key=lambda x: x.get("slot_number", 0))
-    working_days = (settings or {}).get("working_days", [])
+    working_days = canon_days((settings or {}).get("working_days", []))
     slot_numbers = [ts.get("slot_number") for ts in time_slots]
 
     # بناء خرائط الانشغال الحالية (عالمية)

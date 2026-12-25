@@ -373,7 +373,8 @@ async def import_master_schedule(
 
     settings = await db.schedule_settings.find_one({"_id": f"faculty_{faculty_id}"}) or await db.schedule_settings.find_one({"_id": "global"})
     time_slots = sorted((settings or {}).get("time_slots", []), key=lambda x: x.get("slot_number", 0))
-    working_days = (settings or {}).get("working_days", [])
+    from .weekly_schedule import canon_days
+    working_days = canon_days((settings or {}).get("working_days", []))
     if not time_slots or not working_days:
         raise HTTPException(status_code=400, detail="لا توجد فترات أو أيام عمل معرفة لهذه الكلية")
 
