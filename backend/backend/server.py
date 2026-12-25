@@ -634,7 +634,7 @@ async def root_health_check():
 @app.get("/api/health")
 async def api_health_check_direct():
     """Direct API health check endpoint"""
-    return {"status": "ok", "message": "Server is running"}
+    return {"status": "ok", "message": "Server is running", "build": "2027.01.07-3"}
 
 @app.get("/")
 async def root():
