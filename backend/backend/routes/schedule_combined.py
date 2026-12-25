@@ -54,7 +54,9 @@ async def _data(db, faculty_id: str, department_id: str, groups: str) -> dict:
     tn = {str(t["_id"]): t.get("full_name", "") async for t in db.teachers.find({"_id": {"$in": ids("teacher_id")}}, {"full_name": 1})}
     rn = {str(r["_id"]): r.get("name", "") async for r in db.rooms.find({"_id": {"$in": ids("room_id")}}, {"name": 1})}
     sem = await db.semesters.find_one({"_id": ObjectId(slots[0]["semester_id"])}) if slots and ObjectId.is_valid(str(slots[0].get("semester_id") or "")) else None
-    cols = sorted({s.get("slot_number") for s in slots if s.get("slot_number") in tpl})
+    from . import schedule_free as F
+    free = [f for f in await F.visible(db, {"faculty_id": faculty_id, "department_id": department_id}) if (int(f["level"]), f.get("section") or "") in want]
+    cols = sorted({s.get("slot_number") for s in slots + free if s.get("slot_number") in tpl})
     secs = []
     for lv, sec in want:
         mine = [s for s in slots if (int(s.get("level") or 0), s.get("section") or "") == (lv, sec)]
@@ -65,6 +67,10 @@ async def _data(db, faculty_id: str, department_id: str, groups: str) -> dict:
             c = cells.setdefault((s.get("day"), s.get("slot_number")), {"a": a, "z": z, "lines": [], "odd": (a, z) != tpl.get(s.get("slot_number"))})
             name = cn.get(s.get("course_id") or "", "") + (f" ({s['group_name']})" if s.get("group_name") else "")
             c["lines"].append([name, tn.get(s.get("teacher_id") or "", ""), "" if one else rn.get(s.get("room_id") or "", "")])
+        for f in free:  # 🕊 خانة حرة: نص باهت في موقع فارغ
+            if (int(f["level"]), f.get("section") or "") == (lv, sec) and (f["day"], f["slot_number"]) not in cells:
+                a, z = f.get("start") or tpl.get(f["slot_number"], ("", ""))[0], f.get("end") or tpl.get(f["slot_number"], ("", ""))[1]
+                cells[(f["day"], f["slot_number"])] = {"a": a, "z": z, "lines": [[f["title"], f.get("note") or "", ""]], "odd": (a, z) != tpl.get(f["slot_number"]), "free": True}
         for (d, n), c in cells.items():  # محاضرة ممتدة: تأخذ الأعمدة التالية الفارغة التي يغطيها وقتها
             span, z = 1, _mm(c["z"])
             for nx in cols[cols.index(n) + 1:] if n in cols else []:
@@ -107,7 +113,7 @@ def _grid(page: list, d: dict) -> tuple:
                 sp = min(c["span"], P - j)
                 skip = sp - 1
                 out.append((r, col, 1, sp, "odd" if c["odd"] else "time", (c["a"], c["z"])))
-                out.append((r + 1, col, 1, sp, "cell", c["lines"]))
+                out.append((r + 1, col, 1, sp, "free" if c.get("free") else "cell", c["lines"]))
     return out, hr + len(d["days"]) * 2, 1 + len(page) * P
 
 
@@ -152,9 +158,9 @@ async def combined_excel(faculty_id: str, department_id: str, groups: str = "", 
             if kind in ("time", "odd"):
                 x.value = f"{_hm(val[1])} - {_hm(val[0])}"  # البداية على اليمين كما في قالب الكلية
                 x.font = Font(size=9, bold=kind == "odd", color="E65100" if kind == "odd" else "1A2540")
-            elif kind == "cell":
+            elif kind in ("cell", "free"):
                 x.value = "\n".join(" / ".join(v for v in col if v) for col in zip(*val) if any(col))
-                x.font = Font(size=10, bold=True)
+                x.font = Font(size=10, bold=kind == "cell", italic=kind == "free", color="94A3B8" if kind == "free" else "000000")
             else:
                 x.value = val
                 x.font = Font(bold=True, size=11, color="FFFFFF" if kind in ("dayh", "room") else "94A3B8" if kind == "empty" else "0D47A1")
@@ -253,8 +259,11 @@ async def combined_pdf(faculty_id: str, department_id: str, groups: str = "", cu
             if kind in ("time", "odd"):
                 grid[r][x0] = Paragraph(f"{_hm(val[1])}  -  {_hm(val[0])}", st(fs - 0.5, "TajB" if kind == "odd" else "Taj", colors.HexColor("#E65100") if kind == "odd" else navy))
                 sty.append(("BACKGROUND", (x0, r), (x1, r), colors.HexColor("#FFF3E0" if kind == "odd" else "#EEF2F7")))
-            elif kind == "cell":
+            elif kind in ("cell", "free"):
                 size, lines = fit(val, colw * cs - 4)
+                if kind == "free":
+                    grid[r][x0] = Paragraph("<br/>".join(f'<font name="Taj" color="#94A3B8" size="{size if i == 0 else size - 1}">{escape(ln)}</font>' for i, ln in lines), st(size, lead=size + 4))
+                    continue
                 html = "<br/>".join(f'<font name="{"TajB" if i == 0 else "Taj"}" color="{("#111827", "#475569", "#00695C")[min(i, 2)]}" size="{size if i == 0 else size - 1}">{escape(ln)}</font>' for i, ln in lines)
                 grid[r][x0] = Paragraph(html, st(size, lead=size + 4))
             elif kind == "empty":

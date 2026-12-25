@@ -474,3 +474,50 @@ def test_parallel_groups_in_one_cell(ctx):
     requests.post(f"{API}/schedule-upload/batches/{bid}/rollback", headers=ctx["h"])
     _wait(ctx, bid, "rolled_back")
     db.courses.update_many({"department_id": ctx["dep"]}, {"$unset": {"groups": ""}})
+
+
+def test_free_slot_export_only(ctx):
+    """خانة بلا مدرس ولا قاعة ← «خانة حرة»: لا تدخل الجدول الأسبوعي، وتظهر في التصدير وملف التحديث، والتراجع يزيلها"""
+    from openpyxl import load_workbook
+    T1, R1, fq, act = f"د/ علي صالح {TAG}", f"قاعة {TAG} 901", f"فقه {TAG} - 1", f"نشاط حر {TAG}"
+    db.weekly_schedule.delete_many({"department_id": ctx["dep"]})
+    db.schedule_free_slots.delete_many({"department_id": ctx["dep"]})
+    bid, S = _smart(ctx, [("م1 أ", "أ", {("السبت", 1): [fq, T1, R1], ("الأحد", 2): [act]})], "free")
+    v = _view(ctx, bid, S)
+    nt = [d for d in v["decisions"] if d["type"] == "noteacher"]
+    assert len(nt) == 1 and nt[0]["need_teacher"] and nt[0]["need_room"], v["decisions"]
+    assert requests.post(f"{S}/rows", headers=ctx["h"], json={"rows": nt[0]["rows"], "free": True}).status_code == 200
+    v = _view(ctx, bid, S)
+    assert len(v["free"]) == 1 and v["counts"]["pending"] == 0 and v["counts"]["ready"] == 1, v
+    assert requests.post(f"{S}/build", headers=ctx["h"], json={}).status_code == 200
+    res = _wait(ctx, bid, "committed")["results"]
+    assert res["created"] == 1 and res["free"] == 1
+    assert _cells(ctx) == [("أ", "السبت", 1)]  # الجدول الأسبوعي لا يحويها
+    assert db.courses.count_documents({"name": act}) == 0 and db.teachers.count_documents({"full_name": act}) == 0
+    p = {"faculty_id": ctx["fac"], "department_id": ctx["dep"]}
+    fl = requests.get(f"{API}/weekly-schedule/free-slots", headers=ctx["h"], params=p).json()
+    assert [(f["title"], f["day"], f["slot_number"]) for f in fl] == [(act, "الأحد", 2)]
+    txt = lambda r: " ".join(str(c.value) for ws in load_workbook(io.BytesIO(r.content)).worksheets for row in ws.iter_rows() for c in row if c.value)  # noqa: E731
+    for url in ("export-combined/excel", "export-visual/excel"):
+        r = requests.get(f"{API}/weekly-schedule/{url}", headers=ctx["h"], params=p)
+        assert r.status_code == 200 and act in txt(r), url
+    assert requests.get(f"{API}/weekly-schedule/export-visual/pdf", headers=ctx["h"], params=p).status_code == 200
+    up = requests.get(f"{API}/schedule-upload/template", headers=ctx["h"], params={**p, "with_schedule": True})
+    assert act in txt(up) and "خانة حرة" in txt(up)
+    b2 = requests.post(f"{API}/schedule-upload/batches", headers=ctx["h"], data={"faculty_id": ctx["fac"]}, files={"file": (f"{TAG}-free2.xlsx", up.content)}).json()["id"]
+    requests.post(f"{API}/schedule-upload/smart/{b2}/mode", headers=ctx["h"], json={"mode": "sync"})
+    v2 = requests.get(f"{API}/schedule-upload/smart/{b2}", headers=ctx["h"]).json()
+    assert v2["counts"]["exists"] == 1 and len(v2["free"]) == 1 and not v2["removals"] and not v2["decisions"], v2
+    # محاضرة حقيقية في موقع الخانة الحرة ← الحرة كأنها لم تكن
+    real = db.weekly_schedule.find_one({"department_id": ctx["dep"]})
+    db.weekly_schedule.insert_one({**{k: v for k, v in real.items() if k not in ("_id", "merge_key")}, "day": "الأحد", "slot_number": 2, "teacher_id": None, "room_id": None})
+    assert requests.get(f"{API}/weekly-schedule/free-slots", headers=ctx["h"], params=p).json() == []
+    db.weekly_schedule.delete_one({"department_id": ctx["dep"], "day": "الأحد", "slot_number": 2})
+    # إدارة يدوية
+    r = requests.post(f"{API}/weekly-schedule/free-slots", headers=ctx["h"], json={**p, "level": 1, "section": "أ", "day": "الاثنين", "slot_number": 1, "title": "مكتبة", "note": "أمينة المكتبة"})
+    assert r.status_code == 200 and requests.delete(f"{API}/weekly-schedule/free-slots/{r.json()['id']}", headers=ctx["h"]).status_code == 200
+    assert requests.post(f"{API}/weekly-schedule/free-slots", headers=ctx["h"], json={**p, "level": 1, "section": "أ", "day": "السبت", "slot_number": 1, "title": "x"}).status_code == 400
+    requests.post(f"{API}/schedule-upload/batches/{bid}/rollback", headers=ctx["h"])
+    _wait(ctx, bid, "rolled_back")
+    assert requests.get(f"{API}/weekly-schedule/free-slots", headers=ctx["h"], params=p).json() == []
+    db.schedule_free_slots.delete_many({"department_id": ctx["dep"]})

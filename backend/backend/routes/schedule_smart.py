@@ -190,10 +190,11 @@ async def _resolve(db, user: dict, batch_id: str, default_dep: str = "") -> dict
             sh = b["sheets"][r["sheet"]]
             if (r["course_raw"], f"{sh.get('department_id')}:{sh.get('level')}") in skip_raw and not r.get("teacher_raw"):
                 upd[f"rows.{r['i']}.skip"] = True
+                upd[f"rows.{r['i']}.free"] = True  # نشاط/مكتبة…: تُحفظ خانة حرة للتصدير فقط (يمكن تجاهلها من القائمة)
                 names.add(r["course_raw"])
         if upd:
             await db.schedule_upload_batches.update_one({"_id": b["_id"]}, {"$set": upd})
-            auto.append({"type": "skip", "text": f"تُخطّيت {len(upd)} خانة ليست مقررات تُدرَّس: " + "، ".join(sorted(names))})
+            auto.append({"type": "skip", "text": f"{len(upd) // 2} خانة ليست مقررات تُدرَّس جُعلت خانات حرة (للتصدير فقط): " + "، ".join(sorted(names))})
     await db.schedule_upload_batches.update_one({"_id": b["_id"]}, {"$set": {"smart": {"auto": auto, "hints": hints, "ai_error": ai["error"]}}})
     return {"batch_id": batch_id}
 
@@ -250,7 +251,8 @@ def _view(b: dict, an: dict) -> dict:
     return {"id": str(b["_id"]), "filename": b.get("filename", ""), "status": b.get("status"), "semester_name": an["semester_name"], "progress": b.get("progress"), "results": b.get("results"), "rollback": b.get("rollback"),
             "counts": {"total": len(rows), "ready": ready, "exists": an["counts"]["exists"], "skipped": an["counts"]["skipped"], "to_generate": len(an["missing"]), "to_create": len(an["new"]), "pending": len(rows) - ready - an["counts"]["exists"]},
             "mode": an["mode"], "need_mode": need_mode, "removals": an["removals"], "impact": an["impact"], "xdone": [x for x in an["xshares"] if x["choice"]],
-            "generate": [f"{m['name']} — {m['where']}" for m in an["missing"]], "new": an["new"], "new_groups": [g for g in an["groups"] if g["on"]], "shared": [s for s in an["shares"] if s["yes"]], "auto": sm.get("auto", []), "ai_error": sm.get("ai_error", ""), "read_notes": b.get("parse_errors") or [],
+            "generate": [f"{m['name']} — {m['where']}" for m in an["missing"]], "new": an["new"], "new_groups": [g for g in an["groups"] if g["on"]],
+            "free": [{"i": r["i"], "text": f"{r['course_raw']}" + (f" ({r['teacher_raw']})" if r.get("teacher_raw") else "") + f" — م{sec[1]}{' ' + sec[2] if sec[2] else ''} — {d} الفترة {n}"} for sec, d, n, r in U._free_rows(b)], "shared": [s for s in an["shares"] if s["yes"]], "auto": sm.get("auto", []), "ai_error": sm.get("ai_error", ""), "read_notes": b.get("parse_errors") or [],
             "decisions": dec, "options": an["options"], "sheets": an["sheets"],
             "pending_rows": [{"i": r["i"], "text": f"{r['label']} — {r['course']}: " + "؛ ".join(r["issues"])} for r in rows if r["status"] in ("blocked", "warn") and not gen_only(r)][:60]}
 
@@ -327,6 +329,7 @@ class RowsIn(BaseModel):
     teacher_id: str = ""
     room_id: str = ""
     skip: bool = False
+    free: Optional[bool] = None  # True = خانة حرة للتصدير فقط | False = تجاهلها كلياً
 
 
 @router.post("/schedule-upload/smart/{batch_id}/rows")
@@ -338,6 +341,9 @@ async def smart_rows(batch_id: str, data: RowsIn, current_user: dict = Depends(g
     idx = [int(i) for i in data.rows if isinstance(i, int) and 0 <= i < len(b["rows"])]
     t = await db.teachers.find_one({"_id": ObjectId(data.teacher_id)}, {"full_name": 1}) if ObjectId.is_valid(data.teacher_id) else None
     rm = await db.rooms.find_one({"_id": ObjectId(data.room_id)}, {"_id": 1}) if ObjectId.is_valid(data.room_id) else None
+    if idx and data.free is not None:
+        await db.schedule_upload_batches.update_one({"_id": b["_id"]}, {"$set": {**{f"rows.{i}.skip": True for i in idx}, **{f"rows.{i}.free": data.free for i in idx}}})
+        return {"message": "تم"}
     if not idx or not (data.skip or t or rm):
         raise HTTPException(status_code=400, detail="اختر مدرساً أو قاعة، أو اترك الخانات")
     upd = {f"rows.{i}.skip": True for i in idx} if data.skip else {

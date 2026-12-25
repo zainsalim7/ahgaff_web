@@ -8,6 +8,7 @@ import { Picker } from '@react-native-picker/picker';
 import { scheduleAPI, departmentsAPI, teachersAPI, coursesAPI } from '../src/services/api';
 import api, { courseGroupsAPI, setScheduleSemester } from '../src/services/api';
 import { ShareCandidates } from '../src/components/schedule/ShareCandidates';
+import { FreeSlotsPanel } from '../src/components/schedule/FreeSlotsPanel';
 import { MasterScheduleView } from '../src/components/MasterScheduleView';
 import { useAuth } from '../src/contexts/AuthContext';
 import { getMyScope } from '../src/utils/scopeDefaults';
@@ -1161,6 +1162,8 @@ function WeeklyScheduleInner({ readOnly }: { readOnly: boolean }) {
                   )}
                 </View>
               )}
+
+              <FreeSlotsPanel faculty={selectedFaculty} department={selectedDept} departments={departments} days={editWorkingDays} timeSlots={timeSlots} canManage={canManageSchedule} />
 
               {/* لافتة تحذير التعارضات */}
               {conflicts.total_conflicts > 0 && (

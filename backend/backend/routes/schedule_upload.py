@@ -668,6 +668,12 @@ async def upload_template(faculty_id: str, department_id: str = "", with_schedul
             a0, a1 = s.get("actual_start_time"), s.get("actual_end_time")
             own = f"الوقت: {a0}-{a1}" if a0 and a1 and (a0, a1) != tpl.get(s.get("slot_number")) else ""  # وقت يخالف رأس العمود يُكتب في الخانة
             filled[(g, s.get("day"), s.get("slot_number"))] = "\n".join(x for x in ((c or {}).get("name", ""), tn.get(s.get("teacher_id") or "", ""), rn.get(s.get("room_id") or "", ""), own) if x)
+        from . import schedule_free as F
+        for f in await F.visible(db, {"faculty_id": faculty_id}):
+            g = F.sec_of(f)
+            if f["department_id"] in deps and (g, f["day"], f["slot_number"]) not in filled:
+                groups.add(g)
+                filled[(g, f["day"], f["slot_number"])] = "\n".join(x for x in (f["title"], f.get("note") or "", F.MARK) if x)
         if not groups:
             raise HTTPException(status_code=400, detail="لا يوجد جدول قائم لهذا النطاق")
     groups = sorted(groups, key=lambda g: (deps[g[0]], g[1], g[2])) or [(k, 1, "") for k in deps]
@@ -707,6 +713,7 @@ async def upload_template(faculty_id: str, department_id: str = "", with_schedul
                            "محاضرة وقتها يخالف وقت الفترة في رأس العمود: أضف سطراً «الوقت: 10:00-11:30».",
                            "الأوقات في رأس الأعمدة تُعتمد كما تكتبونها حتى لو خالفت إعدادات النظام.",
                            "مقرر لمجموعة من الشعبة: أضف سطراً رابعاً «مجموعة: الاسم».",
+                           "خانة حرة (نشاط، مكتبة…) تظهر في التصدير فقط: اكتب عنوانها ثم سطراً «خانة حرة».",
                            "محاضرتان لمجموعتين في الفترة نفسها: اكتبهما في الخانة نفسها ويفصل بينهما سطر «———».",
                            "الأسماء المختلفة عن النظام تظهر في المعاينة لتختاروا مطابقها مرة واحدة ثم تُحفظ."), 1):
         ws.cell(row=r, column=1, value=t)
@@ -786,6 +793,10 @@ async def _make_batch(db, current_user: dict, faculty_id: str, sem: str, wb, fil
                 else:
                     cur.append(x)
         for day, col, lines in blocks:
+            is_free = any(_norm(x) == _norm("خانة حرة") for x in lines)  # 🕊 خانة للتصدير فقط
+            lines = [x for x in lines if _norm(x) != _norm("خانة حرة")]
+            if not lines:
+                continue
             grp = next((x for x in lines if _norm(x).startswith("مجموعه")), None)
             tln = next((x for x in lines if _norm(x).startswith("الوقت")), None)  # وقت خاص بالخانة يغلب وقت العمود
             ts, te = _times(tln) if tln else (None, None)
@@ -797,7 +808,7 @@ async def _make_batch(db, current_user: dict, faculty_id: str, sem: str, wb, fil
             num = _by_time(day, col, ts or pmap[col]["start"], te or pmap[col]["end"])
             if not grp:
                 used.add((day, num))
-            rows.append({"i": len(rows), "sheet": len(sheets), "day": day, "slot_number": num, "start": ts or pmap[col]["start"], "end": te or pmap[col]["end"],
+            rows.append({**({"free": True, "skip": True} if is_free else {}), "i": len(rows), "sheet": len(sheets), "day": day, "slot_number": num, "start": ts or pmap[col]["start"], "end": te or pmap[col]["end"],
                          "course_raw": rest[0], "teacher_raw": rest[1] if len(rest) > 1 else "", "room_raw": rest[2] if len(rest) > 2 else "",
                          "group_raw": grp.partition(":")[2].strip() or re.sub(r"^\S+\s*", "", grp) if grp else ""})
             sh["rows"] += 1
@@ -1008,6 +1019,40 @@ async def create_new_courses(batch_id: str, current_user: dict) -> int:
 
 
 # ───────────────────────── الاعتماد والتراجع ─────────────────────────
+def _free_rows(b: dict) -> list:
+    """خانات الملف المختارة «حرة»: (الشعبة، اليوم، الفترة، الصف)"""
+    out = []
+    for r in b.get("rows") or []:
+        sh = b["sheets"][r["sheet"]]
+        if r.get("free") and sh.get("department_id") and sh.get("level"):
+            out.append(((sh["department_id"], int(sh["level"]), sh.get("section") or ""), r["day"], r["slot_number"], r))
+    return out
+
+
+async def _write_free(db, b: dict, user: dict) -> tuple:
+    """🕊 تُحفظ الخانات الحرة في سجلها المستقل (لا في الجدول). في وضع التحديث يطابق السجل الملف لشعبه"""
+    from . import schedule_free as F
+    rows = _free_rows(b)
+    gone = []
+    if b.get("mode") == "sync":
+        keep = {(sec, d, n) for sec, d, n, _ in rows}
+        for sh in b["sheets"]:
+            if sh.get("department_id") and sh.get("level"):
+                async for f in db[F.COL].find({"department_id": sh["department_id"], "level": int(sh["level"]), "section": sh.get("section") or "", **F.LIVE}):
+                    if (F.sec_of(f), f["day"], f["slot_number"]) not in keep:
+                        gone.append(str(f["_id"]))
+        if gone:
+            await db[F.COL].update_many({"_id": {"$in": [ObjectId(x) for x in gone]}}, {"$set": {"deleted": True}})
+    ids = []
+    for sec, d, n, r in rows:
+        q = {"department_id": sec[0], "level": sec[1], "section": sec[2], "day": d, "slot_number": n}
+        if await db[F.COL].find_one({**q, **F.LIVE}, {"_id": 1}) or await db.weekly_schedule.find_one(q, {"_id": 1}):
+            continue
+        x = await db[F.COL].insert_one(F.doc_of(b["faculty_id"], sec, d, n, r["course_raw"], r.get("teacher_raw") or "", r.get("start") or "", r.get("end") or "", user, str(b["_id"])))
+        ids.append(str(x.inserted_id))
+    return ids, gone
+
+
 async def _join_existing(db, e: dict, user: dict) -> str:
     """ضم شعبة من الملف إلى خانة قائمة كمحاضرة مشتركة — الخانة القائمة لا تتغير سوى حملها معرّف المجموعة"""
     import uuid
@@ -1120,8 +1165,10 @@ async def _run_commit(db, b: dict, todo: list, user: dict, removals: tuple = ())
             by_i[e["i"]]["error"] = "أُضيفت بوقت الفترة — تعذّر تثبيت وقت الملف: " + ("؛ ".join(d.get("conflicts") or [d.get("message", "")]) if isinstance(d, dict) else str(d))
         except Exception as x:  # noqa: BLE001
             by_i[e["i"]]["error"] = f"أُضيفت بوقت الفترة — تعذّر تثبيت وقت الملف: {x}"
+    free_ids, free_gone = await _write_free(db, b, user)
     await db.schedule_upload_batches.update_one({"_id": b["_id"]}, {"$set": {
-        "status": "committed", "created_slot_ids": ids, "joined_slot_ids": joined, "results": {"created": ok, "removed": wiped, "failed": [r for r in res if not r["ok"]], "notes": [r for r in res if r["ok"] and r["error"]]},
+        "created_free_ids": free_ids, "removed_free": free_gone,
+        "status": "committed", "created_slot_ids": ids, "joined_slot_ids": joined, "results": {"created": ok, "removed": wiped, "free": len(free_ids), "failed": [r for r in res if not r["ok"]], "notes": [r for r in res if r["ok"] and r["error"]]},
         "progress": {"done": len(todo), "total": len(todo), "ok": ok, "stage": "اكتمل"}, "committed_at": datetime.now(timezone.utc).isoformat()}})
     await log_activity(user, "schedule_upload_commit", "weekly_schedule", str(b["_id"]), b.get("filename", ""),
                        {"summary": f"اعتماد رفع البرنامج الأسبوعي «{b.get('filename', '')}»: {ok} خانة من {len(todo)}"})
@@ -1150,7 +1197,7 @@ async def commit_batch(batch_id: str, confirm_remove: bool = False, current_user
         raise HTTPException(status_code=409, detail="بقيت محاضرات مشتركة مع شعب خارج الملف تنتظر قراراً")
     if rem and not confirm_remove:
         raise HTTPException(status_code=409, detail=f"هذا التحديث يمسح {len(rem)} خانة قائمة — يلزم تأكيد صريح")
-    if not todo and not rem:
+    if not todo and not rem and not _free_rows(b):
         raise HTTPException(status_code=400, detail="لا توجد خانات جديدة للإضافة")
     got = await db.schedule_upload_batches.update_one({"_id": b["_id"], "status": "draft"},
                                                       {"$set": {"status": "committing", "progress": {"done": 0, "total": len(todo), "ok": 0, "stage": "إضافة الخانات"}}})
@@ -1162,6 +1209,9 @@ async def commit_batch(batch_id: str, confirm_remove: bool = False, current_user
 
 async def _run_rollback(db, b: dict, user: dict):
     ids, n = b.get("created_slot_ids") or [], 0
+    from . import schedule_free as F
+    await db[F.COL].update_many({"_id": {"$in": [ObjectId(x) for x in b.get("created_free_ids") or []]}}, {"$set": {"deleted": True}})
+    await db[F.COL].update_many({"_id": {"$in": [ObjectId(x) for x in b.get("removed_free") or []]}}, {"$set": {"deleted": False}})
     for sid in b.get("joined_slot_ids") or []:
         n += await _unjoin(db, sid)
     for k, sid in enumerate(ids):

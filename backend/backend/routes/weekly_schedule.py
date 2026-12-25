@@ -3083,6 +3083,8 @@ async def export_visual_pdf(
     if room_ids_set:
         async for r in db.rooms.find({"_id": {"$in": [ObjectId(x) for x in room_ids_set if x]}}):
             rooms_map[str(r["_id"])] = r
+    from . import schedule_free as _free  # 🕊 الخانات الحرة تظهر في التصدير فقط
+    await _free.inject(db, query, slots, courses_map)
 
     title_parts = ["الجدول الأسبوعي"]
     if teacher_id and teacher_id in teachers_map:
@@ -3356,6 +3358,8 @@ async def export_visual_excel(
     if room_ids_set:
         async for r in db.rooms.find({"_id": {"$in": [ObjectId(x) for x in room_ids_set if x]}}):
             rooms_map[str(r["_id"])] = r
+    from . import schedule_free as _free  # 🕊 الخانات الحرة تظهر في التصدير فقط
+    await _free.inject(db, query, slots, courses_map)
 
     settings = None
     if faculty_id:
