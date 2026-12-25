@@ -268,7 +268,7 @@ async def combined_pdf(faculty_id: str, department_id: str, groups: str = "", cu
         dayw = 1.7 * cm
         t = Table(grid, colWidths=[(width - dayw) / (nc - 1)] * (nc - 1) + [dayw], rowHeights=[head_h] * hr + [0.42 * cm, cell_h] * len(d["days"]))
         t.setStyle(TableStyle(sty))
-        story += [t, Spacer(1, 0.15 * cm), Paragraph(ar(f"تاريخ التصدير: {export_stamp()}") + "    |    " + ar("الوقت البرتقالي: محاضرة يخالف وقتها وقت الفترة المعتاد"), st(7.5, "Taj", colors.HexColor("#64748B")))]
+        story += [t, Spacer(1, 0.15 * cm), Paragraph(ar(f"تاريخ التصدير: {export_stamp()}"), st(7.5, "Taj", colors.HexColor("#64748B")))]
         if pi < len(d["pages"]) - 1:
             story.append(PageBreak())
     buf = io.BytesIO()
