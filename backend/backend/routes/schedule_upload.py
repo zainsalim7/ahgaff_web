@@ -121,7 +121,14 @@ def _parse_sheet(ws) -> dict:
         if a0 is not None and a0 < last and a0 + 720 >= last:
             x["start"], x["end"] = _ss._hm(a0 + 720), _ss._hm(a1 + 720)
         last = _m(x["end"]) or last
-    cells, day = {}, ""
+    cells, day, spans = {}, "", {}
+    merged = {}
+    for mr in ws.merged_cells.ranges:  # خانة مدموجة على عدة فترات: وقتها من أول فترة إلى آخرها
+        cov = [x for x in periods if mr.min_col <= x["col"] <= mr.max_col and _m(x["start"]) is not None and _m(x["end"]) is not None]
+        if len(cov) > 1:
+            se = (min((x["start"] for x in cov), key=_m), max((x["end"] for x in cov), key=_m))
+            for x in cov:
+                merged[(mr.min_row, x["col"])] = se
     for r in range(hdr + 1, maxr + 1):
         d = _norm_day(_cell(ws, r, daycol).replace("يوم", "").strip())
         if d:
@@ -132,7 +139,9 @@ def _parse_sheet(ws) -> dict:
             lines = [x.strip() for x in _cell(ws, r, p["col"]).splitlines() if x.strip()]
             if lines:
                 cells.setdefault((day, p["col"]), []).extend(lines)
-    return {"meta": meta, "periods": periods, "cells": cells}
+                if (r, p["col"]) in merged:
+                    spans[(day, p["col"])] = merged[(r, p["col"])]
+    return {"meta": meta, "periods": periods, "cells": cells, "spans": spans}
 
 
 def _can(user: dict):
@@ -793,6 +802,7 @@ async def _make_batch(db, current_user: dict, faculty_id: str, sem: str, wb, fil
                 else:
                     cur.append(x)
         for day, col, lines in blocks:
+            c_st, c_en = p["spans"].get((day, col)) or (pmap[col]["start"], pmap[col]["end"])
             is_free = any(_norm(x) == _norm("خانة حرة") for x in lines)  # 🕊 خانة للتصدير فقط
             lines = [x for x in lines if _norm(x) != _norm("خانة حرة")]
             if not lines:
@@ -805,10 +815,10 @@ async def _make_batch(db, current_user: dict, faculty_id: str, sem: str, wb, fil
             rest = [x for x in lines if x is not grp and x is not tln]
             if len(rest) > 3:
                 errors.append(f"ورقة «{ws.title}» {day} {pmap[col]['label']}: أكثر من ثلاثة أسطر — أُخذت الثلاثة الأولى ({' / '.join(rest[3:])} أُهملت)")
-            num = _by_time(day, col, ts or pmap[col]["start"], te or pmap[col]["end"])
+            num = _by_time(day, col, ts or c_st, te or c_en)
             if not grp:
                 used.add((day, num))
-            rows.append({**({"free": True, "skip": True} if is_free else {}), "i": len(rows), "sheet": len(sheets), "day": day, "slot_number": num, "start": ts or pmap[col]["start"], "end": te or pmap[col]["end"],
+            rows.append({**({"free": True, "skip": True} if is_free else {}), "i": len(rows), "sheet": len(sheets), "day": day, "slot_number": num, "start": ts or c_st, "end": te or c_en,
                          "course_raw": rest[0], "teacher_raw": rest[1] if len(rest) > 1 else "", "room_raw": rest[2] if len(rest) > 2 else "",
                          "group_raw": grp.partition(":")[2].strip() or re.sub(r"^\S+\s*", "", grp) if grp else ""})
             sh["rows"] += 1
@@ -1032,7 +1042,12 @@ def _free_rows(b: dict) -> list:
 async def _write_free(db, b: dict, user: dict) -> tuple:
     """🕊 تُحفظ الخانات الحرة في سجلها المستقل (لا في الجدول). في وضع التحديث يطابق السجل الملف لشعبه"""
     from . import schedule_free as F
-    rows = _free_rows(b)
+    tpl, _ = await _tpl(db, b["faculty_id"])
+    rows = []
+    for sec, d, n, r in _free_rows(b):  # الخانة الممتدة على عدة فترات (يوم كامل OFF…) تُحفظ في كل فترة تغطيها
+        a, z = _m(r.get("start")), _m(r.get("end"))
+        cov = [k for k, v in tpl.items() if a is not None and z is not None and _m(v[0]) is not None and _m(v[1]) is not None and min(z, _m(v[1])) - max(a, _m(v[0])) >= 30]
+        rows += [(sec, d, k, {**r, "start": tpl[k][0], "end": tpl[k][1]} if len(cov) > 1 else r) for k in (sorted(cov) if n in cov else [n])]
     gone = []
     if b.get("mode") == "sync":
         keep = {(sec, d, n) for sec, d, n, _ in rows}

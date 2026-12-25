@@ -242,7 +242,7 @@ def _view(b: dict, an: dict) -> dict:
             "counts": {"total": len(rows), "ready": ready, "exists": an["counts"]["exists"], "skipped": an["counts"]["skipped"], "to_generate": len(an["missing"]), "to_create": len(an["new"]), "pending": len(rows) - ready - an["counts"]["exists"]},
             "mode": an["mode"], "need_mode": need_mode, "removals": an["removals"], "impact": an["impact"], "xdone": [x for x in an["xshares"] if x["choice"]],
             "generate": [f"{m['name']} — {m['where']}" for m in an["missing"]], "new": an["new"], "new_groups": [g for g in an["groups"] if g["on"]],
-            "free": [{"i": r["i"], "text": f"{r['course_raw']}" + (f" ({r['teacher_raw']})" if r.get("teacher_raw") else "") + f" — م{sec[1]}{' ' + sec[2] if sec[2] else ''} — {d} الفترة {n}"} for sec, d, n, r in U._free_rows(b)], "shared": [s for s in an["shares"] if s["yes"]], "auto": sm.get("auto", []), "ai_error": sm.get("ai_error", ""), "read_notes": b.get("parse_errors") or [],
+            "free": [{"i": r["i"], "text": f"{r['course_raw']}" + (f" ({r['teacher_raw']})" if r.get("teacher_raw") else "") + f" — م{sec[1]}{' ' + sec[2] if sec[2] else ''} — {d} الفترة {n}" + (f" ({r['start']}–{r['end']})" if r.get("start") and r.get("end") else "")} for sec, d, n, r in U._free_rows(b)], "shared": [s for s in an["shares"] if s["yes"]], "auto": sm.get("auto", []), "ai_error": sm.get("ai_error", ""), "read_notes": b.get("parse_errors") or [],
             "decisions": dec, "options": an["options"], "sheets": an["sheets"],
             "pending_rows": [{"i": r["i"], "text": f"{r['label']} — {r['course']}: " + "؛ ".join(r["issues"])} for r in rows if r["status"] in ("blocked", "warn") and not gen_only(r)][:60]}
 
