@@ -52,7 +52,8 @@ def _period(k: int, v) -> str:
     v = str(v or "").strip()
     if any(o in v for o in ORD_AR):
         return v
-    return f"{ORD_AR[k] if k < len(ORD_AR) else k + 1} {_hm_range(v) or v}".strip()
+    # بلا اسم فترة في الملف: يُكتب الوقت وحده، فتُوضع الخانة في فترة النظام التي يقع فيها وقتها لا بترتيب العمود
+    return _hm_range(v) or f"{ORD_AR[k] if k < len(ORD_AR) else k + 1} {v}".strip()
 
 
 def _hm_range(t) -> str:

@@ -396,3 +396,51 @@ def test_update_shared_outside_file(ctx):
     assert _cells(ctx) == [("أ", "الاثنين", 3), ("ب", "الاثنين", 3)] and {s["course_id"] for s in two} == {home} and len({s["merge_group_id"] for s in two}) == 1
     # (3) اتركها كما هي
     db.weekly_schedule.delete_many({"department_id": ctx["dep"]})
+
+
+def test_slot_by_time_and_time_line_export(ctx):
+    """ملف أعمدته ساعات بلا أسماء فترات: الخانة توضع في فترة النظام التي يبدأ فيها وقتها؛ وملف التحديث يكتب الوقت المخالف لرأس العمود"""
+    st = db.schedule_settings.find_one({"_id": f"faculty_{ctx['fac']}"}) or db.schedule_settings.find_one({"_id": "global"})
+    sl = sorted(st["time_slots"], key=lambda s: s["slot_number"])
+    assert len(sl) >= 2
+    mm = lambda t: int(t[:2]) * 60 + int(t[3:5])  # noqa: E731
+    hm = lambda m: f"{m // 60:02d}:{m % 60:02d}"  # noqa: E731
+    a2 = mm(sl[1]["start_time"])
+    own = f"{hm(a2)}-{hm(a2 + 60)}"  # يبدأ مع الفترة الثانية وينتهي قبلها
+    wb = Workbook()
+    ws = wb.active
+    for i, (k, v) in enumerate((("القسم", f"قسم {TAG}"), ("المستوى", "الأول"), ("الشعبة", "أ")), 1):
+        ws.cell(row=i, column=1, value=k)
+        ws.cell(row=i, column=2, value=v)
+    hours = [mm(sl[0]["start_time"]) + 30 * k for k in range(8)]  # ثمانية أعمدة نصف ساعية بلا أسماء فترات
+    ws.cell(row=5, column=1, value="اليوم")
+    for j, h in enumerate(hours, 2):
+        ws.cell(row=5, column=j, value=f"{hm(h)}-{hm(h + 30)}")
+    ws.cell(row=6, column=1, value="الاثنين")
+    col = next(j for j, h in enumerate(hours, 2) if h >= a2) if hours[-1] >= a2 else 9
+    ws.cell(row=6, column=col, value=f"فقه {TAG} - 1\nد/ علي صالح {TAG}\nقاعة {TAG} 901\nالوقت: {own}")
+    buf = io.BytesIO()
+    wb.save(buf)
+    db.weekly_schedule.delete_many({"department_id": ctx["dep"]})
+    bid = requests.post(f"{API}/schedule-upload/batches", headers=ctx["h"], data={"faculty_id": ctx["fac"]}, files={"file": (f"{TAG}-time.xlsx", buf.getvalue())}).json()["id"]
+    row = db.schedule_upload_batches.find_one({"_id": ObjectId(bid)})["rows"][0]
+    assert row["slot_number"] == sl[1]["slot_number"] and col - 1 != sl[1]["slot_number"], (row, col)  # بالوقت لا بترتيب العمود
+    S = f"{API}/schedule-upload/smart/{bid}"
+    _view(ctx, bid, S)
+    assert requests.post(f"{S}/build", headers=ctx["h"], json={}).status_code == 200
+    assert not _wait(ctx, bid, "committed")["results"]["failed"]
+    s = db.weekly_schedule.find_one({"department_id": ctx["dep"]})
+    assert s["slot_number"] == sl[1]["slot_number"] and s["actual_start_time"] == hm(a2) and s["actual_end_time"] == hm(a2 + 60), s
+    from openpyxl import load_workbook
+    x = requests.get(f"{API}/schedule-upload/template", headers=ctx["h"], params={"faculty_id": ctx["fac"], "department_id": ctx["dep"], "with_schedule": True})
+    out = load_workbook(io.BytesIO(x.content)).worksheets[0]
+    assert out.sheet_view.rightToLeft
+    txt = [str(c.value) for r in out.iter_rows() for c in r if c.value and f"فقه {TAG}" in str(c.value)]
+    assert len(txt) == 1 and f"الوقت: {own}" in txt[0], txt
+    # إعادة رفع ملف التحديث كما هو: لا فروقات
+    b2 = requests.post(f"{API}/schedule-upload/batches", headers=ctx["h"], data={"faculty_id": ctx["fac"]}, files={"file": (f"{TAG}-time2.xlsx", x.content)}).json()["id"]
+    requests.post(f"{API}/schedule-upload/smart/{b2}/mode", headers=ctx["h"], json={"mode": "sync"})
+    v = requests.get(f"{API}/schedule-upload/smart/{b2}", headers=ctx["h"]).json()
+    assert v["counts"]["exists"] == 1 and v["counts"]["ready"] == 0 and not v["removals"], v
+    requests.post(f"{API}/schedule-upload/batches/{bid}/rollback", headers=ctx["h"])
+    _wait(ctx, bid, "rolled_back")

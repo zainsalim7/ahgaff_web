@@ -657,7 +657,9 @@ async def upload_template(faculty_id: str, department_id: str = "", with_schedul
             c = await db.courses.find_one({"_id": ObjectId(s["course_id"])}, {"name": 1}) if ObjectId.is_valid(s.get("course_id") or "") else None
             g = (s["department_id"], int(s.get("level") or 1), s.get("section") or "")
             groups.add(g)
-            filled[(g, s.get("day"), s.get("slot_number"))] = "\n".join(x for x in ((c or {}).get("name", ""), tn.get(s.get("teacher_id") or "", ""), rn.get(s.get("room_id") or "", "")) if x)
+            a0, a1 = s.get("actual_start_time"), s.get("actual_end_time")
+            own = f"الوقت: {a0}-{a1}" if a0 and a1 and (a0, a1) != tpl.get(s.get("slot_number")) else ""  # وقت يخالف رأس العمود يُكتب في الخانة
+            filled[(g, s.get("day"), s.get("slot_number"))] = "\n".join(x for x in ((c or {}).get("name", ""), tn.get(s.get("teacher_id") or "", ""), rn.get(s.get("room_id") or "", ""), own) if x)
         if not groups:
             raise HTTPException(status_code=400, detail="لا يوجد جدول قائم لهذا النطاق")
     groups = sorted(groups, key=lambda g: (deps[g[0]], g[1], g[2])) or [(k, 1, "") for k in deps]
@@ -694,6 +696,7 @@ async def upload_template(faculty_id: str, department_id: str = "", with_schedul
     ws.sheet_view.rightToLeft = True
     for r, t in enumerate(("كل ورقة = شعبة واحدة. لا تغيّر خانات (القسم/المستوى/الشعبة) إلا عند نسخ الورقة لشعبة أخرى.",
                            "كل خانة ثلاثة أسطر بهذا الترتيب: المقرر ثم المدرس ثم القاعة (Alt+Enter لسطر جديد). الخانة الفارغة = لا محاضرة.",
+                           "محاضرة وقتها يخالف وقت الفترة في رأس العمود: أضف سطراً «الوقت: 10:00-11:30».",
                            "الأوقات في رأس الأعمدة تُعتمد كما تكتبونها حتى لو خالفت إعدادات النظام.",
                            "مقرر لمجموعة من الشعبة: أضف سطراً رابعاً «مجموعة: الاسم».",
                            "الأسماء المختلفة عن النظام تظهر في المعاينة لتختاروا مطابقها مرة واحدة ثم تُحفظ."), 1):
@@ -748,6 +751,21 @@ async def _make_batch(db, current_user: dict, faculty_id: str, sem: str, wb, fil
         for k, pr in enumerate(p["periods"]):
             col_slot[pr["col"]] = pr["ordinal"] or (nums[k] if k < len(nums) else k + 1)
         pmap = {pr["col"]: pr for pr in p["periods"]}
+        used = set()
+
+        def _by_time(day, col, st, en):
+            """عمود بلا اسم فترة: الفترة = فترة النظام التي يبدأ فيها وقت الخانة (لا ترتيب العمود)، حتى يطابق رأس الجدول وقت المحاضرة"""
+            a, z = _m(st), _m(en)
+            if pmap[col]["ordinal"] or a is None or not tpl:
+                return col_slot[col]
+            rng = {k: (_m(v[0]), _m(v[1])) for k, v in tpl.items() if _m(v[0]) is not None and _m(v[1]) is not None}
+            if not rng:
+                return col_slot[col]
+            n = next((k for k in sorted(rng) if rng[k][0] <= a < rng[k][1]), None) or min(rng, key=lambda k: abs(rng[k][0] - a))
+            if (day, n) in used:  # محاضرتان قصيرتان في فترة واحدة: الثانية تأخذ فترة أخرى يتقاطع معها وقتها إن وُجدت
+                n = next((k for k in sorted(rng) if (day, k) not in used and z is not None and rng[k][0] < z and a < rng[k][1]), n)
+            return n
+
         for (day, col), lines in p["cells"].items():
             grp = next((x for x in lines if _norm(x).startswith("مجموعه")), None)
             tln = next((x for x in lines if _norm(x).startswith("الوقت")), None)  # وقت خاص بالخانة يغلب وقت العمود
@@ -757,7 +775,10 @@ async def _make_batch(db, current_user: dict, faculty_id: str, sem: str, wb, fil
             rest = [x for x in lines if x is not grp and x is not tln]
             if len(rest) > 3:
                 errors.append(f"ورقة «{ws.title}» {day} {pmap[col]['label']}: أكثر من ثلاثة أسطر — أُخذت الثلاثة الأولى ({' / '.join(rest[3:])} أُهملت)")
-            rows.append({"i": len(rows), "sheet": len(sheets), "day": day, "slot_number": col_slot[col], "start": ts or pmap[col]["start"], "end": te or pmap[col]["end"],
+            num = _by_time(day, col, ts or pmap[col]["start"], te or pmap[col]["end"])
+            if not grp:
+                used.add((day, num))
+            rows.append({"i": len(rows), "sheet": len(sheets), "day": day, "slot_number": num, "start": ts or pmap[col]["start"], "end": te or pmap[col]["end"],
                          "course_raw": rest[0], "teacher_raw": rest[1] if len(rest) > 1 else "", "room_raw": rest[2] if len(rest) > 2 else "",
                          "group_raw": grp.partition(":")[2].strip() or re.sub(r"^\S+\s*", "", grp) if grp else ""})
             sh["rows"] += 1
