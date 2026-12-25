@@ -375,7 +375,9 @@ async def _analyze(db, b: dict) -> dict:
             e["dur"] = d0 if d0 != d1 else None
 
     def _hit(x, y):
-        return x["n"] == y["n"] or (None not in (x["a"], x["z"], y["a"], y["z"]) and x["a"] < y["z"] and y["a"] < x["z"])
+        if None in (x["a"], x["z"], y["a"], y["z"]):
+            return x["n"] == y["n"]
+        return x["a"] < y["z"] and y["a"] < x["z"]  # ⏱ التعارض بالوقت الفعلي لا برقم الفترة
 
     live = [e for e in eff.values() if not e["skip"]]
     # 🔗 محاضرة مشتركة محتملة: خانات الملف بالمدرس والوقت نفسه لشعب/مستويات مختلفة، بالقاعة نفسها أو اسم المقرر نفسه
@@ -1150,7 +1152,7 @@ async def _run_commit(db, b: dict, todo: list, user: dict, removals: tuple = ())
                 hd, hl, hs = e.get("home") or (e["dep"], e["level"], e["section"])
                 r = await W.create_schedule_slot(W.ScheduleSlotCreate(
                     faculty_id=b["faculty_id"], department_id=hd, level=int(hl), section=hs, day=e["day"], slot_number=e["n"],
-                    course_id=e["c"], teacher_id=e["t"], room_id=e["r"], group=e["g"] or None,
+                    course_id=e["c"], teacher_id=e["t"], room_id=e["r"], group=e["g"] or None, pinned_start_time=e.get("pin") or None, duration_minutes=e.get("dur") or None,
                     merge_with=[W.MergeTarget(department_id=d, level=lv, section=sc) for d, lv, sc in e.get("merge") or [] if e.get("xall") or (e["i"], d, lv, sc) in live_subs] or None), user)
             finally:
                 W._PREF_ACK.reset(tok)

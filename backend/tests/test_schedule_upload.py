@@ -521,3 +521,26 @@ def test_free_slot_export_only(ctx):
     _wait(ctx, bid, "rolled_back")
     assert requests.get(f"{API}/weekly-schedule/free-slots", headers=ctx["h"], params=p).json() == []
     db.schedule_free_slots.delete_many({"department_id": ctx["dep"]})
+
+
+def test_same_period_actual_time(ctx):
+    """⏱ التعارض بالوقت الفعلي: محاضرتان في رقم الفترة نفسه بوقتين غير متداخلين مسموحتان، والمتداخلتان مرفوضتان"""
+    tpl = requests.get(f"{API}/schedule-upload/template", headers=ctx["h"], params={"faculty_id": ctx["fac"]})
+    st = db.schedule_settings.find_one({"_id": f"faculty_{ctx['fac']}"}) or db.schedule_settings.find_one({"_id": "global"})
+    ts = sorted(st["time_slots"], key=lambda x: x["slot_number"])[0]
+    h0, m0 = map(int, ts["start_time"].split(":"))
+    hm = lambda d: f"{(h0 * 60 + m0 + d) // 60:02d}:{(h0 * 60 + m0 + d) % 60:02d}"  # noqa: E731
+    t, r = list(ctx["t"].values())[0], list(ctx["r"].values())[0]
+    db.weekly_schedule.delete_many({"department_id": ctx["dep"]})
+    base = {"faculty_id": ctx["fac"], "department_id": ctx["dep"], "level": 1, "day": "الاثنين", "slot_number": ts["slot_number"], "teacher_id": t, "room_id": r}
+    a = requests.post(f"{API}/weekly-schedule", headers=ctx["h"], json={**base, "section": "أ", "course_id": ctx["c"][(f"فقه {TAG} - 1", "أ")], "duration_minutes": 40})
+    assert a.status_code == 200, a.text
+    b = requests.post(f"{API}/weekly-schedule", headers=ctx["h"], json={**base, "section": "ب", "course_id": ctx["c"][(f"فقه {TAG} - 1", "ب")], "pinned_start_time": hm(40), "duration_minutes": 40})
+    assert b.status_code == 200, b.text  # المدرس والقاعة نفسيهما، الفترة نفسها، بلا تداخل زمني
+    c = requests.post(f"{API}/weekly-schedule", headers=ctx["h"], json={**base, "section": "أ", "course_id": ctx["c"][(f"نحو {TAG}", "أ")], "pinned_start_time": hm(40), "duration_minutes": 40,
+                                                                    "teacher_id": list(ctx["t"].values())[1], "room_id": list(ctx["r"].values())[1]})
+    assert c.status_code == 200, c.text  # الشعبة نفسها في الفترة نفسها بوقت لاحق
+    d = requests.post(f"{API}/weekly-schedule", headers=ctx["h"], json={**base, "section": "ب", "course_id": ctx["c"][(f"نحو {TAG}", "ب")], "pinned_start_time": hm(20), "duration_minutes": 40})
+    assert d.status_code == 409, d.text  # تداخل فعلي
+    assert tpl.status_code == 200
+    db.weekly_schedule.delete_many({"department_id": ctx["dep"]})

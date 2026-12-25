@@ -149,6 +149,7 @@ class ScheduleSlotCreate(BaseModel):
     teacher_id: str
     room_id: str
     duration_minutes: Optional[int] = None  # ⏱ مدة مخصصة (افتراضي: مدة الفترة)
+    pinned_start_time: Optional[str] = None  # ⏰ بداية فعلية "HH:MM" تخالف بداية الفترة
     slot_type: str = "theory"  # 📖 نظري (افتراضي) | 🧪 practical عملي
     merge_with: Optional[List[MergeTarget]] = None  # 🆕 محاضرة مشتركة: مستويات/شعب إضافية
     group: Optional[str] = None  # 👥 مجموعة دراسية داخل المقرر (فارغ = كل الطلاب)
@@ -1339,6 +1340,10 @@ async def create_schedule_slot(
     if slot_group and data.merge_with:
         raise HTTPException(status_code=400, detail="لا يمكن دمج شعب مع فترة مجموعة")
 
+    if data.pinned_start_time and _ss._m(data.pinned_start_time) is None:
+        raise HTTPException(status_code=400, detail="صيغة البداية المخصصة يجب أن تكون HH:MM")
+    _mine = _ss.retime(data.dict(), await _faculty_slot_times(db, data.faculty_id))  # ⏱ الوقت الفعلي للخانة الجديدة
+
     # 1. تعارض الشعبة (لكل هدف) — مجموعتان مختلفتان لنفس المقرر يمكن أن تتوازيا
     warnings: list = []
     _auto_parallel = False  # 🆕 وُجد مقرر مختلف بمعلم/قاعة مختلفين بلا مجموعة محدَّدة — نولّد مفتاح مجموعة تلقائياً لتفادي تعارض وهمي بفهرس الخانة الفارغة
@@ -1353,6 +1358,8 @@ async def create_schedule_slot(
         if slot_group:
             _sec_q["$or"] = [{"group": {"$in": [None, ""]}}, {"group": slot_group}, {"course_id": {"$ne": data.course_id}}]
         for existing_section in await db.weekly_schedule.find(_sec_q).to_list(20):
+            if not _period_clash(_mine, existing_section):
+                continue
             _diff_course = existing_section.get("course_id") != data.course_id
             # 👥 مقرر آخر بمجموعة في نفس الفترة: مسموح إذا لم يشترك طلاب المجموعتين
             if slot_group and _diff_course and existing_section.get("group"):
@@ -1375,22 +1382,22 @@ async def create_schedule_slot(
             break
 
     # 2. تعارض المعلم
-    teacher_busy = await db.weekly_schedule.find_one({
+    teacher_busy = await _first_clash(db, {
         "teacher_id": data.teacher_id,
         "day": data.day,
         "slot_number": data.slot_number,
-    })
+    }, _mine)
     if teacher_busy:
         t = await db.teachers.find_one({"_id": ObjectId(data.teacher_id)})
         c = await db.courses.find_one({"_id": ObjectId(teacher_busy["course_id"])})
         conflicts.append(f"تعارض معلم: '{t.get('full_name', '')}' لديه مقرر '{c.get('name', '')}' في نفس الفترة")
 
     # 3. تعارض القاعة
-    room_busy = await db.weekly_schedule.find_one({
+    room_busy = await _first_clash(db, {
         "room_id": data.room_id,
         "day": data.day,
         "slot_number": data.slot_number,
-    }) if data.room_id and ObjectId.is_valid(data.room_id) else None
+    }, _mine) if data.room_id and ObjectId.is_valid(data.room_id) else None
     if room_busy:
         r = await db.rooms.find_one({"_id": ObjectId(data.room_id)})
         c = await db.courses.find_one({"_id": ObjectId(room_busy["course_id"])})
@@ -1537,6 +1544,10 @@ async def update_schedule_slot(
     check_level = update.get("level", existing.get("level"))
     check_section = update.get("section", existing.get("section", ""))
 
+    _nd = {**existing, **update, **({"pinned_start_time": None} if clear_pin else {}), **({"duration_minutes": None} if clear_duration else {})}
+    _ch = tuple(k for k in _ss.TIME_KEYS if k in update) + (("pinned_start_time",) if clear_pin else ()) + (("duration_minutes",) if clear_duration else ())
+    _mine = {**_nd, **{k: v for k, v in _ss.retime(_nd, await _faculty_slot_times(db, existing.get("faculty_id", "")), prev=existing, changed=_ch).items() if v is not None}}  # ⏱ وقتها الفعلي بعد التعديل
+
     # تعارض الشعبة إن تغيّر أي حقل مؤثر
     _mg = existing.get("merge_group_id")
     _mg_excl = {"merge_group_id": {"$ne": _mg}} if _mg else {}
@@ -1554,6 +1565,8 @@ async def update_schedule_slot(
             "day": check_day,
             "slot_number": check_slot,
         }).to_list(20):
+            if not _period_clash(_mine, section_busy):
+                continue
             if _chk_group and section_busy.get("course_id") != _chk_course and section_busy.get("group"):
                 if (await _grouped_cells_overlap(db, _chk_course, _chk_group, section_busy)) in (None, UNVERIFIED_OVERLAP):
                     continue
@@ -1565,24 +1578,24 @@ async def update_schedule_slot(
             raise HTTPException(status_code=409, detail="تعارض: يوجد محاضرة أخرى لنفس الشعبة في هذه الفترة")
 
     if check_teacher and any(k in update for k in ("teacher_id", "day", "slot_number")):
-        teacher_busy = await db.weekly_schedule.find_one({
+        teacher_busy = await _first_clash(db, {
             "_id": {"$ne": ObjectId(slot_id)},
             **_mg_excl,
             "teacher_id": check_teacher,
             "day": check_day,
             "slot_number": check_slot,
-        })
+        }, _mine)
         if teacher_busy:
             raise HTTPException(status_code=409, detail="تعارض: المعلم لديه محاضرة أخرى في نفس الفترة")
 
     if check_room and any(k in update for k in ("room_id", "day", "slot_number")):
-        room_busy = await db.weekly_schedule.find_one({
+        room_busy = await _first_clash(db, {
             "_id": {"$ne": ObjectId(slot_id)},
             **_mg_excl,
             "room_id": check_room,
             "day": check_day,
             "slot_number": check_slot,
-        })
+        }, _mine)
         if room_busy:
             raise HTTPException(status_code=409, detail="تعارض: القاعة مشغولة في نفس الفترة")
 
@@ -4185,6 +4198,16 @@ def _cover(cells: list, time_slots: list) -> list:
     return out
 
 
+def _period_clash(mine: dict, other: dict) -> bool:
+    """⏱ خانتان في رقم الفترة نفسه تتعارضان فقط إن تداخل وقتاهما الفعليان — الفترة قالب عرض لا قيد (بلا وقت محفوظ: تتعارضان كالسابق)"""
+    t = [_ss._m(mine.get("actual_start_time")), _ss._m(mine.get("actual_end_time")), _ss._m(other.get("actual_start_time")), _ss._m(other.get("actual_end_time"))]
+    return None in t or (t[0] < t[3] and t[2] < t[1])
+
+
+async def _first_clash(db, q: dict, mine: dict) -> Optional[dict]:
+    return next((o for o in await db.weekly_schedule.find(q).to_list(50) if _period_clash(mine, o)), None)
+
+
 async def _time_conflicts(db, cells: list, ignore_ids: set) -> List[str]:
     """تداخل زمني (بالدقيقة) لمدرس أو قاعة أو شعبة بين الخانات المقترحة والقائمة في نفس اليوم"""
     out: List[str] = []
@@ -5634,6 +5657,8 @@ async def _check_slot_placement(db, slot: dict, target_day: str, target_slot: in
         "day": target_day,
         "slot_number": target_slot,
     }).to_list(20):
+        if not _period_clash(_moved, section_busy):
+            continue
         _diff_course = section_busy.get("course_id") != slot.get("course_id")
         if slot.get("group") and section_busy.get("group") and (_diff_course or section_busy.get("group") != slot.get("group")):
             if section_busy.get("course_id") == slot.get("course_id") or (await _grouped_cells_overlap(db, slot.get("course_id"), slot.get("group"), section_busy)) in (None, UNVERIFIED_OVERLAP):
@@ -5646,13 +5671,13 @@ async def _check_slot_placement(db, slot: dict, target_day: str, target_slot: in
         break
 
     if slot.get("teacher_id"):
-        teacher_busy = await db.weekly_schedule.find_one({
+        teacher_busy = await _first_clash(db, {
             "_id": exclude,
             **_mg_excl,
             "teacher_id": slot["teacher_id"],
             "day": target_day,
             "slot_number": target_slot,
-        })
+        }, _moved)
         if teacher_busy:
             t = await db.teachers.find_one({"_id": ObjectId(slot["teacher_id"])})
             c = await db.courses.find_one({"_id": ObjectId(teacher_busy["course_id"])}) if teacher_busy.get("course_id") else None
@@ -5672,13 +5697,13 @@ async def _check_slot_placement(db, slot: dict, target_day: str, target_slot: in
                 conflicts.append(f"تعارض تفضيلات: المعلم وصل الحد الأقصى ({max_daily} محاضرات) ليوم {target_day}")
 
     if slot.get("room_id"):
-        room_busy = await db.weekly_schedule.find_one({
+        room_busy = await _first_clash(db, {
             "_id": exclude,
             **_mg_excl,
             "room_id": slot["room_id"],
             "day": target_day,
             "slot_number": target_slot,
-        })
+        }, _moved)
         if room_busy:
             r = await db.rooms.find_one({"_id": ObjectId(slot["room_id"])})
             c = await db.courses.find_one({"_id": ObjectId(room_busy["course_id"])}) if room_busy.get("course_id") else None
