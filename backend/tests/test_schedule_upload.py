@@ -199,3 +199,39 @@ def test_new_course_from_file(ctx):
     requests.post(f"{API}/schedule-upload/batches/{bid}/rollback", headers=ctx["h"])
     _wait(ctx, bid, "rolled_back")
     assert db.courses.find_one({"_id": c["_id"]})["is_deleted"] and db.weekly_schedule.count_documents({"course_id": str(c["_id"])}) == 0
+
+
+def test_shared_lecture_from_file(ctx):
+    """خانتان لشعبتين بالمدرس والقاعة والوقت نفسه: يُسأل «مشتركة؟» بدل التعارض ← نعم = خانة مشتركة على مقرر الأساس"""
+    T1, R1, name = f"د/ علي صالح {TAG}", f"قاعة {TAG} 901", f"فقه {TAG} - 1"
+    cell = {("الاثنين", 1): [name, T1, R1]}
+    xl = _book([("م1 أ", "أ", cell), ("م1 ب", "ب", cell)])
+    r = requests.post(f"{API}/schedule-upload/batches", headers=ctx["h"], data={"faculty_id": ctx["fac"]}, files={"file": (f"{TAG}-share.xlsx", xl)})
+    assert r.status_code == 200, r.text
+    bid = r.json()["id"]
+    S = f"{API}/schedule-upload/smart/{bid}"
+    v = requests.get(S, headers=ctx["h"]).json()
+    sh = [x for x in v["decisions"] if x["type"] == "share"]
+    assert len(sh) == 1 and len(sh[0]["members"]) == 2 and sh[0]["same_room"] and sh[0]["same_name"], v["decisions"]
+    assert not [x for x in v["decisions"] if x["type"] == "conflict"] and v["counts"]["ready"] == 0
+    prim = sh[0]["members"][0]["i"]
+    requests.post(f"{S}/share", headers=ctx["h"], json={"key": sh[0]["key"], "yes": False})
+    v = requests.get(S, headers=ctx["h"]).json()
+    assert len([x for x in v["decisions"] if x["type"] == "conflict"]) == 2 and not v["shared"]  # «لا» = التعارض كما كان
+    requests.post(f"{S}/share", headers=ctx["h"], json={"key": sh[0]["key"], "yes": True, "primary": prim})
+    v = requests.get(S, headers=ctx["h"]).json()
+    for d in [x for x in v["decisions"] if x["type"] == "case"]:
+        requests.post(f"{API}/schedule-upload/batches/{bid}/ack", headers=ctx["h"], json={"key": d["key"], "on": True})
+    v = requests.get(S, headers=ctx["h"]).json()
+    assert len(v["shared"]) == 1 and v["counts"]["ready"] == 2 and not [x for x in v["decisions"] if x["type"] in ("conflict", "share")], v["decisions"]
+    r = requests.post(f"{S}/build", headers=ctx["h"], json={})
+    assert r.status_code == 200, r.text
+    res = _wait(ctx, bid, "committed")["results"]
+    assert res["created"] == 2 and not res["failed"], res
+    cid = ctx["c"][(name, "أ")]
+    slots = list(db.weekly_schedule.find({"department_id": ctx["dep"], "day": "الاثنين", "slot_number": 1}))
+    assert len(slots) == 2 and {s["course_id"] for s in slots} == {cid} and len({s["merge_group_id"] for s in slots}) == 1 and {s["section"] for s in slots} == {"أ", "ب"}
+    assert [l["section"] for l in db.courses.find_one({"_id": ObjectId(cid)})["shared_links"]] == ["ب"]
+    requests.post(f"{API}/schedule-upload/batches/{bid}/rollback", headers=ctx["h"])
+    _wait(ctx, bid, "rolled_back")
+    assert db.weekly_schedule.count_documents({"department_id": ctx["dep"], "day": "الاثنين", "slot_number": 1}) == 0

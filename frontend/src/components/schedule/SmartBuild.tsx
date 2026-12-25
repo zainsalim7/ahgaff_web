@@ -12,6 +12,7 @@ const Decision = ({ d, v, id, run }: { d: any; v: any; id: string; run: (p: Prom
   const [dep, setDep] = useState<string>(d.department_id || '');
   const [lvl, setLvl] = useState<string>(d.level ? String(d.level) : '');
   const [hrs, setHrs] = useState<string>(d.hours ? String(d.hours) : '');
+  const [pick, setPick] = useState<string>('');
   const course = (action: string) => run(api.post(`/schedule-upload/smart/${id}/course`, { raw: d.raw, ctx: d.ctx, action, hours: +hrs || 0 }));
   const row = (body: any) => run(api.put(`/schedule-upload/batches/${id}/rows/${d.i}`, body));
   return (
@@ -41,6 +42,14 @@ const Decision = ({ d, v, id, run }: { d: any; v: any; id: string; run: (p: Prom
           <select value={dep} onChange={(e) => setDep(e.target.value)} style={sel} data-testid="smart-sheet-dep"><option value="">— القسم —</option>{v.options.departments.map((o: any) => <option key={o.id} value={o.id}>{o.name}</option>)}</select>
           <input value={lvl} onChange={(e) => setLvl(e.target.value)} placeholder="المستوى (رقم)" style={{ ...sel, width: 110 }} data-testid="smart-sheet-level" />
           <button disabled={!dep || !+lvl} style={{ ...b('#1565c0'), opacity: dep && +lvl ? 1 : 0.5 }} onClick={() => run(api.put(`/schedule-upload/batches/${id}/sheets/${d.index}`, { department_id: dep, level: +lvl }))} data-testid="smart-sheet-save">حفظ</button>
+        </>}
+        {d.type === 'share' && <>
+          <span style={{ fontSize: 12.5, color: '#475569' }}>المقرر المشترك (الأساس):</span>
+          <select value={pick || String(d.primary)} onChange={(e) => setPick(e.target.value)} style={sel} data-testid="smart-share-primary">
+            {d.members.map((m: any) => <option key={m.i} value={m.i}>{m.course} — {m.where}</option>)}
+          </select>
+          <button style={b('#00695c')} onClick={() => run(api.post(`/schedule-upload/smart/${id}/share`, { key: d.key, yes: true, primary: +(pick || d.primary) }))} data-testid="smart-share-yes">نعم، محاضرة مشتركة</button>
+          <button style={b('#f1f5f9', '#b91c1c')} onClick={() => run(api.post(`/schedule-upload/smart/${id}/share`, { key: d.key, yes: false }))} data-testid="smart-share-no">لا، تعارض</button>
         </>}
         {d.type === 'case' && <button style={b('#b45309')} onClick={() => run(api.post(`/schedule-upload/batches/${id}/ack`, { key: d.key, on: true }))} data-testid="smart-case-ack">موافق، اكتبها ({d.count})</button>}
         {d.type === 'conflict' && <>
@@ -114,6 +123,17 @@ export const SmartBuild = ({ fac, dep, pdfKey, onDetails, resume }: { fac: strin
                 <div key={`${n.key}-${n.ctx}-${n.section}`} style={{ fontSize: 12.5, color: '#1a2540', marginTop: 5, display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }} data-testid="smart-new-course-item">
                   • {n.name} — {n.where} — {n.hours} ساعة
                   {v.status === 'draft' && <span style={{ color: '#b91c1c', fontWeight: 700, cursor: 'pointer' }} onClick={() => run(api.post(`/schedule-upload/smart/${id}/course`, { raw: n.name, ctx: n.ctx, action: 'undo' }))} data-testid="smart-new-course-undo">تراجع</span>}
+                </div>
+              ))}
+            </div>
+          )}
+          {v.shared?.length > 0 && (
+            <div style={{ ...box, borderColor: '#b2dfdb', background: '#e0f2f1' }} data-testid="smart-shared-list">
+              <div style={{ fontWeight: 800, color: '#00695c', fontSize: 13 }}>محاضرات ستُبنى مشتركة ({v.shared.length}) — خانة واحدة ومقرر واحد وكشف حضور واحد للشعب</div>
+              {v.shared.map((s: any) => (
+                <div key={s.key} style={{ fontSize: 12.5, color: '#1a2540', marginTop: 5, display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }} data-testid="smart-shared-item">
+                  • {s.teacher} — {s.when}: {s.members.map((m: any) => `${m.where}${m.i === s.primary ? ` (الأساس: ${m.course})` : ''}`).join(' + ')}
+                  {v.status === 'draft' && <span style={{ color: '#b91c1c', fontWeight: 700, cursor: 'pointer' }} onClick={() => run(api.post(`/schedule-upload/smart/${id}/share`, { key: s.key }))} data-testid="smart-shared-undo">تراجع</span>}
                 </div>
               ))}
             </div>

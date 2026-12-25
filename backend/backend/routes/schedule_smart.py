@@ -5,6 +5,7 @@ import json
 import logging
 import re
 import uuid
+from typing import Optional
 from datetime import datetime, timezone
 
 from bson import ObjectId
@@ -216,7 +217,10 @@ def _view(b: dict, an: dict) -> dict:
                     **({"hours": an["hours"].get(f"{U._ckey(nm['raw'])}|{nm['ctx']}", 3)} if nm["kind"] == "course" else {}),
                     "candidates": nm["candidates"] if nm["kind"] == "course" else an["options"]["teachers" if nm["kind"] == "teacher" else "rooms"]})
     dec += [{"type": "case", "key": c["key"], "text": c["text"], "count": c["rows"]} for c in an["cases"] if not c["acked"]]
-    dec += [{"type": "conflict", "i": c["i"], "text": f"{c['label']} — {c['course']}: " + "؛ ".join(c["messages"]), "rooms": c["rooms"], "cells": c["cells"]} for c in an["conflicts"]]
+    ask = {i for s in an["shares"] if s["yes"] is None for i in s["rows"]}  # يُسأل عن الاشتراك أولاً بدل عرضه تعارضاً
+    dec += [{"type": "share", **s, "text": f"{s['teacher']} — {s['when']}: " + " و ".join(f"«{m['course']}» ({m['where']})" for m in s["members"]) + " — المدرس والوقت واحد"
+             + (" والقاعة واحدة" if s["same_room"] else "") + (" واسم المقرر واحد" if s["same_name"] else "") + ". هل هي محاضرة مشتركة؟"} for s in an["shares"] if s["yes"] is None]
+    dec += [{"type": "conflict", "i": c["i"], "text": f"{c['label']} — {c['course']}: " + "؛ ".join(c["messages"]), "rooms": c["rooms"], "cells": c["cells"]} for c in an["conflicts"] if c["i"] not in ask]
     cf = {c["i"] for c in an["conflicts"]}
     nt = {}
     for r in rows:
@@ -231,7 +235,7 @@ def _view(b: dict, an: dict) -> dict:
     ready = sum(1 for r in rows if r["status"] == "ok" or gen_only(r))
     return {"id": str(b["_id"]), "filename": b.get("filename", ""), "status": b.get("status"), "semester_name": an["semester_name"], "progress": b.get("progress"), "results": b.get("results"),
             "counts": {"total": len(rows), "ready": ready, "exists": an["counts"]["exists"], "skipped": an["counts"]["skipped"], "to_generate": len(an["missing"]), "to_create": len(an["new"]), "pending": len(rows) - ready - an["counts"]["exists"]},
-            "generate": [f"{m['name']} — {m['where']}" for m in an["missing"]], "new": an["new"], "auto": sm.get("auto", []), "ai_error": sm.get("ai_error", ""), "read_notes": b.get("parse_errors") or [],
+            "generate": [f"{m['name']} — {m['where']}" for m in an["missing"]], "new": an["new"], "shared": [s for s in an["shares"] if s["yes"]], "auto": sm.get("auto", []), "ai_error": sm.get("ai_error", ""), "read_notes": b.get("parse_errors") or [],
             "decisions": dec, "options": an["options"], "sheets": an["sheets"],
             "pending_rows": [{"i": r["i"], "text": f"{r['label']} — {r['course']}: " + "؛ ".join(r["issues"])} for r in rows if r["status"] in ("blocked", "warn") and not gen_only(r)][:60]}
 
@@ -350,6 +354,24 @@ async def smart_course(batch_id: str, data: CourseIn, current_user: dict = Depen
     await db.schedule_upload_batches.update_one({"_id": b["_id"]}, {"$pull": {"new_courses": {"key": key, "ctx": data.ctx}}})
     if data.action == "new":
         await db.schedule_upload_batches.update_one({"_id": b["_id"]}, {"$push": {"new_courses": {"key": key, "ctx": data.ctx, "hours": data.hours or None}}})
+    return {"message": "تم"}
+
+
+class ShareIn(BaseModel):
+    key: str
+    yes: Optional[bool] = None  # None = إعادة السؤال
+    primary: Optional[int] = None
+
+
+@router.post("/schedule-upload/smart/{batch_id}/share")
+async def smart_share(batch_id: str, data: ShareIn, current_user: dict = Depends(get_current_user)):
+    """قرار خانات متطابقة لشعب/مستويات مختلفة: محاضرة مشتركة (وأي خانة أساسها) أم تعارض"""
+    db = get_db()
+    b = await U._batch(db, current_user, batch_id)
+    U._draft(b)
+    await db.schedule_upload_batches.update_one({"_id": b["_id"]}, {"$pull": {"shares": {"key": data.key}}})
+    if data.yes is not None:
+        await db.schedule_upload_batches.update_one({"_id": b["_id"]}, {"$push": {"shares": {"key": data.key, "yes": data.yes, "primary": data.primary}}})
     return {"message": "تم"}
 
 

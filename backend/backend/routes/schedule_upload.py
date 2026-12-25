@@ -331,6 +331,47 @@ async def _analyze(db, b: dict) -> dict:
         return x["n"] == y["n"] or (None not in (x["a"], x["z"], y["a"], y["z"]) and x["a"] < y["z"] and y["a"] < x["z"])
 
     live = [e for e in eff.values() if not e["skip"]]
+    # 🔗 محاضرة مشتركة محتملة: خانات الملف بالمدرس والوقت نفسه لشعب/مستويات مختلفة، بالقاعة نفسها أو اسم المقرر نفسه
+    raw_of = {r["i"]: r for r in b.get("rows") or []}
+    decided = {x["key"]: x for x in b.get("shares") or []}
+    grp, shares = {}, []
+    for e in live:
+        if e["t"] and not e["g"] and e["n"] in tpl:
+            grp.setdefault(f"{e['t']}|{e['day']}|{e['n']}", []).append(e)
+    for key, mem in grp.items():
+        secs = {(m["dep"], int(m["level"] or 0), _norm(m["section"])) for m in mem}
+        if len(mem) < 2 or len(secs) != len(mem) or len({(m["a"], m["z"]) for m in mem}) > 1:
+            continue
+        same_room = len({m["r"] or _norm(raw_of[m["i"]].get("room_raw") or "") for m in mem}) == 1 and bool(mem[0]["r"] or raw_of[mem[0]["i"]].get("room_raw"))
+        same_name = len({_ckey(raw_of[m["i"]]["course_raw"]) for m in mem}) == 1
+        if not (same_room or same_name):
+            continue
+        d = decided.get(key) or {}
+        prim = next((m for m in mem if m["i"] == d.get("primary")), mem[0])
+        shares.append({"key": key, "yes": d.get("yes"), "primary": prim["i"], "same_room": same_room, "same_name": same_name, "teacher": teachers.get(mem[0]["t"], ""),
+                       "when": f"{mem[0]['day']} الفترة {mem[0]['n']}", "rows": [m["i"] for m in mem],
+                       "members": [{"i": m["i"], "course": raw_of[m["i"]]["course_raw"], "where": f"{deps.get(m['dep'], '')} م{m['level']}{' شعبة ' + m['section'] if m['section'] else ''}"} for m in mem]})
+        if d.get("yes") is not True:
+            continue
+        prim["merge"] = []
+        for m in mem:
+            m["sg"] = key
+            if m is prim:
+                m["notes"].append("محاضرة مشتركة — هذه الخانة هي الأساس ومقررها هو المقرر المشترك")
+                continue
+            rw = raw_of[m["i"]]
+            if not m["c"]:  # اسم مقرر التابع لا يحتاج قراراً: المقرر هو مقرر الأساس
+                nk = ("course", rw["course_raw"], f"{m['dep']}:{m['level']}")
+                if nk in names:
+                    names[nk]["count"] -= 1
+                    if names[nk]["count"] <= 0:
+                        del names[nk]
+            m["issues"] = [x for x in m["issues"] if "المقرر" not in x and "مقرر جديد" not in x and "قاعة" not in x]
+            m.pop("cc", None)
+            m.pop("new", None)
+            m.update({"share_of": prim["i"], "c": prim["c"], "cname": prim.get("cname") or raw_of[prim["i"]]["course_raw"], "r": prim["r"]})
+            m["notes"].append("محاضرة مشتركة — تُكتب مع الخانة الأساسية على مقررها")
+            prim["merge"].append((m["dep"], int(m["level"]), m["section"]))
     file_occ = {}
     for e in live:
         file_occ.setdefault(e["day"], []).append({"src": "file", "id": e["i"], "t": e["t"], "r": e["r"], "c": e["c"], "g": e["g"],
@@ -357,6 +398,8 @@ async def _analyze(db, b: dict) -> dict:
         sec = (e["dep"], int(e["level"] or 0), _norm(e["section"]))
         for o in occ.get(e["day"], []) + file_occ.get(e["day"], []):
             if (o["src"] == "file" and o["id"] == e["i"]) or not _hit(me, o):
+                continue
+            if o["src"] == "file" and e.get("sg") and eff[o["id"]].get("sg") == e["sg"]:
                 continue
             same_cell = o["sec"] == sec and o["n"] == e["n"]
             if o["src"] == "db" and same_cell and o["c"] == e["c"] and o["t"] == e["t"] and o["r"] == e["r"] and (o["g"] or "") == e["g"]:
@@ -403,6 +446,12 @@ async def _analyze(db, b: dict) -> dict:
 
     hrs = lambda k: round(mins.get(k, 0) / 30) / 2 or 3  # noqa: E731
     conflicts, cases, missing, new = [], {}, {}, {}
+    for e in live:  # التابع في المحاضرة المشتركة يتبع حال أساسه
+        if e.get("share_of") is not None:
+            pi = eff[e["share_of"]]["issues"]
+            e["issues"] += [x for x in pi if "تعارض" not in x and x not in e["issues"]] + (["الخانة الأساسية للمحاضرة المشتركة عليها تعارض لم يُحسم"] if any("تعارض" in x for x in pi) else [])
+            e["issues"] = [x.replace("عليها تعارض", "تنتظر قراراً") for x in e["issues"]]
+            e["cases"] = eff[e["share_of"]]["cases"]
     for row in b.get("rows") or []:
         e = eff[row["i"]]
         sh = sheets[row["sheet"]]
@@ -438,7 +487,7 @@ async def _analyze(db, b: dict) -> dict:
                          "issues": e["issues"], "notes": e["notes"], "cases": [c["key"] for c in e["cases"]], "moved": bool(row.get("o_day") or row.get("o_slot") or row.get("o_room_id"))})
     cnt = {k: sum(1 for r in out_rows if r["status"] == k) for k in ("ok", "exists", "blocked", "warn", "skipped")}
     return {"rows": out_rows, "eff": eff, "counts": {**cnt, "total": len(out_rows)}, "names": sorted(names.values(), key=lambda x: (x["kind"], x["raw"])),
-            "conflicts": conflicts, "cases": list(cases.values()), "missing": list(missing.values()), "new": list(new.values()),
+            "conflicts": conflicts, "cases": list(cases.values()), "missing": list(missing.values()), "new": list(new.values()), "shares": shares,
             "hours": {f"{k[0]}|{k[1]}": max(hrs(x) for x in mins if x[:2] == k[:2]) for k in mins},
             "sheets": [{"index": i, "name": s["name"], "department_raw": s.get("department_raw", ""), "department_id": s.get("department_id") or "",
                         "department_name": deps.get(s.get("department_id"), ""), "level": s.get("level"), "section": s.get("section") or "", "rows": s.get("rows", 0),
@@ -771,6 +820,9 @@ async def create_new_courses(batch_id: str, current_user: dict) -> int:
 async def _run_commit(db, b: dict, todo: list, user: dict):
     srv, res, ok, ids = _server(), [], 0, []
     done_course = set()
+    subs = [e for e in todo if e.get("share_of") is not None]
+    todo = [e for e in todo if e.get("share_of") is None]
+    live_subs = {(e["share_of"], e["dep"], int(e["level"]), e["section"]) for e in subs}
     for k, e in enumerate(todo):
         err, sid = "", None
         try:
@@ -786,7 +838,8 @@ async def _run_commit(db, b: dict, todo: list, user: dict):
             try:
                 r = await W.create_schedule_slot(W.ScheduleSlotCreate(
                     faculty_id=b["faculty_id"], department_id=e["dep"], level=int(e["level"]), section=e["section"], day=e["day"], slot_number=e["n"],
-                    course_id=e["c"], teacher_id=e["t"], room_id=e["r"], group=e["g"] or None), user)
+                    course_id=e["c"], teacher_id=e["t"], room_id=e["r"], group=e["g"] or None,
+                    merge_with=[W.MergeTarget(department_id=d, level=lv, section=sc) for d, lv, sc in e.get("merge") or [] if (e["i"], d, lv, sc) in live_subs] or None), user)
             finally:
                 W._PREF_ACK.reset(tok)
             sid = r["id"]
@@ -801,6 +854,10 @@ async def _run_commit(db, b: dict, todo: list, user: dict):
         if k % 5 == 4 or k == len(todo) - 1:
             await db.schedule_upload_batches.update_one({"_id": b["_id"]}, {"$set": {"progress": {"done": k + 1, "total": len(todo), "ok": ok, "stage": "إضافة الخانات"}}})
     by_i = {r["i"]: r for r in res}
+    for e in subs:  # خانات الشعب المشاركة كُتبت مع أساسها
+        p = by_i.get(e["share_of"]) or {"ok": False, "error": "الخانة الأساسية للمحاضرة المشتركة لم تُكتب"}
+        res.append({"i": e["i"], "ok": p["ok"], "slot_id": None, "error": "" if p["ok"] else p.get("error") or "تعذّرت كتابة الخانة الأساسية"})
+        ok += 1 if p["ok"] else 0
     pins = sorted([e for e in todo if by_i[e["i"]]["ok"] and (e.get("pin") or e.get("dur"))], key=lambda e: (e["day"], -(e["a"] or 0)))
     for k, e in enumerate(pins):
         try:
