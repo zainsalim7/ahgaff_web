@@ -163,7 +163,47 @@ async def _batch(db, user: dict, batch_id: str) -> dict:
     b["_deps"] = await _allowed_deps(db, user, b["faculty_id"])
     if not b["_deps"]:
         raise HTTPException(status_code=403, detail="الكلية خارج نطاق صلاحياتك")
+    if b.get("status") in ("committing", "rolling_back") and _stale(b):
+        b = {**(await _heal(db, b, user)), "_deps": b["_deps"]}
     return b
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _stale(b: dict) -> bool:
+    """مهمة البناء تعمل في خلفية الخادم؛ إن أُعيد تشغيله أثناءها تبقى الدفعة «قيد التنفيذ» إلى الأبد — نبضة أقدم من 3 دقائق تعني أنها ماتت"""
+    try:
+        return (datetime.now(timezone.utc) - datetime.fromisoformat(b["beat"])).total_seconds() > 180
+    except Exception:  # noqa: BLE001
+        return True
+
+
+async def _heal(db, b: dict, user: dict) -> dict:
+    """🩹 دفعة انقطع تنفيذها: يُثبَّت ما كُتب فعلاً (فيصير التراجع وإعادة الرفع متاحين) بدل بقائها معلّقة"""
+    got = await db.schedule_upload_batches.update_one({"_id": b["_id"], "status": b["status"], "beat": b.get("beat")}, {"$set": {"beat": _now()}})
+    if not got.modified_count:
+        return await db.schedule_upload_batches.find_one({"_id": b["_id"]})
+    if b["status"] == "rolling_back":
+        await db.schedule_upload_batches.update_one({"_id": b["_id"]}, {"$set": {"status": "committed", "progress": {**(b.get("progress") or {}), "stage": "انقطع التراجع — أعد المحاولة"}}})
+        return await db.schedule_upload_batches.find_one({"_id": b["_id"]})
+    ids = list(b.get("created_slot_ids") or [])
+    if not ids:  # دفعة قديمة لم تُسجَّل خاناتها أولاً بأول: تُستنتج من خانات الملف الموجودة الآن والمنشأة بعد رفعه
+        an = await _analyze(db, {**b, "status": "draft"})
+        cand = [an["eff"][r["i"]].get("exists") for r in an["rows"] if r["status"] == "exists"]
+        t0 = str(b.get("created_at") or "")[:19]
+        async for s in db.weekly_schedule.find({"_id": {"$in": [ObjectId(x) for x in cand if x and ObjectId.is_valid(str(x))]}}, {"created_at": 1}):
+            c = s.get("created_at")
+            if (c.isoformat() if hasattr(c, "isoformat") else str(c or ""))[:19] >= t0:
+                ids.append(str(s["_id"]))
+    free_ids, free_gone = await _write_free(db, b, user)
+    note = "انقطع التنفيذ قبل اكتماله (أُعيد تشغيل الخادم أثناء البناء) — ثُبِّت ما كُتب. أعد رفع الملف نفسه لإضافة ما لم يُكتب؛ الموجود لا يتكرر"
+    await db.schedule_upload_batches.update_one({"_id": b["_id"]}, {"$set": {
+        "status": "committed", "created_slot_ids": ids, "created_free_ids": free_ids, "removed_free": free_gone, "committed_at": _now(), "healed": True,
+        "results": {"created": len(ids), "removed": 0, "free": len(free_ids), "failed": [], "notes": [{"i": -1, "ok": True, "slot_id": None, "error": note}]},
+        "progress": {"done": len(ids), "total": (b.get("progress") or {}).get("total") or len(ids), "ok": len(ids), "stage": "اكتمل (بعد انقطاع)"}}})
+    return await db.schedule_upload_batches.find_one({"_id": b["_id"]})
 
 
 def _draft(b: dict):
@@ -1161,6 +1201,7 @@ async def _run_commit(db, b: dict, todo: list, user: dict, removals: tuple = ())
             sid = r["id"]
             ids.append(sid)
             ok += 1
+            await db.schedule_upload_batches.update_one({"_id": b["_id"]}, {"$push": {"created_slot_ids": sid}, "$set": {"beat": _now()}})  # يُسجَّل أولاً بأول: ينجو من انقطاع الخادم
         except HTTPException as x:
             d = x.detail
             err = "؛ ".join(d.get("conflicts") or [d.get("message", "")]) if isinstance(d, dict) else str(d)
@@ -1185,6 +1226,10 @@ async def _run_commit(db, b: dict, todo: list, user: dict, removals: tuple = ())
         ok += 1 if p["ok"] else 0
     pins = sorted([e for e in todo if by_i[e["i"]]["ok"] and (e.get("pin") or e.get("dur"))], key=lambda e: (e["day"], -(e["a"] or 0)))
     for k, e in enumerate(pins):
+        await db.schedule_upload_batches.update_one({"_id": b["_id"]}, {"$set": {"beat": _now(), "progress": {"done": k, "total": len(pins), "ok": ok, "stage": "تثبيت الأوقات"}}})
+        cur = await db.weekly_schedule.find_one({"_id": ObjectId(by_i[e["i"]]["slot_id"])}, {"actual_start_time": 1, "actual_end_time": 1}) or {}
+        if (cur.get("actual_start_time"), cur.get("actual_end_time")) == (e.get("start"), e.get("end")):
+            continue  # ثُبِّت وقت الملف عند الإنشاء
         try:
             await W.update_schedule_slot(by_i[e["i"]]["slot_id"], W.ScheduleSlotUpdate(pinned_start_time=e.get("pin"), duration_minutes=e.get("dur")), user)
         except HTTPException as x:
@@ -1227,7 +1272,7 @@ async def commit_batch(batch_id: str, confirm_remove: bool = False, current_user
     if not todo and not rem and not _free_rows(b):
         raise HTTPException(status_code=400, detail="لا توجد خانات جديدة للإضافة")
     got = await db.schedule_upload_batches.update_one({"_id": b["_id"], "status": "draft"},
-                                                      {"$set": {"status": "committing", "progress": {"done": 0, "total": len(todo), "ok": 0, "stage": "إضافة الخانات"}}})
+                                                      {"$set": {"status": "committing", "beat": _now(), "created_slot_ids": [], "progress": {"done": 0, "total": len(todo), "ok": 0, "stage": "إضافة الخانات"}}})
     if not got.modified_count:
         raise HTTPException(status_code=409, detail="الدفعة قيد التنفيذ")
     _spawn(_run_commit(db, b, todo, current_user, tuple(rem)))
@@ -1242,6 +1287,7 @@ async def _run_rollback(db, b: dict, user: dict):
     for sid in b.get("joined_slot_ids") or []:
         n += await _unjoin(db, sid)
     for k, sid in enumerate(ids):
+        await db.schedule_upload_batches.update_one({"_id": b["_id"]}, {"$set": {"beat": _now()}})
         try:
             if await db.weekly_schedule.find_one({"_id": ObjectId(sid)}):
                 await W.delete_schedule_slot(sid, user)
@@ -1291,7 +1337,7 @@ async def rollback_batch(batch_id: str, current_user: dict = Depends(get_current
     b = await _batch(db, current_user, batch_id)
     if b.get("status") != "committed":
         raise HTTPException(status_code=400, detail="التراجع متاح للدفعات المعتمدة فقط")
-    got = await db.schedule_upload_batches.update_one({"_id": b["_id"], "status": "committed"}, {"$set": {"status": "rolling_back"}})
+    got = await db.schedule_upload_batches.update_one({"_id": b["_id"], "status": "committed"}, {"$set": {"status": "rolling_back", "beat": _now()}})
     if not got.modified_count:
         raise HTTPException(status_code=409, detail="الدفعة قيد التنفيذ")
     _spawn(_run_rollback(db, b, current_user))

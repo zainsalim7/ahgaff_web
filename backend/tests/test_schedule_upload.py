@@ -613,3 +613,28 @@ def test_regenerate_after_discard(ctx):
     assert db.weekly_schedule.count_documents({"department_id": ctx["dep"]}) == 1
     requests.post(f"{API}/schedule-upload/batches/{b2}/rollback", headers=ctx["h"])
     _wait(ctx, b2, "rolled_back")
+
+
+def test_heal_stuck_commit(ctx):
+    """🩹 دفعة ماتت مهمتها الخلفية (إعادة تشغيل الخادم): فتحها يثبّت ما كُتب ويتيح التراجع بدل بقائها «قيد التنفيذ»"""
+    from bson import ObjectId
+    db.weekly_schedule.delete_many({"department_id": ctx["dep"]})
+    T1, R1 = f"د/ علي صالح عبدالقادر {TAG}", f"قاعة {TAG} 901"
+    cells = {("السبت", 1): [f"فقه {TAG} - 1", T1, R1, "الوقت: 08:00-11:00"], ("الأحد", 2): [f"نحو {TAG}", T1, R1], ("الاثنين", 1): ["OFF", "الوقت: 08:00-14:00", "خانة حرة"]}
+    bid, S = _smart(ctx, [("م1 أ", "أ", cells)], "heal")
+    _view(ctx, bid, S)
+    assert requests.post(f"{S}/build", headers=ctx["h"], json={"skip_pending": True}).status_code == 200
+    res = _wait(ctx, bid, "committed")["results"]
+    assert res["created"] == 2 and not res["notes"], res
+    made = db.schedule_upload_batches.find_one({"_id": ObjectId(bid)})["created_slot_ids"]
+    assert len(made) == 2
+    for legacy in (True, False):  # دفعة ماتت مهمتها: قديمة بلا سجل خانات، وجديدة بسجل
+        db.schedule_upload_batches.update_one({"_id": ObjectId(bid)}, {"$set": {"status": "committing", "results": None, **({"created_slot_ids": []} if legacy else {})}, "$unset": {"beat": ""}})
+        b = requests.get(f"{API}/schedule-upload/batches/{bid}", headers=ctx["h"]).json()
+        assert b["status"] == "committed" and b["results"]["created"] == 2 and "انقطع" in b["results"]["notes"][0]["error"], b["results"]
+        assert sorted(db.schedule_upload_batches.find_one({"_id": ObjectId(bid)})["created_slot_ids"]) == sorted(made)
+    db.schedule_upload_batches.update_one({"_id": ObjectId(bid)}, {"$set": {"status": "rolling_back"}, "$unset": {"beat": ""}})
+    assert requests.get(f"{API}/schedule-upload/batches/{bid}", headers=ctx["h"]).json()["status"] == "committed"
+    requests.post(f"{API}/schedule-upload/batches/{bid}/rollback", headers=ctx["h"])
+    _wait(ctx, bid, "rolled_back")
+    assert db.weekly_schedule.count_documents({"department_id": ctx["dep"]}) == 0
