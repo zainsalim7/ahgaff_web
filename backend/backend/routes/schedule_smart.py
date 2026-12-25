@@ -284,6 +284,7 @@ async def smart_start(faculty_id: str = Form(...), department_id: str = Form("")
             made = await U._make_batch(db, current_user, faculty_id, sem, load_workbook(io.BytesIO(xlsx), data_only=True), name, {"source": "smart_pdf"})  # المصدر: أي ملف عبر البناء الذكي
             return await _resolve(db, current_user, made["id"], department_id)
         except HTTPException as e:
+            logging.warning(f"[schedule smart] {name}: {e.detail}")
             return {"status": "failed", "errors": [str(e.detail)]}
 
     async def run_direct():

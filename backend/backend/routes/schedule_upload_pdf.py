@@ -28,12 +28,31 @@ PROMPT = """أنت تقرأ صفحة من برنامج محاضرات أسبوع
 - إن كانت الأوقات مكتوبة في رأس الجدول مرة واحدة فضعها في periods («الأولى 8:00-9:30») واترك time فارغاً.
 - إن كانت الأوقات مكتوبة لكل يوم على حدة (صف أوقات فوق كل يوم) فاجعل periods بلا وقت («الأولى»، «الثانية»…) وضع وقت كل خانة في time بصيغة «HH:MM-HH:MM» من البداية إلى النهاية (مثال: «9:30-8» المكتوبة من اليمين تعني 08:00-09:30).
 - الخانة المدموجة على أكثر من عمود تُكتب مرة واحدة في أول أعمدتها مع وقتها الكامل في time.
+- day: اسم اليوم بالعربية دائماً (السبت، الأحد، الاثنين، الثلاثاء، الأربعاء، الخميس، الجمعة) ولو كُتب في الملف بالإنجليزية.
 - انسخ النص حرفياً: اسم المقرر، اسم المدرس بلقبه، القاعة. لا تصحّح ولا تكمل ولا تخمّن.
 - room: إن كانت القاعة مكتوبة في رأس الشعبة فضعها في room للشعبة واترك room الخانات فارغاً.
 - الخانة الفارغة أو التي فيها «-» لا تُذكر. إن كان في الخانة مدرسان فاكتبهما في teacher مفصولين بـ « / ». الخانة بلا مدرس (نشاط، مكتبة…) تُذكر و teacher فارغ.
 - department/level/section/semester من الترويسة إن وُجدت، وإلا فارغة.
 - إن لم تكن متأكداً من قراءة كلمة في خانة فضع unsure:true.
 - إن لم تكن الصفحة جدول محاضرات فأعد {"is_schedule":false}."""
+
+
+EN_DAYS = {"sat": "السبت", "sun": "الأحد", "mon": "الاثنين", "tue": "الثلاثاء", "wed": "الأربعاء", "thu": "الخميس", "fri": "الجمعة"}
+ORD_AR = ["الأولى", "الثانية", "الثالثة", "الرابعة", "الخامسة", "السادسة", "السابعة", "الثامنة", "التاسعة", "العاشرة", "الحادية عشرة", "الثانية عشرة"]
+
+
+def _day(v) -> str:
+    """اسم اليوم كما يفهمه الرفع: العربي بصيغه، والإنجليزي (Saturday / Sat.)"""
+    v = str(v or "").strip()
+    return _norm_day(v) or EN_DAYS.get(re.sub(r"[^a-z]", "", v.lower())[:3], "") or v
+
+
+def _period(k: int, v) -> str:
+    """عنوان عمود الفترة بصيغة النموذج «الأولى 08:00-09:00» مهما كتبه الملف («8 - 9»، «1st»، «Period 2»…)"""
+    v = str(v or "").strip()
+    if any(o in v for o in ORD_AR):
+        return v
+    return f"{ORD_AR[k] if k < len(ORD_AR) else k + 1} {_hm_range(v) or v}".strip()
 
 
 def _hm_range(t) -> str:
@@ -148,7 +167,7 @@ def _book(pages: list, notes: list) -> bytes:
         for r, (k, key) in enumerate((("الكلية", ""), ("القسم", "department"), ("المستوى", "level"), ("الشعبة", "section"), ("الفصل", "semester")), 1):
             ws.cell(row=r, column=1, value=k).font = Font(bold=True)
             ws.cell(row=r, column=2, value=str(pg.get(key) or "") if key else "")
-        periods = [str(x) for x in pg.get("periods") or []]
+        periods = [_period(k, x) for k, x in enumerate(pg.get("periods") or [])]
         for c, v in enumerate(["اليوم"] + periods, 1):
             x = ws.cell(row=7, column=c, value=v)
             x.font, x.fill, x.alignment, x.border = Font(bold=True, color="FFFFFF"), head, mid, box
@@ -157,7 +176,7 @@ def _book(pages: list, notes: list) -> bytes:
         for r, row in enumerate(pg.get("rows") or [], 8):
             ws.row_dimensions[r].height = 62
             for c in range(1, len(periods) + 2):
-                x = ws.cell(row=r, column=c, value=(_norm_day(str(row.get("day") or "")) or row.get("day")) if c == 1 else None)
+                x = ws.cell(row=r, column=c, value=_day(row.get("day")) if c == 1 else None)
                 x.alignment, x.border = mid, box
             for cell in row.get("cells") or []:
                 try:
