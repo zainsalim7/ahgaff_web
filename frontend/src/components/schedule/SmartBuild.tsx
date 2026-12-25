@@ -13,6 +13,10 @@ const Decision = ({ d, v, id, run }: { d: any; v: any; id: string; run: (p: Prom
   const [lvl, setLvl] = useState<string>(d.level ? String(d.level) : '');
   const [hrs, setHrs] = useState<string>(d.hours ? String(d.hours) : '');
   const [pick, setPick] = useState<string>('');
+  const [q, setQ] = useState<string>('');
+  const nz = (t: string) => String(t || '').replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/[\u064B-\u0652]/g, '').toLowerCase();
+  const flt = (l: any[], keep: string) => (q.trim() ? l.filter((c: any) => c.id === keep || nz(q).split(/\s+/).filter(Boolean).every((w) => nz(c.name).includes(w))) : l);
+  const search = (ph: string) => <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={ph} style={{ ...sel, width: 150 }} data-testid="smart-decision-search" />;
   const course = (action: string) => run(api.post(`/schedule-upload/smart/${id}/course`, { raw: d.raw, ctx: d.ctx, action, hours: +hrs || 0 }));
   const row = (body: any) => run(api.put(`/schedule-upload/batches/${id}/rows/${d.i}`, body));
   return (
@@ -21,9 +25,10 @@ const Decision = ({ d, v, id, run }: { d: any; v: any; id: string; run: (p: Prom
       {!!d.note && <div style={{ fontSize: 12, color: '#6d28d9', marginTop: 2 }}>رأي الأداة: {d.note}</div>}
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginTop: 8 }}>
         {d.type === 'name' && <>
+          {d.candidates.length > 8 && search('ابحث بالاسم…')}
           <select value={val} onChange={(e) => setVal(e.target.value)} style={sel} data-testid="smart-name-select">
             <option value="">— اختر من النظام —</option>
-            {d.candidates.map((c: any) => <option key={c.id} value={c.id}>{c.name}{c.id === d.suggest ? ' (مقترح)' : ''}</option>)}
+            {flt(d.candidates, val).map((c: any) => <option key={c.id} value={c.id}>{c.name}{c.id === d.suggest ? ' (مقترح)' : ''}</option>)}
           </select>
           <button disabled={!val} style={{ ...b('#1565c0'), opacity: val ? 1 : 0.5 }} onClick={() => run(api.post(`/schedule-upload/batches/${id}/names`, { items: [{ kind: d.kind, raw: d.raw, ctx: d.ctx, target: val }] }))} data-testid="smart-name-confirm">{d.kind === 'course' ? 'هو هذا المقرر' : 'تأكيد'}</button>
           {d.kind === 'course' && <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', width: '100%', borderTop: '1px dashed #e2e8f0', paddingTop: 8 }}>
@@ -34,7 +39,8 @@ const Decision = ({ d, v, id, run }: { d: any; v: any; id: string; run: (p: Prom
           </div>}
         </>}
         {d.type === 'noteacher' && <>
-          {d.need_teacher && <select value={val} onChange={(e) => setVal(e.target.value)} style={sel} data-testid="smart-noteacher-select"><option value="">— اختر المدرس —</option>{d.candidates.map((c: any) => <option key={c.id} value={c.id}>{c.name}</option>)}</select>}
+          {d.need_teacher && search('ابحث عن المدرس…')}
+          {d.need_teacher && <select value={val} onChange={(e) => setVal(e.target.value)} style={sel} data-testid="smart-noteacher-select"><option value="">— اختر المدرس{q.trim() ? ` (${flt(d.candidates, val).length})` : ''} —</option>{flt(d.candidates, val).map((c: any) => <option key={c.id} value={c.id}>{c.name}</option>)}</select>}
           {d.need_room && <select value={pick} onChange={(e) => setPick(e.target.value)} style={sel} data-testid="smart-noroom-select"><option value="">— اختر القاعة —</option>{d.rooms.map((c: any) => <option key={c.id} value={c.id}>{c.name}</option>)}</select>}
           <button disabled={(d.need_teacher && !val) || (d.need_room && !pick)} style={{ ...b('#1565c0'), opacity: (d.need_teacher && !val) || (d.need_room && !pick) ? 0.5 : 1 }} onClick={() => run(api.post(`/schedule-upload/smart/${id}/rows`, { rows: d.rows, teacher_id: d.need_teacher ? val : '', room_id: d.need_room ? pick : '' }))} data-testid="smart-noteacher-confirm">إسناد</button>
           {<button style={b('#64748b')} onClick={() => run(api.post(`/schedule-upload/smart/${id}/rows`, { rows: d.rows, free: true }))} data-testid="smart-noteacher-free">خانة حرة (تظهر في التصدير فقط)</button>}
