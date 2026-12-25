@@ -910,6 +910,12 @@ export default function AddCourseScreen() {
                 {tip(teacherName || '', <Text style={styles.teacherChipText} numberOfLines={2}>{teacherName}</Text>)}
                 <Ionicons name="pencil" size={11} color="#8a95a8" />
               </TouchableOpacity>
+            ) : (((item as any).groups || []).length > 0 && ((item as any).groups as any[]).every((g) => g.teacher_name)) ? (
+              <TouchableOpacity style={styles.teacherChipRow} onPress={() => setAssignTeacherCourse(item)} testID={`groups-assigned-${item.id}`}>
+                <Ionicons name="people-circle" size={16} color="#2e7d32" />
+                <Text style={[styles.teacherChipText, { color: '#2e7d32' }]} numberOfLines={1}>مسند عبر المجموعات</Text>
+                <Ionicons name="pencil" size={11} color="#8a95a8" />
+              </TouchableOpacity>
             ) : (
               <TouchableOpacity
                 style={styles.assignTeacherBtn}
