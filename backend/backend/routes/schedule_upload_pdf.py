@@ -137,7 +137,7 @@ def _book(pages: list, notes: list) -> bytes:
     head, warn = PatternFill("solid", fgColor="1A2540"), PatternFill("solid", fgColor="FEF08A")
     used = set()
     for no, pg in pages:
-        pg = {**pg, "section": re.sub(r"الشعبة|شعبة|[()（）:]", " ", str(pg.get("section") or "")).strip()}
+        pg = {**pg, "section": re.sub(r"الشعبة|شعبة|[()（）:]|\b(boys?|girls?|males?|females?)\b|بنين|بنات|أولاد|اولاد|طلاب|طالبات", " ", str(pg.get("section") or ""), flags=re.I).strip()}
         short = lambda k, w: re.sub(w, "", str(pg.get(k) or "")).strip()  # noqa: E731
         title = re.sub(r"[\\/*?:\[\]]", " ", f"ص{no} {short('department', 'قسم')[:14]} {short('level', 'المستوى')[:8]} {pg['section'][:4]}".strip())[:31]
         while title in used:
