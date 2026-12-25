@@ -207,7 +207,7 @@ def _view(b: dict, an: dict) -> dict:
     rows = [r for r in an["rows"] if r["status"] != "skipped"]
     acked = {c["key"] for c in an["cases"] if c["acked"]}
     gen_only = lambda r: r["status"] == "blocked" and r["issues"] in ([GEN], [U.NEW]) and all(k in acked for k in r["cases"])  # noqa: E731
-    name_issue = lambda x: "غير مطابق" in x or x in (GEN, U.NEW)  # noqa: E731
+    name_issue = lambda x: "غير مطابق" in x or x in (GEN, U.NEW) or "غير معرّفة في المقرر" in x  # noqa: E731
     dec = [{"type": "sheet", "index": s["index"], "text": f"ورقة «{s['name']}»: لم يُعرف {'القسم' if not s['department_id'] else 'المستوى'}" + (f" (المكتوب: {s['department_raw']})" if s["department_raw"] and not s["department_id"] else ""),
             "department_id": s["department_id"], "level": s["level"], "section": s["section"]} for s in an["sheets"] if not s["error"] and s["rows"] and (not s["department_id"] or not s["level"])]
     for nm in an["names"]:
@@ -217,6 +217,8 @@ def _view(b: dict, an: dict) -> dict:
                     **({"hours": an["hours"].get(f"{U._ckey(nm['raw'])}|{nm['ctx']}", 3)} if nm["kind"] == "course" else {}),
                     "candidates": nm["candidates"] if nm["kind"] == "course" else an["options"]["teachers" if nm["kind"] == "teacher" else "rooms"]})
     dec += [{"type": "case", "key": c["key"], "text": c["text"], "count": c["rows"]} for c in an["cases"] if not c["acked"]]
+    dec += [{"type": "groups", "raw": g["raw"], "ctx": g["ctx"], "names": g["names"],
+             "text": f"«{g['raw']}» — {g['where']}: مقسوم في الملف إلى مجموعات ({'، '.join(g['names'])}) غير معرّفة في المقرر. أنشئها فارغة ليُبنى الجدول؟ (توزيع الطلاب عليها لاحقاً من صفحة المقرر)"} for g in an["groups"] if not g["on"]]
     need_mode = not an["mode"] and an["extra"] > 0
     if need_mode:
         dec.append({"type": "mode", "extra": an["extra"], "text": f"لشعب هذا الملف جدول قائم، وفيه {an['extra']} خانة ليست في الملف (أو تغيّرت فيه). هل تريد أن يصير الجدول مطابقاً للملف، أم تُضاف خانات الملف فقط ويبقى القديم كما هو؟"})
@@ -248,7 +250,7 @@ def _view(b: dict, an: dict) -> dict:
     return {"id": str(b["_id"]), "filename": b.get("filename", ""), "status": b.get("status"), "semester_name": an["semester_name"], "progress": b.get("progress"), "results": b.get("results"), "rollback": b.get("rollback"),
             "counts": {"total": len(rows), "ready": ready, "exists": an["counts"]["exists"], "skipped": an["counts"]["skipped"], "to_generate": len(an["missing"]), "to_create": len(an["new"]), "pending": len(rows) - ready - an["counts"]["exists"]},
             "mode": an["mode"], "need_mode": need_mode, "removals": an["removals"], "impact": an["impact"], "xdone": [x for x in an["xshares"] if x["choice"]],
-            "generate": [f"{m['name']} — {m['where']}" for m in an["missing"]], "new": an["new"], "shared": [s for s in an["shares"] if s["yes"]], "auto": sm.get("auto", []), "ai_error": sm.get("ai_error", ""), "read_notes": b.get("parse_errors") or [],
+            "generate": [f"{m['name']} — {m['where']}" for m in an["missing"]], "new": an["new"], "new_groups": [g for g in an["groups"] if g["on"]], "shared": [s for s in an["shares"] if s["yes"]], "auto": sm.get("auto", []), "ai_error": sm.get("ai_error", ""), "read_notes": b.get("parse_errors") or [],
             "decisions": dec, "options": an["options"], "sheets": an["sheets"],
             "pending_rows": [{"i": r["i"], "text": f"{r['label']} — {r['course']}: " + "؛ ".join(r["issues"])} for r in rows if r["status"] in ("blocked", "warn") and not gen_only(r)][:60]}
 
@@ -267,7 +269,7 @@ async def smart_start(faculty_id: str = Form(...), department_id: str = Form("")
     name = file.filename or "schedule"
     ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
     if ext not in ("pdf", "docx", "xlsx"):
-        raise HTTPException(status_code=400, detail="الصيغ المقبولة: PDF و Word (.docx) و Excel (.xlsx)" + (" — الملف بصيغة قديمة؛ افتحه واحفظه بالصيغة الحديثة" if ext in ("doc", "xls") else ""))
+        raise HTTPException(status_code=400, detail="الصيغ المقبولة: PDF و Word (.docx) و Excel (.xlsx)" + (" — ملف Word القديم (.doc) لا يُقرأ: افتحه في Word واختر «حفظ باسم» بصيغة PDF (الأدق للجداول ذات المجموعات) أو docx ثم ارفعه" if ext in ("doc", "xls") else ""))
     if len(raw) > P.MAX_MB * 1024 * 1024:
         raise HTTPException(status_code=400, detail=f"الحد الأقصى {P.MAX_MB} ميجابايت")
     units, unit, direct = None, "صفحة", None
@@ -394,6 +396,25 @@ async def smart_share(batch_id: str, data: ShareIn, current_user: dict = Depends
     return {"message": "تم"}
 
 
+class GroupsIn(BaseModel):
+    raw: str
+    ctx: str
+    on: bool = True
+
+
+@router.post("/schedule-upload/smart/{batch_id}/groups")
+async def smart_groups(batch_id: str, data: GroupsIn, current_user: dict = Depends(get_current_user)):
+    """قرار: إنشاء مجموعات المقرر الواردة في الملف (فارغة) عند البناء"""
+    db = get_db()
+    b = await U._batch(db, current_user, batch_id)
+    U._draft(b)
+    k = {"key": U._ckey(data.raw), "ctx": data.ctx}
+    await db.schedule_upload_batches.update_one({"_id": b["_id"]}, {"$pull": {"mkgroups": k}})
+    if data.on:
+        await db.schedule_upload_batches.update_one({"_id": b["_id"]}, {"$push": {"mkgroups": k}})
+    return {"message": "تم"}
+
+
 class ModeIn(BaseModel):
     mode: str = ""  # sync = طابق الملف (يمسح ما ليس فيه) | add = أضف فقط | "" = إعادة السؤال
     key: str = ""  # قرار محاضرة مشتركة مع شعبة خارج الملف
@@ -442,6 +463,8 @@ async def smart_build(batch_id: str, data: BuildIn, current_user: dict = Depends
         raise HTTPException(status_code=409, detail=f"بقيت {len(pre)} خانة تحتاج قراراً — عالجها أو اختر «ابنِ الجاهز واترك الباقي»")
     made = (await U.generate_missing(batch_id, current_user))["created"] if an["missing"] else 0
     added = await U.create_new_courses(batch_id, current_user) if an["new"] else 0
+    if any(g["on"] for g in an["groups"]):
+        await U.create_groups(batch_id, current_user)
     b = await U._batch(db, current_user, batch_id)
     an = await U._analyze(db, b)
     left = [r["i"] for r in an["rows"] if r["status"] in ("blocked", "warn")]

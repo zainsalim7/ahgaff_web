@@ -54,6 +54,10 @@ const Decision = ({ d, v, id, run }: { d: any; v: any; id: string; run: (p: Prom
           <button style={b('#00695c')} onClick={() => run(api.post(`/schedule-upload/smart/${id}/share`, { key: d.key, yes: true, primary: +(pick || d.primary) }))} data-testid="smart-share-yes">نعم، محاضرة مشتركة</button>
           <button style={b('#f1f5f9', '#b91c1c')} onClick={() => run(api.post(`/schedule-upload/smart/${id}/share`, { key: d.key, yes: false }))} data-testid="smart-share-no">لا، تعارض</button>
         </>}
+        {d.type === 'groups' && <>
+          <button style={b('#00695c')} onClick={() => run(api.post(`/schedule-upload/smart/${id}/groups`, { raw: d.raw, ctx: d.ctx, on: true }))} data-testid="smart-groups-create">أنشئ المجموعات ({d.names.join('، ')}) فارغة</button>
+          <button style={b('#f1f5f9', '#b91c1c')} onClick={() => course('skip')} data-testid="smart-groups-skip">اترك خانات هذا المقرر</button>
+        </>}
         {d.type === 'mode' && <>
           <button style={b('#b91c1c')} onClick={() => run(api.post(`/schedule-upload/smart/${id}/mode`, { mode: 'sync' }))} data-testid="smart-mode-sync">طابق الجدول بالملف (تُمسح {d.extra} بعد تأكيدك)</button>
           <button style={b('#f1f5f9', '#1a2540')} onClick={() => run(api.post(`/schedule-upload/smart/${id}/mode`, { mode: 'add' }))} data-testid="smart-mode-add">أضف فقط وأبقِ القديم</button>
@@ -167,6 +171,17 @@ export const SmartBuild = ({ fac, dep, pdfKey, onDetails, resume }: { fac: strin
                   <input type="checkbox" checked={okWipe} onChange={(e) => setOkWipe(e.target.checked)} data-testid="smart-wipe-confirm" /> أؤكد مسح {v.removals.length} خانة وحذف {v.impact.delete} محاضرة مستقبلية
                 </label>
               </>}
+            </div>
+          )}
+          {v.new_groups?.length > 0 && (
+            <div style={{ ...box, borderColor: '#b2dfdb', background: '#f0fdfa' }} data-testid="smart-new-groups">
+              <div style={{ fontWeight: 800, color: '#00695c', fontSize: 13 }}>مجموعات ستُنشأ فارغة عند البناء — وزّعوا الطلاب عليها بعده من صفحة المقرر</div>
+              {v.new_groups.map((g: any) => (
+                <div key={g.raw + g.ctx} style={{ fontSize: 12.5, color: '#1a2540', marginTop: 5, display: 'flex', gap: 8, flexWrap: 'wrap' }} data-testid="smart-new-group-item">
+                  • {g.raw} — {g.where}: {g.names.join('، ')}
+                  {v.status === 'draft' && <span style={{ color: '#b91c1c', fontWeight: 700, cursor: 'pointer' }} onClick={() => run(api.post(`/schedule-upload/smart/${id}/groups`, { raw: g.raw, ctx: g.ctx, on: false }))} data-testid="smart-new-group-undo">تراجع</span>}
+                </div>
+              ))}
             </div>
           )}
           {v.shared?.length > 0 && (

@@ -444,3 +444,33 @@ def test_slot_by_time_and_time_line_export(ctx):
     assert v["counts"]["exists"] == 1 and v["counts"]["ready"] == 0 and not v["removals"], v
     requests.post(f"{API}/schedule-upload/batches/{bid}/rollback", headers=ctx["h"])
     _wait(ctx, bid, "rolled_back")
+
+
+def test_parallel_groups_in_one_cell(ctx):
+    """خانة واحدة فيها محاضرتان متوازيتان لمجموعتين غير معرّفتين: قرار إنشاء المجموعات ← تُبنى خانتا مجموعات"""
+    T1, T2, R1, R2 = f"د/ علي صالح {TAG}", f"أ/ عمر محمد {TAG}", f"قاعة {TAG} 901", f"قاعة {TAG} 902"
+    fq, nh = f"فقه {TAG} - 1", f"نحو {TAG}"
+    db.weekly_schedule.delete_many({"department_id": ctx["dep"]})
+    cell = [fq, T1, R1, "مجموعة: A", "———", nh, T2, R2, "مجموعة: B"]
+    bid, S = _smart(ctx, [("م1 أ", "أ", {("السبت", 2): cell})], "grp")
+    rows = db.schedule_upload_batches.find_one({"_id": ObjectId(bid)})["rows"]
+    assert [(r["course_raw"], r["group_raw"]) for r in rows] == [(fq, "A"), (nh, "B")]
+    v = _view(ctx, bid, S)
+    gs = [d for d in v["decisions"] if d["type"] == "groups"]
+    assert len(gs) == 2 and v["counts"]["ready"] == 0, v["decisions"]
+    for g in gs:
+        assert requests.post(f"{S}/groups", headers=ctx["h"], json={"raw": g["raw"], "ctx": g["ctx"], "on": True}).status_code == 200
+    v = _view(ctx, bid, S)
+    assert not [d for d in v["decisions"] if d["type"] in ("groups", "conflict")] and len(v["new_groups"]) == 2 and v["counts"]["ready"] == 2, v
+    assert not db.courses.find_one({"_id": ObjectId(ctx["c"][(fq, "أ")])}).get("groups")  # لا كتابة قبل البناء
+    r = requests.post(f"{S}/build", headers=ctx["h"], json={})
+    assert r.status_code == 200, r.text
+    res = _wait(ctx, bid, "committed")["results"]
+    assert res["created"] == 2 and not res["failed"], res
+    slots = {s["course_id"]: s for s in db.weekly_schedule.find({"department_id": ctx["dep"], "day": "السبت", "slot_number": 2})}
+    assert len(slots) == 2 and slots[ctx["c"][(fq, "أ")]]["group"] == "A" and slots[ctx["c"][(nh, "أ")]]["group"] == "B"
+    g = db.courses.find_one({"_id": ObjectId(ctx["c"][(fq, "أ")])})["groups"]
+    assert [(x["key"], x["name"], x["teacher_id"]) for x in g] == [("A", "A", slots[ctx["c"][(fq, "أ")]]["teacher_id"])]
+    requests.post(f"{API}/schedule-upload/batches/{bid}/rollback", headers=ctx["h"])
+    _wait(ctx, bid, "rolled_back")
+    db.courses.update_many({"department_id": ctx["dep"]}, {"$unset": {"groups": ""}})

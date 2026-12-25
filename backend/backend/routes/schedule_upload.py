@@ -216,6 +216,7 @@ async def _analyze(db, b: dict) -> dict:
     existing = await db.weekly_schedule.find({}).to_list(50000)
     acks = set(b.get("acks") or [])
     newc = {(x["key"], x["ctx"]): x for x in b.get("new_courses") or []}
+    gdec, gneed = {(x["key"], x["ctx"]) for x in b.get("mkgroups") or []}, {}
     mins = {}
     t_by, r_by = {}, {}
     for i, n in teachers.items():
@@ -324,14 +325,21 @@ async def _analyze(db, b: dict) -> dict:
         cdoc, ccid = _course(row["course_raw"], dep, lvl, sec)
         mk = (_ckey(row["course_raw"]), f"{dep}:{lvl}", sec)
         mins[mk] = mins.get(mk, 0) + max((e["z"] or 0) - (e["a"] or 0), 0)
+        graw = str(row.get("group_raw") or "").strip()
+        gfound = next((x for x in (cdoc or {}).get("groups") or [] if _ckey(x.get("name")) == _ckey(graw) or str(x.get("key")) == graw or str(x.get("key")) == _digits(graw).strip()), None) if graw else None
+        if graw and not gfound:  # 👥 مجموعة في الملف غير معرّفة في المقرر: تُنشأ فارغة بقرار، ولا تُرفض
+            gk = mk[:2]
+            gn = gneed.setdefault(gk, {"raw": row["course_raw"], "ctx": gk[1], "names": [], "on": gk in gdec, "where": f"{deps.get(dep, '')} م{lvl}"})
+            if graw not in gn["names"]:
+                gn["names"].append(graw)
+            if gk in gdec:
+                e["g"], e["mkg"] = graw[:10], graw
+            else:
+                e["issues"].append(f"المجموعة «{graw}» غير معرّفة في المقرر")
         if cdoc:
             e["c"], e["section"], e["cname"] = str(cdoc["_id"]), cdoc.get("section") or "", cdoc.get("name", "")
-            if row.get("group_raw"):
-                g = next((x for x in cdoc.get("groups") or [] if _ckey(x.get("name")) == _ckey(row["group_raw"]) or str(x.get("key")) == _digits(row["group_raw"]).strip()), None)
-                if g:
-                    e["g"] = g["key"]
-                else:
-                    e["issues"].append(f"المجموعة «{row['group_raw']}» غير معرّفة في المقرر")
+            if gfound:
+                e["g"] = gfound["key"]
         elif ccid == "new":
             e["new"] = mk
             e["issues"].append(NEW)
@@ -604,7 +612,7 @@ async def _analyze(db, b: dict) -> dict:
                          "issues": e["issues"], "notes": e["notes"], "cases": [c["key"] for c in e["cases"]], "moved": bool(row.get("o_day") or row.get("o_slot") or row.get("o_room_id"))})
     cnt = {k: sum(1 for r in out_rows if r["status"] == k) for k in ("ok", "exists", "blocked", "warn", "skipped")}
     return {"rows": out_rows, "eff": eff, "counts": {**cnt, "total": len(out_rows)}, "names": sorted(names.values(), key=lambda x: (x["kind"], x["raw"])),
-            "conflicts": conflicts, "cases": list(cases.values()), "missing": list(missing.values()), "new": list(new.values()), "shares": shares,
+            "conflicts": conflicts, "cases": list(cases.values()), "missing": list(missing.values()), "new": list(new.values()), "shares": shares, "groups": list(gneed.values()),
             "mode": b.get("mode") or "", "extra": len(extra), "removals": removals, "xshares": xshares, "impact": await _impact(db, fac, [r["id"] for r in removals if r["how"] != "unjoin"]),
             "hours": {f"{k[0]}|{k[1]}": max(hrs(x) for x in mins if x[:2] == k[:2]) for k in mins},
             "sheets": [{"index": i, "name": s["name"], "department_raw": s.get("department_raw", ""), "department_id": s.get("department_id") or "",
@@ -699,6 +707,7 @@ async def upload_template(faculty_id: str, department_id: str = "", with_schedul
                            "محاضرة وقتها يخالف وقت الفترة في رأس العمود: أضف سطراً «الوقت: 10:00-11:30».",
                            "الأوقات في رأس الأعمدة تُعتمد كما تكتبونها حتى لو خالفت إعدادات النظام.",
                            "مقرر لمجموعة من الشعبة: أضف سطراً رابعاً «مجموعة: الاسم».",
+                           "محاضرتان لمجموعتين في الفترة نفسها: اكتبهما في الخانة نفسها ويفصل بينهما سطر «———».",
                            "الأسماء المختلفة عن النظام تظهر في المعاينة لتختاروا مطابقها مرة واحدة ثم تُحفظ."), 1):
         ws.cell(row=r, column=1, value=t)
     ws.column_dimensions["A"].width = 110
@@ -766,7 +775,17 @@ async def _make_batch(db, current_user: dict, faculty_id: str, sem: str, wb, fil
                 return min(rng, key=lambda k: abs(rng[k][0] - a))
             return next((k for k in best if ov(k) >= 30 and (day, k) not in used), best[0])  # المشغولة بخانة سابقة تُتجاوز إلى التالية تقاطعاً
 
-        for (day, col), lines in p["cells"].items():
+        blocks = []
+        for (day, col), lines in p["cells"].items():  # خانة فيها عدة محاضرات متوازية (مجموعات): يفصل بينها سطر «———»
+            cur = []
+            for x in lines + ["———"]:
+                if re.fullmatch(r"[—\-–_=]{3,}", x.strip()):
+                    if cur:
+                        blocks.append((day, col, cur))
+                    cur = []
+                else:
+                    cur.append(x)
+        for day, col, lines in blocks:
             grp = next((x for x in lines if _norm(x).startswith("مجموعه")), None)
             tln = next((x for x in lines if _norm(x).startswith("الوقت")), None)  # وقت خاص بالخانة يغلب وقت العمود
             ts, te = _times(tln) if tln else (None, None)
@@ -937,6 +956,25 @@ async def generate_missing(batch_id: str, current_user: dict = Depends(get_curre
         await db.schedule_upload_batches.update_one({"_id": b["_id"]}, {"$push": {"created_course_ids": {"$each": made}}})
         await log_activity(current_user, "generate_offerings", "courses", str(b["_id"]), b.get("filename", ""), {"summary": f"توليد {len(made)} مقرراً من الخطة عبر رفع البرنامج الأسبوعي"})
     return {"message": f"وُلّد {len(made)} مقرراً من الخطة", "created": len(made)}
+
+
+async def create_groups(batch_id: str, current_user: dict) -> int:
+    """مجموعات وردت في الملف وقرّر المستخدم إنشاءها: تُضاف للمقرر فارغة (قائدها مدرس خانتها) ويوزَّع الطلاب لاحقاً من صفحة المقرر"""
+    db = get_db()
+    b = await _batch(db, current_user, batch_id)
+    _draft(b)
+    an = await _analyze(db, b)
+    n, seen = 0, set()
+    for e in an["eff"].values():
+        key = e.get("mkg") and (e["c"], e["g"])
+        if not key or not e["c"] or e["skip"] or key in seen:
+            continue
+        seen.add(key)
+        r = await db.courses.update_one({"_id": ObjectId(e["c"]), "groups.key": {"$ne": e["g"]}}, {"$push": {"groups": {"key": e["g"], "name": e["mkg"], "teacher_id": e["t"] or None}}})
+        n += r.modified_count
+    if n:
+        await log_activity(current_user, "create_import_groups", "courses", str(b["_id"]), b.get("filename", ""), {"summary": f"إنشاء {n} مجموعة (فارغة) من ملف الجدول عبر البناء الذكي"})
+    return n
 
 
 async def create_new_courses(batch_id: str, current_user: dict) -> int:
