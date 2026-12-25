@@ -634,7 +634,7 @@ async def root_health_check():
 @app.get("/api/health")
 async def api_health_check_direct():
     """Direct API health check endpoint"""
-    return {"status": "ok", "message": "Server is running", "build": "2027.01.07-3"}
+    return {"status": "ok", "message": "Server is running", "build": "2027.01.07-4"}
 
 @app.get("/")
 async def root():
@@ -7970,7 +7970,7 @@ async def get_lesson_completion_report(
     own_scope = await _report_scope_guard(current_user, "courses")
     if own_scope:
         course_query = {"$and": [course_query, own_scope]}
-    courses = await db.courses.find(course_query).to_list(500)
+    courses = await db.courses.find(course_query).to_list(None)  # بلا سقف: تجاوز 500 مقرر كان يُسقط محاضرات كليات كاملة
     
     report = []
     for course in courses:
@@ -8078,7 +8078,7 @@ async def export_lesson_completion_excel(
         dept_ids = [str(d["_id"]) for d in depts]
         course_query["department_id"] = {"$in": dept_ids}
     
-    courses = await db.courses.find(course_query).to_list(500)
+    courses = await db.courses.find(course_query).to_list(None)  # بلا سقف: تجاوز 500 مقرر كان يُسقط محاضرات كليات كاملة
     
     # تصدير تفصيلي: صف لكل موضوع من الخطة + صف لكل درس منجز غير مرتبط
     detail_rows = []
@@ -8788,7 +8788,7 @@ async def get_all_schedule_lectures(
         _my_tid = await resolve_teacher_ids(current_user)
         course_query["teacher_id"] = {"$in": _my_tid}
     
-    courses = await db.courses.find(course_query).to_list(500)
+    courses = await db.courses.find(course_query).to_list(None)  # بلا سقف: تجاوز 500 مقرر كان يُسقط محاضرات كليات كاملة
     course_ids = [str(c["_id"]) for c in courses]
     course_map = {str(c["_id"]): c for c in courses}
     
@@ -8799,7 +8799,7 @@ async def get_all_schedule_lectures(
     from routes._active_semester import get_active_semester as _gas, apply_lecture_active_sem as _alas
     _day_q = {"date": date, **_teacher_lecture_scope(course_ids, _my_tid)}
     _alas(_day_q, await _gas(db))
-    lectures = await db.lectures.find(_day_q).sort("start_time", 1).to_list(200)
+    lectures = await db.lectures.find(_day_q).sort("start_time", 1).to_list(5000)
     lectures = await _attach_group_courses(lectures, course_map, _my_tid)
     _taken_ids = set(await db.attendance.distinct("lecture_id", {"lecture_id": {"$in": [str(l["_id"]) for l in lectures]}})) if lectures else set()
 
@@ -8847,7 +8847,7 @@ async def get_all_schedule_lectures(
     
     teacher_map = {}
     if teacher_ids:
-        teachers = await db.teachers.find({"_id": {"$in": [ObjectId(tid) for tid in teacher_ids]}}).to_list(200)
+        teachers = await db.teachers.find({"_id": {"$in": [ObjectId(tid) for tid in teacher_ids]}}).to_list(None)
         teacher_map = {str(t["_id"]): t.get("full_name", "") for t in teachers}
     
     result = []
@@ -13465,7 +13465,7 @@ async def get_warnings_report(
     own_scope = await _report_scope_guard(current_user, "courses")
     if own_scope:
         course_query = {"$and": [course_query, own_scope]}
-    courses = await db.courses.find(course_query).to_list(500)
+    courses = await db.courses.find(course_query).to_list(None)  # بلا سقف: تجاوز 500 مقرر كان يُسقط محاضرات كليات كاملة
 
     warnings, deprivations = [], []
     students_cache: dict = {}
