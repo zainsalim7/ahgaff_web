@@ -464,7 +464,8 @@ async def _analyze(db, b: dict) -> dict:
                  "teacher": teachers.get(o["t"], ""), "outside": o["sec"] not in scope} for o in flat if o["id"] in gone]
     for key, mem in grp.items():
         secs = {_sec(m) for m in mem}
-        old = [o for o in occ.get(mem[0]["day"], []) if o["t"] == mem[0]["t"] and o["n"] == mem[0]["n"] and not o["g"]]
+        old = [o for o in occ.get(mem[0]["day"], []) if o["t"] == mem[0]["t"] and o["n"] == mem[0]["n"] and not o["g"]
+               and (None in (o["a"], mem[0]["a"]) or (o["a"], o["z"]) == (mem[0]["a"], mem[0]["z"]))]  # المشتركة وقتها واحد بالدقيقة
         if old:  # 🔗 الانضمام إلى خانة قائمة في الجدول: هي الأساس دائماً
             oc = cmap.get(old[0]["c"]) or {}
             if len(secs) != len(mem) or secs & {o["sec"] for o in old} or len({o["c"] for o in old}) > 1:

@@ -544,3 +544,52 @@ def test_same_period_actual_time(ctx):
     assert d.status_code == 409, d.text  # تداخل فعلي
     assert tpl.status_code == 200
     db.weekly_schedule.delete_many({"department_id": ctx["dep"]})
+
+
+def _timed_book(sec, cell, slot):
+    wb = Workbook()
+    ws = wb.active
+    for i, (k, v) in enumerate((("القسم", f"قسم {TAG}"), ("المستوى", "الأول"), ("الشعبة", sec)), 1):
+        ws.cell(row=i, column=1, value=k)
+        ws.cell(row=i, column=2, value=v)
+    ws.cell(row=5, column=1, value="اليوم")
+    ws.cell(row=5, column=2, value=f"{slot['start_time']}-{slot['end_time']}")
+    ws.cell(row=6, column=1, value="الاثنين")
+    ws.cell(row=6, column=2, value=cell)
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+def test_smart_same_period_disjoint_times(ctx):
+    """⏱ حالة IT: محاضرة قائمة ومحاضرة من الملف في رقم الفترة نفسه والقاعة والمدرس نفسيهما بوقتين متتاليين — لا بطاقة تعارض وتُبنى؛ والمتداخلة فعلاً تُعرض تعارضاً بوقتها"""
+    st = db.schedule_settings.find_one({"_id": f"faculty_{ctx['fac']}"}) or db.schedule_settings.find_one({"_id": "global"})
+    sl = sorted(st["time_slots"], key=lambda s: s["slot_number"])[1]
+    mm = lambda t: int(t[:2]) * 60 + int(t[3:5])  # noqa: E731
+    hm = lambda m: f"{m // 60:02d}:{m % 60:02d}"  # noqa: E731
+    a = mm(sl["start_time"])
+    db.weekly_schedule.delete_many({"department_id": ctx["dep"]})
+
+    def up(sec, course, t0, t1, fn):
+        cell = f"{course}\nد/ علي صالح {TAG}\nقاعة {TAG} 901\nالوقت: {hm(t0)}-{hm(t1)}"
+        bid = requests.post(f"{API}/schedule-upload/batches", headers=ctx["h"], data={"faculty_id": ctx["fac"]}, files={"file": (f"{TAG}-{fn}.xlsx", _timed_book(sec, cell, sl))}).json()["id"]
+        S = f"{API}/schedule-upload/smart/{bid}"
+        return bid, S, _view(ctx, bid, S)
+
+    b1, S1, _ = up("أ", f"فقه {TAG} - 1", a, a + 40, "p1")
+    assert requests.post(f"{S1}/build", headers=ctx["h"], json={}).status_code == 200
+    assert not _wait(ctx, b1, "committed")["results"]["failed"]
+    b2, S2, v2 = up("ب", f"فقه {TAG} - 1", a + 40, a + 80, "p2")
+    assert not [d for d in v2["decisions"] if d["type"] in ("conflict", "share")], v2["decisions"]
+    assert requests.post(f"{S2}/build", headers=ctx["h"], json={}).status_code == 200
+    assert not _wait(ctx, b2, "committed")["results"]["failed"]
+    got = sorted((s["section"], s["slot_number"], s["actual_start_time"], s["actual_end_time"]) for s in db.weekly_schedule.find({"department_id": ctx["dep"]}))
+    assert got == [("أ", sl["slot_number"], hm(a), hm(a + 40)), ("ب", sl["slot_number"], hm(a + 40), hm(a + 80))], got
+    for b in (b2,):
+        requests.post(f"{API}/schedule-upload/batches/{b}/rollback", headers=ctx["h"])
+        _wait(ctx, b, "rolled_back")
+    b3, S3, v3 = up("ب", f"فقه {TAG} - 1", a + 20, a + 60, "p3")
+    c = [d for d in v3["decisions"] if d["type"] == "conflict"]
+    assert c and f"{hm(a)}–{hm(a + 40)}" in c[0]["text"], v3["decisions"]
+    requests.post(f"{API}/schedule-upload/batches/{b1}/rollback", headers=ctx["h"])
+    _wait(ctx, b1, "rolled_back")
