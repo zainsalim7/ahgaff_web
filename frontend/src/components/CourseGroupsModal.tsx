@@ -55,6 +55,27 @@ export const CourseGroupsModal: React.FC<Props> = ({ visible, courseId, onClose,
   const [templates, setTemplates] = useState<any[]>([]);
   const [tplName, setTplName] = useState('');
   const [showTplSave, setShowTplSave] = useState(false);
+  const [spread, setSpread] = useState<{ id: string; courses: any[]; picked: string[]; teachers: boolean; onlyFree: boolean } | null>(null);
+
+  const openSpread = async (t: any) => {
+    if (spread?.id === t.id) { setSpread(null); return; }
+    try {
+      const r = await courseGroupsAPI.templateTargets(t.id, courseId);
+      setSpread({ id: t.id, courses: r.data?.courses || [], picked: [], teachers: false, onlyFree: true });
+    } catch (e: any) { notify('خطأ', e?.response?.data?.detail || 'تعذّر تحميل المقررات'); }
+  };
+
+  const runSpread = async () => {
+    if (!spread || !spread.picked.length) return;
+    if (!confirmAsk(`تعميم القالب على ${spread.picked.length} مقرر؟${spread.onlyFree ? '' : ' سيُستبدل التوزيع القائم فيها.'}`)) return;
+    setBusy(true);
+    try {
+      const r = await courseGroupsAPI.applyTemplateMany(spread.id, { course_id: courseId, course_ids: spread.picked, include_teachers: spread.teachers, only_unassigned: spread.onlyFree });
+      setSpread(null); onChanged?.();
+      notify('تم', r.data?.message || 'عُمّم القالب');
+    } catch (e: any) { notify('خطأ', e?.response?.data?.detail || 'فشل التعميم'); }
+    finally { setBusy(false); }
+  };
 
   const loadTemplates = () => courseGroupsAPI.templates(courseId).then(r => setTemplates(r.data?.templates || [])).catch(() => setTemplates([]));
 
@@ -270,8 +291,12 @@ export const CourseGroupsModal: React.FC<Props> = ({ visible, courseId, onClose,
                 {templates.length === 0 ? (
                   <Text style={st.empty}>لا توجد قوالب لهذا القسم/المستوى بعد. وزّع الطلاب هنا ثم احفظ التوزيع كقالب لتطبيقه على المقررات الأخرى بضغطة.</Text>
                 ) : templates.map(t => (
-                  <View key={t.id} style={st.tplRow} testID={`tpl-row-${t.id}`}>
+                  <View key={t.id}>
+                  <View style={st.tplRow} testID={`tpl-row-${t.id}`}>
                     <View style={{ flexDirection: 'row', gap: 6 }}>
+                      <TouchableOpacity onPress={() => openSpread(t)} disabled={busy} style={[st.miniChip, { borderColor: '#1565c0', backgroundColor: '#e3f2fd' }]} testID={`tpl-spread-${t.id}`}>
+                        <Text style={{ fontSize: 11, color: '#1565c0', fontWeight: '800' }}>طبّق على مقررات أخرى</Text>
+                      </TouchableOpacity>
                       <TouchableOpacity onPress={() => applyTemplate(t)} disabled={busy || t.match_count === 0} style={[st.miniChip, { borderColor: '#2e7d32', backgroundColor: '#e8f5e9' }, (busy || t.match_count === 0) && { opacity: 0.5 }]} testID={`tpl-apply-${t.id}`}>
                         <Text style={{ fontSize: 11, color: '#2e7d32', fontWeight: '800' }}>تطبيق ({t.match_count})</Text>
                       </TouchableOpacity>
@@ -283,6 +308,36 @@ export const CourseGroupsModal: React.FC<Props> = ({ visible, courseId, onClose,
                       <Text style={{ fontSize: 13, fontWeight: '800', color: '#1a2540' }}>{t.name} {t.is_source ? '· (هذا المقرر)' : ''}</Text>
                       <Text style={{ fontSize: 11, color: '#5b6678' }}>{t.groups.length} مجموعات · {t.students_count} طالب · من «{t.source_course_name}»{t.same_section ? '' : ' · شعبة أخرى'}</Text>
                     </View>
+                  </View>
+                  {spread && spread.id === t.id && (
+                    <View style={{ borderWidth: 1, borderColor: '#bbdefb', borderRadius: 8, padding: 8, marginBottom: 8, backgroundColor: '#f7fbff' }} testID="tpl-spread-panel">
+                      {spread.courses.length === 0 && <Text style={st.empty}>لا مقررات أخرى لهذا القسم والمستوى في الفصل نفسه.</Text>}
+                      {spread.courses.map((c: any) => {
+                        const on = spread.picked.includes(c.id);
+                        return (
+                          <TouchableOpacity key={c.id} disabled={!c.match} onPress={() => setSpread({ ...spread, picked: on ? spread.picked.filter(x => x !== c.id) : [...spread.picked, c.id] })}
+                            style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 8, paddingVertical: 5, opacity: c.match ? 1 : 0.45 }} testID={`tpl-spread-course-${c.id}`}>
+                            <Ionicons name={on ? 'checkbox' : 'square-outline'} size={18} color="#1565c0" />
+                            <Text style={{ flex: 1, textAlign: 'right', fontSize: 12.5, color: '#1a2540' }}>{c.name}{c.section ? ` (${c.section})` : ''}{c.same_section ? '' : ' · شعبة أخرى'}</Text>
+                            <Text style={{ fontSize: 11, color: '#5b6678' }}>متطابق {c.match} من {c.enrolled}{c.grouped ? ` · موزَّع ${c.grouped}` : ''}</Text>
+                          </TouchableOpacity>
+                        );
+                      })}
+                      {spread.courses.length > 0 && (
+                        <View style={{ flexDirection: 'row-reverse', flexWrap: 'wrap', alignItems: 'center', gap: 10, marginTop: 6 }}>
+                          <TouchableOpacity onPress={() => setSpread({ ...spread, onlyFree: !spread.onlyFree })} style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 4 }} testID="tpl-spread-only-free">
+                            <Ionicons name={spread.onlyFree ? 'checkbox' : 'square-outline'} size={16} color="#2e7d32" /><Text style={{ fontSize: 12 }}>لغير الموزَّعين فقط</Text>
+                          </TouchableOpacity>
+                          <TouchableOpacity onPress={() => setSpread({ ...spread, teachers: !spread.teachers })} style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 4 }} testID="tpl-spread-teachers">
+                            <Ionicons name={spread.teachers ? 'checkbox' : 'square-outline'} size={16} color="#2e7d32" /><Text style={{ fontSize: 12 }}>انقل مدرّسي المجموعات أيضاً</Text>
+                          </TouchableOpacity>
+                          <TouchableOpacity onPress={runSpread} disabled={busy || !spread.picked.length} style={[st.primaryBtn, { marginTop: 0, paddingHorizontal: 14 }, (busy || !spread.picked.length) && { opacity: 0.5 }]} testID="tpl-spread-apply">
+                            <Text style={st.primaryTxt}>طبّق على {spread.picked.length} مقرر</Text>
+                          </TouchableOpacity>
+                        </View>
+                      )}
+                    </View>
+                  )}
                   </View>
                 ))}
               </View>

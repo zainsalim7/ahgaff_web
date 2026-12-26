@@ -962,6 +962,9 @@ export const courseGroupsAPI = {
   applyTemplate: (courseId: string, templateId: string, opts?: { include_teachers?: boolean; only_unassigned?: boolean }) =>
     api.post(`/courses/${courseId}/groups/apply-template`, { template_id: templateId, include_teachers: true, only_unassigned: false, ...(opts || {}) }),
   deleteTemplate: (templateId: string) => api.delete(`/group-templates/${templateId}`),
+  templateTargets: (templateId: string, courseId: string) => api.get(`/group-templates/${templateId}/targets`, { params: { course_id: courseId } }),
+  applyTemplateMany: (templateId: string, data: { course_id: string; course_ids: string[]; include_teachers: boolean; only_unassigned: boolean }) =>
+    api.post(`/group-templates/${templateId}/apply-many`, data),
   attendance: (courseId: string) => api.get(`/courses/${courseId}/groups/attendance`),
   detail: (courseId: string, key: string) => api.get(`/courses/${courseId}/groups/${encodeURIComponent(key)}/detail`),
   export: (courseId: string, group?: string) => api.get(`/courses/${courseId}/groups/export`, { params: group ? { group } : {}, responseType: 'blob' }),

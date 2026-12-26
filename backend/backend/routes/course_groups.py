@@ -361,6 +361,85 @@ async def list_group_templates(course_id: str, current_user: dict = Depends(get_
     return {"templates": out, "enrolled_count": len(enrolled)}
 
 
+async def _apply_tpl(db, course: dict, t: dict, include_teachers: bool, only_unassigned: bool) -> tuple:
+    from pymongo import UpdateOne
+    cid = str(course["_id"])
+    existing = {g["key"]: g for g in (course.get("groups") or [])}
+    for g in t.get("groups") or []:
+        cur = existing.get(g["key"])
+        if cur:
+            if include_teachers and g.get("teacher_id"):
+                cur["teacher_id"] = g["teacher_id"]
+        else:
+            existing[g["key"]] = {"key": g["key"], "name": g.get("name") or f"مجموعة {g['key']}", "teacher_id": g.get("teacher_id") if include_teachers else None}
+    groups = list(existing.values())
+    await db.courses.update_one({"_id": course["_id"]}, {"$set": {"groups": groups}})
+    q = {"course_id": cid, "student_id": {"$in": list((t.get("assignments") or {}).keys())}}
+    if only_unassigned:
+        q["$or"] = [{"group": {"$exists": False}}, {"group": None}, {"group": ""}]
+    ops = [UpdateOne({"_id": e["_id"]}, {"$set": {"group": t["assignments"][e["student_id"]]}}) async for e in db.enrollments.find(q, {"student_id": 1})]
+    if ops:
+        await db.enrollments.bulk_write(ops)
+    return groups, ops
+
+
+async def _tpl_targets(db, t: dict, course_id: str) -> list:
+    """مقررات القسم والمستوى (فصل المقرر المفتوح) التي يمكن تعميم القالب عليها"""
+    cur = await _course(db, course_id)
+    keys = list((t.get("assignments") or {}).keys())
+    out = []
+    async for c in db.courses.find({"department_id": t.get("department_id"), "level": t.get("level"), "semester_id": cur.get("semester_id"), "is_deleted": {"$ne": True},
+                                    "is_active": {"$ne": False}, "_id": {"$ne": cur["_id"]}}).sort("name", 1):
+        cid = str(c["_id"])
+        if cid == t.get("source_course_id"):
+            continue
+        total = await db.enrollments.count_documents({"course_id": cid})
+        match = await db.enrollments.count_documents({"course_id": cid, "student_id": {"$in": keys}})
+        grouped = await db.enrollments.count_documents({"course_id": cid, "group": {"$nin": [None, ""]}})
+        out.append({"id": cid, "name": c.get("name", ""), "section": c.get("section") or "", "enrolled": total, "match": match, "grouped": grouped,
+                    "groups": [g.get("key") for g in c.get("groups") or []], "same_section": (c.get("section") or "").strip() == (t.get("section") or "")})
+    out.sort(key=lambda x: (-int(x["same_section"]), -x["match"]))
+    return out
+
+
+@router.get("/group-templates/{template_id}/targets")
+async def group_template_targets(template_id: str, course_id: str, current_user: dict = Depends(get_current_user)):
+    if not _can(current_user):
+        raise HTTPException(status_code=403, detail="غير مصرح لك")
+    db = get_db()
+    t = await db.group_templates.find_one({"_id": _oid(template_id)})
+    if not t:
+        raise HTTPException(status_code=404, detail="القالب غير موجود")
+    return {"courses": await _tpl_targets(db, t, course_id)}
+
+
+class TemplateApplyManyIn(BaseModel):
+    course_id: str
+    course_ids: list
+    include_teachers: bool = False
+    only_unassigned: bool = True
+
+
+@router.post("/group-templates/{template_id}/apply-many")
+async def apply_group_template_many(template_id: str, data: TemplateApplyManyIn, current_user: dict = Depends(get_current_user)):
+    """تعميم القالب على عدة مقررات مختارة من القسم والمستوى نفسيهما"""
+    if not _can(current_user):
+        raise HTTPException(status_code=403, detail="غير مصرح لك")
+    db = get_db()
+    t = await db.group_templates.find_one({"_id": _oid(template_id)})
+    if not t:
+        raise HTTPException(status_code=404, detail="القالب غير موجود")
+    allowed = {x["id"] for x in await _tpl_targets(db, t, data.course_id)}
+    res = []
+    for cid in [str(x) for x in data.course_ids if str(x) in allowed]:
+        course = await _course(db, cid)
+        _, ops = await _apply_tpl(db, course, t, data.include_teachers, data.only_unassigned)
+        await log_activity(current_user, "apply_group_template", "course", cid, course.get("name", ""),
+                           {"summary": f"تعميم قالب «{t.get('name', '')}» على «{course.get('name', '')}» — {len(ops)} طالب", "template_id": template_id})
+        res.append({"id": cid, "name": course.get("name", ""), "applied": len(ops)})
+    return {"results": res, "message": f"عُمّم القالب «{t.get('name', '')}» على {len(res)} مقرر: " + "، ".join(f"{r['name']} ({r['applied']})" for r in res)}
+
+
 @router.post("/courses/{course_id}/groups/apply-template")
 async def apply_group_template(course_id: str, data: TemplateApplyIn, current_user: dict = Depends(get_current_user)):
     """تطبيق قالب: إنشاء مجموعات القالب في المقرر وتعيين الطلاب المتطابقين بضغطة واحدة"""
@@ -371,25 +450,7 @@ async def apply_group_template(course_id: str, data: TemplateApplyIn, current_us
     t = await db.group_templates.find_one({"_id": _oid(data.template_id)})
     if not t:
         raise HTTPException(status_code=404, detail="القالب غير موجود")
-    existing = {g["key"]: g for g in (course.get("groups") or [])}
-    for g in t.get("groups") or []:
-        cur = existing.get(g["key"])
-        if cur:
-            if data.include_teachers and g.get("teacher_id"):
-                cur["teacher_id"] = g["teacher_id"]
-        else:
-            existing[g["key"]] = {"key": g["key"], "name": g.get("name") or f"مجموعة {g['key']}", "teacher_id": g.get("teacher_id") if data.include_teachers else None}
-    groups = list(existing.values())
-    await db.courses.update_one({"_id": course["_id"]}, {"$set": {"groups": groups}})
-
-    q = {"course_id": course_id, "student_id": {"$in": list((t.get("assignments") or {}).keys())}}
-    if data.only_unassigned:
-        q["$or"] = [{"group": {"$exists": False}}, {"group": None}, {"group": ""}]
-    from pymongo import UpdateOne
-    ops = [UpdateOne({"_id": e["_id"]}, {"$set": {"group": t["assignments"][e["student_id"]]}})
-           async for e in db.enrollments.find(q, {"student_id": 1})]
-    if ops:
-        await db.enrollments.bulk_write(ops)
+    groups, ops = await _apply_tpl(db, course, t, data.include_teachers, data.only_unassigned)
     await log_activity(current_user, "apply_group_template", "course", course_id, course.get("name", ""),
                        {"summary": f"تطبيق قالب «{t.get('name', '')}» على «{course.get('name', '')}» — {len(ops)} طالب", "template_id": data.template_id})
     course["groups"] = groups

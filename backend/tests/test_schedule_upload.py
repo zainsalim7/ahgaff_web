@@ -665,3 +665,30 @@ def test_inherit_groups_from_previous_semester(ctx):
         db.enrollments.delete_many({"course_id": {"$in": [str(old), new_id]}})
         db.courses.delete_one({"_id": old})
         db.courses.update_one({"_id": new["_id"]}, {"$unset": {"groups": ""}})
+
+
+def test_group_template_apply_many(ctx):
+    """تعميم قالب المجموعات على عدة مقررات: لغير الموزَّعين فقط وبلا مدرسين افتراضياً، ولا يمسّ مقرراً خارج القسم/المستوى"""
+    from bson import ObjectId
+    src, t1, t2 = ctx["c"][(f"فقه {TAG} - 1", "أ")], ctx["c"][(f"نحو {TAG}", "أ")], ctx["c"][(f"فقه {TAG} - 1", "ب")]
+    tch = list(ctx["t"].values())[0]
+    st = [f"g{i}-{TAG}" for i in range(3)]
+    db.courses.update_one({"_id": ObjectId(src)}, {"$set": {"groups": [{"key": "A", "name": "A", "teacher_id": tch}, {"key": "B", "name": "B", "teacher_id": None}]}})
+    db.enrollments.insert_many([{"course_id": src, "student_id": s, "group": g} for s, g in zip(st, "ABB")] +
+                               [{"course_id": t1, "student_id": st[0]}, {"course_id": t1, "student_id": st[1], "group": "A"}, {"course_id": t2, "student_id": st[2]}])
+    tid = None
+    try:
+        assert requests.post(f"{API}/courses/{src}/groups/save-template", headers=ctx["h"], json={"name": f"قالب {TAG}"}).status_code == 200
+        tid = str(db.group_templates.find_one({"name": f"قالب {TAG}"})["_id"])
+        tg = {c["id"]: c for c in requests.get(f"{API}/group-templates/{tid}/targets", headers=ctx["h"], params={"course_id": src}).json()["courses"]}
+        assert src not in tg and tg[t1]["match"] == 2 and tg[t1]["grouped"] == 1 and tg[t2]["match"] == 1, tg
+        r = requests.post(f"{API}/group-templates/{tid}/apply-many", headers=ctx["h"], json={"course_id": src, "course_ids": [t1, t2, str(ObjectId())]})
+        assert r.status_code == 200 and {x["id"]: x["applied"] for x in r.json()["results"]} == {t1: 1, t2: 1}, r.text
+        assert {e["student_id"]: e.get("group") for e in db.enrollments.find({"course_id": t1})} == {st[0]: "A", st[1]: "A"}
+        assert db.enrollments.find_one({"course_id": t2})["group"] == "B"
+        assert [g["teacher_id"] for g in db.courses.find_one({"_id": ObjectId(t1)})["groups"]] == [None, None]
+    finally:
+        db.enrollments.delete_many({"student_id": {"$in": st}})
+        db.courses.update_many({"_id": {"$in": [ObjectId(x) for x in (src, t1, t2)]}}, {"$unset": {"groups": ""}})
+        if tid:
+            db.group_templates.delete_one({"_id": ObjectId(tid)})
