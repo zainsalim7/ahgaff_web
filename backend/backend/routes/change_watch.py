@@ -47,35 +47,118 @@ def _text(log: dict) -> str:
     return str(d.get("summary") or log.get("entity_name") or d.get("path") or "")[:160]
 
 
+SKIP_ACTIONS = ["login", "logout", "login_failed", "refresh_token", "change_password", "reset_password"]
+NO_EDIT_ROLES = ["student", "parent"]
+OPS = {"post": "إضافة", "put": "تعديل", "patch": "تعديل", "delete": "حذف"}
+FIELD_AR = {"name": "الاسم", "full_name": "الاسم", "teacher_id": "المدرس", "room_id": "القاعة", "course_id": "المقرر", "department_id": "القسم", "faculty_id": "الكلية", "student_id": "الطالب",
+            "day": "اليوم", "slot_number": "الفترة", "level": "المستوى", "section": "الشعبة", "group": "المجموعة", "date": "التاريخ", "start_time": "البداية", "end_time": "النهاية",
+            "status": "الحالة", "title": "العنوان", "note": "ملاحظة", "notes": "ملاحظات", "role": "الدور", "permissions": "الصلاحيات", "is_active": "نشط", "credit_hours": "الساعات",
+            "duration_minutes": "المدة (د)", "pinned_start_time": "وقت البداية", "student_ids": "الطلاب", "code": "الرمز", "reason": "السبب", "count": "العدد", "field": "الحقل", "saved": "حُفظ",
+            "semester_id": "الفصل", "username": "اسم الدخول", "slot_type": "النوع", "target_day": "إلى يوم", "target_slot": "إلى فترة", "mode": "الوضع"}
+HIDE = {"path", "method", "summary", "body", "shifted", "via"}
+
+
+def _base_q(days: int) -> dict:
+    return {"timestamp": {"$gte": _since(days)}, "entity_type": {"$in": list(AREA_OF)}, "action": {"$nin": SKIP_ACTIONS}, "user_role": {"$nin": NO_EDIT_ROLES}}
+
+
+def _ids(log: dict) -> set:
+    d = log.get("details") or {}
+    return set(HEX.findall(f"{log.get('entity_id') or ''} {d.get('path') or ''} {json.dumps(d.get('body') or {}, ensure_ascii=False, default=str)}"))
+
+
+async def _labels(db, ids: set) -> dict:
+    """معرّف ← وصف مقروء (مقرر، خانة، محاضرة، طالب، مستخدم، مدرس، قاعة، قسم)"""
+    oids = [ObjectId(x) for x in ids]
+    q = {"_id": {"$in": oids}}
+    out, deps = {}, {str(d["_id"]): d.get("name", "") async for d in db.departments.find({}, {"name": 1})}
+    out.update({k: f"قسم {v}" for k, v in deps.items() if k in ids})
+    slots = await db.weekly_schedule.find(q).to_list(None)
+    lects = await db.lectures.find(q, {"course_id": 1, "date": 1, "start_time": 1}).to_list(None)
+    cids = {str(x.get("course_id")) for x in slots + lects if x.get("course_id")} | ids
+    cn = {}
+    async for c in db.courses.find({"_id": {"$in": [ObjectId(x) for x in cids if ObjectId.is_valid(x)]}}, {"name": 1, "department_id": 1, "level": 1, "section": 1}):
+        cn[str(c["_id"])] = f"«{(c.get('name') or '').strip()}» ({deps.get(c.get('department_id'), '')} م{c.get('level')}{' ' + c['section'] if c.get('section') else ''})"
+    out.update({k: f"المقرر {v}" for k, v in cn.items() if k in ids})
+    for s in slots:
+        out[str(s["_id"])] = f"خانة {cn.get(str(s.get('course_id')), 'مقرر')} — {s.get('day')} {s.get('actual_start_time') or 'ف' + str(s.get('slot_number'))}"
+    for x in lects:
+        out[str(x["_id"])] = f"محاضرة {cn.get(str(x.get('course_id')), 'مقرر')} — {x.get('date')} {x.get('start_time') or ''}"
+    for col, lab, f in (("students", "الطالب", "full_name"), ("users", "المستخدم", "full_name"), ("teachers", "المدرس", "full_name"), ("rooms", "القاعة", "name"), ("faculties", "", "name"),
+                        ("schedule_free_slots", "خانة حرة", "title"), ("roles", "الدور", "name")):
+        async for x in db[col].find(q, {f: 1, "name": 1}):
+            out.setdefault(str(x["_id"]), f"{lab} {x.get(f) or x.get('name') or ''}".strip())
+    return out
+
+
+def _val(v, names: dict) -> str:
+    if isinstance(v, bool):
+        return "نعم" if v else "لا"
+    if isinstance(v, str) and HEX.fullmatch(v):
+        return names.get(v, "عنصر محذوف")
+    if isinstance(v, list):
+        return "، ".join(_val(x, names) for x in v[:6]) + ("…" if len(v) > 6 else "")
+    return str(v)[:80]
+
+
+def _describe(log: dict, names: dict) -> dict:
+    d = log.get("details") or {}
+    act = str(log.get("action") or "")
+    ar = str(log.get("action_ar") or "")
+    path_ids = HEX.findall(f"{log.get('entity_id') or ''} {d.get('path') or ''}")
+    target = (log.get("entity_name") or "").strip() or next((names[x] for x in path_ids if x in names), "") or ("عنصر حُذف لاحقاً" if path_ids else "")
+    tail = [p for p in str(d.get("path") or "").split("/")[3:] if p and not HEX.fullmatch(p)]
+    op = OPS.get(act.split("_")[0], "") if log.get("auto") else ""
+    what = ar if ar and ar != act else act.replace("_", " ")
+    fields = {**{k: v for k, v in d.items() if k not in HIDE and not isinstance(v, (dict, list))}, **(d.get("body") or {})}
+    parts = [f"{FIELD_AR.get(k, k)}: {_val(v, names)}" for k, v in list(fields.items())[:10]]
+    return {"at": _iso(log.get("timestamp")), "area": AREAS[AREA_OF[log["entity_type"]]][0], "op": op, "what": what + (f" ({'/'.join(tail)})" if log.get("auto") and tail else ""),
+            "target": target, "detail": str(d.get("summary") or "")[:300], "fields": parts, "sensitive": bool(SENSITIVE.search(act))}
+
+
 @router.get("/admin/change-watch")
-async def change_watch(days: int = 7, current_user: dict = Depends(get_current_user)):
-    """المستخدمون النشطون خلال الفترة وتعديلاتهم المؤثرة مجمّعة حسب المجال"""
+async def change_watch(days: int = 7, min_ops: int = 5, current_user: dict = Depends(get_current_user)):
+    """أصحاب صلاحيات التعديل النشطون خلال الفترة — بلا دخول/خروج وبلا الطلاب"""
     _admin(current_user)
     db = get_db()
-    q = {"timestamp": {"$gte": _since(days)}, "entity_type": {"$in": list(AREA_OF)}}
     users: dict = {}
-    async for log in db.activity_logs.find(q).sort("timestamp", -1).limit(20000):
+    async for log in db.activity_logs.find(_base_q(days), {"details": 0}).sort("timestamp", -1).limit(30000):
         key = str(log.get("user_id") or log.get("username") or "")
         if not key:
             continue
         u = users.setdefault(key, {"user_id": str(log.get("user_id") or ""), "username": log.get("username") or "", "role": log.get("user_role") or "",
-                                   "count": 0, "sensitive": 0, "last": _iso(log.get("timestamp")), "areas": {}, "items": []})
+                                   "count": 0, "sensitive": 0, "last": _iso(log.get("timestamp")), "areas": {}, "ops": {"إضافة": 0, "تعديل": 0, "حذف": 0}})
         area = AREA_OF[log["entity_type"]]
+        act = str(log.get("action") or "")
         u["count"] += 1
         u["areas"][area] = u["areas"].get(area, 0) + 1
-        hot = bool(SENSITIVE.search(str(log.get("action") or "")))
-        u["sensitive"] += hot
-        if len(u["items"]) < 40:
-            u["items"].append({"at": _iso(log.get("timestamp")), "area": AREAS[area][0], "action": log.get("action_ar") or log.get("action") or "", "text": _text(log), "sensitive": hot})
+        u["sensitive"] += bool(SENSITIVE.search(act))
+        kind = "حذف" if "delete" in act or "wipe" in act else "إضافة" if re.match(r"post_|create|add|import|generate|issue", act) else "تعديل"
+        u["ops"][kind] += 1
     ids = [ObjectId(k) for k in users if ObjectId.is_valid(k)]
-    names = {str(x["_id"]): x async for x in db.users.find({"_id": {"$in": ids}}, {"full_name": 1, "is_active": 1})}
+    names = {str(x["_id"]): x async for x in db.users.find({"_id": {"$in": ids}}, {"full_name": 1})}
     out = []
     for k, u in users.items():
+        if u["count"] < min_ops:
+            continue
         u["full_name"] = (names.get(k) or {}).get("full_name") or u["username"]
         u["areas"] = [{"key": a, "label": AREAS[a][0], "count": n} for a, n in sorted(u["areas"].items(), key=lambda x: -x[1])]
         out.append(u)
-    out.sort(key=lambda u: (-u["sensitive"], -u["count"]))
+    out.sort(key=lambda u: -u["count"])
     return {"days": days, "users": out}
+
+
+@router.get("/admin/change-watch/user")
+async def change_watch_user(user_id: str = "", username: str = "", days: int = 7, area: str = "", current_user: dict = Depends(get_current_user)):
+    """تفصيل عمليات مستخدم واحد: ماذا فعل، على أي عنصر، وما القيم التي أرسلها"""
+    _admin(current_user)
+    db = get_db()
+    q = {**_base_q(days), **({"user_id": user_id} if user_id else {"username": username})}
+    if area in AREAS:
+        q["entity_type"] = {"$in": list(AREAS[area][1])}
+    logs = await db.activity_logs.find(q).sort("timestamp", -1).to_list(600)
+    names = await _labels(db, set().union(*[_ids(x) for x in logs]) if logs else set())
+    return {"items": [_describe(x, names) for x in logs], "truncated": len(logs) == 600}
 
 
 async def _checks(db, logs: list) -> tuple:
@@ -171,7 +254,7 @@ async def change_watch_analyze(data: AnalyzeIn, current_user: dict = Depends(get
     _admin(current_user)
     db = get_db()
     who = {"user_id": data.user_id} if data.user_id else {"username": data.username}
-    logs = await db.activity_logs.find({**who, "timestamp": {"$gte": _since(data.days)}, "entity_type": {"$in": list(AREA_OF)}}).sort("timestamp", -1).to_list(5000)
+    logs = await db.activity_logs.find({**who, **_base_q(data.days)}).sort("timestamp", -1).to_list(5000)
     if not logs:
         raise HTTPException(status_code=404, detail="لا تعديلات مؤثرة لهذا المستخدم في الفترة")
     findings, scope = await _checks(db, logs)

@@ -11,6 +11,16 @@ const btn: React.CSSProperties = { padding: '7px 16px', borderRadius: 999, borde
 
 const UserCard = ({ u, days }: { u: any; days: number }) => {
   const [open, setOpen] = useState(false);
+  const [items, setItems] = useState<any>(null);
+  const [area, setArea] = useState('');
+  const [q, setQ] = useState('');
+  const loadItems = (a: string) => {
+    setArea(a); setItems(null); setOpen(true);
+    api.get('/admin/change-watch/user', { params: { user_id: u.user_id, username: u.username, days, area: a } }).then((r) => setItems(r.data)).catch(() => setItems({ items: [] }));
+  };
+  const shown = (items?.items || []).filter((it: any) => !q.trim() || `${it.what} ${it.target} ${it.detail} ${it.fields.join(' ')}`.includes(q.trim()));
+  const byDay: Record<string, any[]> = {};
+  shown.forEach((it: any) => { (byDay[it.at.slice(0, 10)] = byDay[it.at.slice(0, 10)] || []).push(it); });
   const [res, setRes] = useState<any>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
@@ -33,9 +43,11 @@ const UserCard = ({ u, days }: { u: any; days: number }) => {
         </div>
       </div>
       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 8 }}>
-        <span style={pill('#1a2540', '#e2e8f0')}>{u.count} تعديل</span>
-        {u.sensitive > 0 && <span style={pill('#b91c1c', '#fef2f2')}>{u.sensitive} حساس (حذف/فتح/تراجع)</span>}
-        {u.areas.map((a: any) => <span key={a.key} style={pill('#475569', '#f8fafc')}>{a.label}: {a.count}</span>)}
+        <span style={pill('#1a2540', '#e2e8f0')}>{u.count} عملية</span>
+        <span style={pill('#15803d', '#f0fdf4')}>إضافة {u.ops['إضافة']}</span>
+        <span style={pill('#1565c0', '#eff6ff')}>تعديل {u.ops['تعديل']}</span>
+        <span style={pill('#b91c1c', '#fef2f2')}>حذف {u.ops['حذف']}</span>
+        {u.sensitive > 0 && <span style={pill('#b45309', '#fffbeb')}>{u.sensitive} حساس</span>}
       </div>
       {!!err && <div style={{ color: '#b91c1c', fontSize: 12.5, marginTop: 8 }} data-testid="watch-error">{err}</div>}
       {res && (
@@ -52,12 +64,36 @@ const UserCard = ({ u, days }: { u: any; days: number }) => {
           ))}
         </div>
       )}
-      <div style={{ marginTop: 8, fontSize: 12.5, color: '#1565c0', cursor: 'pointer', fontWeight: 700 }} onClick={() => setOpen(!open)} data-testid="watch-items-toggle">{open ? 'إخفاء العمليات' : `عرض آخر ${u.items.length} عملية`}</div>
-      {open && u.items.map((it: any, i: number) => (
-        <div key={i} style={{ fontSize: 12.5, color: it.sensitive ? '#b91c1c' : '#334155', padding: '4px 0', borderBottom: '1px solid #f1f5f9' }} data-testid="watch-item">
-          <span style={{ color: '#94a3b8' }}>{it.at}</span> — <b>{it.area}</b> — {it.action}{it.text ? `: ${it.text}` : ''}
+      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 10, alignItems: 'center' }}>
+        <span style={{ fontSize: 12.5, color: '#64748b' }}>تفصيل العمليات:</span>
+        <span style={{ ...pill(open && !area ? '#fff' : '#1a2540', open && !area ? '#1a2540' : '#e2e8f0'), cursor: 'pointer' }} onClick={() => (open && !area ? setOpen(false) : loadItems(''))} data-testid="watch-items-toggle">الكل</span>
+        {u.areas.map((a: any) => (
+          <span key={a.key} style={{ ...pill(open && area === a.key ? '#fff' : '#475569', open && area === a.key ? '#1a2540' : '#f8fafc'), cursor: 'pointer', border: '1px solid #e2e8f0' }} onClick={() => loadItems(a.key)} data-testid={`watch-area-${a.key}`}>{a.label}: {a.count}</span>
+        ))}
+      </div>
+      {open && (
+        <div style={{ marginTop: 8 }} data-testid="watch-items">
+          {!items && <div style={{ fontSize: 12.5, color: '#64748b' }}>جارٍ التحميل…</div>}
+          {items && <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="ابحث في العمليات (اسم مقرر، طالب، يوم…)" style={{ padding: '6px 10px', borderRadius: 8, border: '1px solid #cbd5e1', fontFamily: 'inherit', fontSize: 12.5, width: 300, marginBottom: 6 }} data-testid="watch-items-search" />}
+          {items?.truncated && <div style={{ fontSize: 12, color: '#b45309' }}>تُعرض أحدث 600 عملية فقط — اختر مجالاً أو فترة أقصر.</div>}
+          {Object.entries(byDay).map(([day, list]) => (
+            <div key={day}>
+              <div style={{ fontSize: 12.5, fontWeight: 800, color: '#1a2540', background: '#f1f5f9', padding: '4px 10px', borderRadius: 6, margin: '8px 0 4px' }}>{day} — {list.length} عملية</div>
+              {list.map((it: any, i: number) => (
+                <div key={i} style={{ padding: '6px 4px', borderBottom: '1px solid #f1f5f9', fontSize: 12.5, color: '#1e293b' }} data-testid="watch-item">
+                  <span style={{ color: '#94a3b8' }}>{it.at.slice(11)}</span>{' '}
+                  {!!it.op && <span style={pill(it.op === 'حذف' ? '#b91c1c' : it.op === 'إضافة' ? '#15803d' : '#1565c0', '#f8fafc')}>{it.op}</span>}{' '}
+                  <b style={{ color: it.sensitive ? '#b91c1c' : '#1a2540' }}>{it.what}</b>
+                  {!!it.target && <span> ← {it.target}</span>}
+                  {!!it.detail && <div style={{ color: '#334155', marginTop: 2 }}>{it.detail}</div>}
+                  {!!it.fields.length && <div style={{ color: '#64748b', marginTop: 2 }}>{it.fields.join(' · ')}</div>}
+                </div>
+              ))}
+            </div>
+          ))}
+          {items && !shown.length && <div style={{ fontSize: 12.5, color: '#64748b' }}>لا عمليات.</div>}
         </div>
-      ))}
+      )}
     </div>
   );
 };
@@ -82,7 +118,7 @@ export default function ChangeWatch() {
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, flexWrap: 'wrap', gap: 8 }}>
                 <div>
                   <div style={{ fontSize: 20, fontWeight: 800, color: '#1a2540' }}>مراقبة التعديلات</div>
-                  <div style={{ fontSize: 12.5, color: '#64748b' }}>التعديلات المؤثرة مجمّعة حسب المستخدم. «حلّل» يفحص أثرها الفعلي الآن ويقترح الحل — لا يغيّر شيئاً.</div>
+                  <div style={{ fontSize: 12.5, color: '#64748b' }}>عمليات الإضافة والتعديل والحذف لأصحاب الصلاحيات (بلا الدخول والخروج وبلا الطلاب). اضغط مجالاً لتفصيل كل عملية، و«حلّل» لفحص أثرها الآن.</div>
                 </div>
                 <select value={days} onChange={(e) => setDays(+e.target.value)} style={{ padding: '7px 10px', borderRadius: 8, border: '1px solid #cbd5e1', fontFamily: 'inherit' }} data-testid="watch-days">
                   {[1, 3, 7, 14, 30].map((d) => <option key={d} value={d}>{d === 1 ? 'آخر يوم' : `آخر ${d} أيام`}</option>)}

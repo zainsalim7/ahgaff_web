@@ -477,7 +477,25 @@ def _describe_request(method: str, path: str):
     return f"{_METHOD_AR.get(method, method)} — {seg}", seg
 
 
-async def _auto_log_request(method: str, path: str, auth_header: str):
+def _log_body(raw: bytes) -> dict:
+    """ملخّص آمن لما أرسله المستخدم (بلا كلمات مرور/رموز) — يُفصّل العملية في سجل المراقبة"""
+    try:
+        d = json.loads(raw.decode("utf-8")) if raw and len(raw) < 8000 else None
+    except Exception:
+        return {}
+    if not isinstance(d, dict):
+        return {}
+    out = {}
+    for k, v in list(d.items())[:25]:
+        if _re.search(r"pass|token|secret|key|otp|pin_code", str(k), _re.I) or v is None or v == "":
+            continue
+        if isinstance(v, (list, dict)):
+            v = f"{len(v)} عنصر" if len(json.dumps(v, ensure_ascii=False, default=str)) > 120 else v
+        out[str(k)[:40]] = v[:160] if isinstance(v, str) else v
+    return {"body": out} if out else {}
+
+
+async def _auto_log_request(method: str, path: str, auth_header: str, body: bytes = b""):
     """تسجيل تلقائي لعملية كتابة لم تُسجَّل يدوياً"""
     try:
         user = {}
@@ -504,7 +522,7 @@ async def _auto_log_request(method: str, path: str, auth_header: str):
             "entity_type": entity_type,
             "entity_id": None,
             "entity_name": None,
-            "details": {"path": path, "method": method},
+            "details": {"path": path, "method": method, **_log_body(body)},
             "ip_address": None,
             "user_agent": None,
             "faculty_id": user.get("faculty_id"),
@@ -538,14 +556,22 @@ class AutoActivityLogMiddleware:
                 status_holder["status"] = message["status"]
             await send(message)
 
+        _buf = {"b": b""}
+
+        async def recv_tap():  # نسخة من جسم الطلب للسجل فقط — الطلب يمرّ كما هو
+            msg = await receive()
+            if msg.get("type") == "http.request" and len(_buf["b"]) < 8000:
+                _buf["b"] += msg.get("body", b"") or b""
+            return msg
+
         try:
-            await self.app(scope, receive, send_wrapper)
+            await self.app(scope, recv_tap, send_wrapper)
         finally:
             _activity_ctx.reset(token)
 
         if 200 <= status_holder["status"] < 300 and not ctx["manual"]:
             headers = {k.decode().lower(): v.decode() for k, v in scope.get("headers", [])}
-            asyncio.create_task(_auto_log_request(scope["method"], path, headers.get("authorization", "")))
+            asyncio.create_task(_auto_log_request(scope["method"], path, headers.get("authorization", ""), _buf["b"] if "json" in headers.get("content-type", "") else b""))
 
 
 app.add_middleware(AutoActivityLogMiddleware)
@@ -635,7 +661,7 @@ async def root_health_check():
 @app.get("/api/health")
 async def api_health_check_direct():
     """Direct API health check endpoint"""
-    return {"status": "ok", "message": "Server is running", "build": "2027.01.07-11"}
+    return {"status": "ok", "message": "Server is running", "build": "2027.01.07-12"}
 
 @app.get("/")
 async def root():
