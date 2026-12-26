@@ -218,6 +218,7 @@ export const MENU_ITEMS: MenuItem[] = [
   { id: 'default-credentials', label: 'بيانات الدخول الافتراضية 🔑', icon: 'key', path: '/default-credentials', category: 'administrative', permissions: [], adminOnly: true },
   { id: 'roles', label: 'الأدوار والصلاحيات', icon: 'key', path: '/manage-roles', category: 'administrative', permissions: [PERMISSIONS.MANAGE_ROLES] },
   { id: 'activity-logs', label: 'سجلات النشاط', icon: 'list', path: '/activity-logs', category: 'administrative', permissions: ['view_activity_logs'] },
+  { id: 'change-watch', label: 'مراقبة التعديلات', icon: 'shield-checkmark', path: '/change-watch', category: 'administrative', permissions: [], adminOnly: true },
   // الأرشيف الدراسي
   { id: 'archives-divider', label: 'الأرشيف الدراسي', icon: 'archive', path: '', category: 'academic', permissions: [PERMISSIONS.VIEW_ARCHIVE] },
   { id: 'archives', label: 'الفصول المؤرشفة', icon: 'archive', path: '/archives', category: 'academic', permissions: [PERMISSIONS.VIEW_ARCHIVE] },

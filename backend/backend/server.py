@@ -245,6 +245,7 @@ from routes.schedule_upload_pdf import router as schedule_upload_pdf_router
 from routes.schedule_smart import router as schedule_smart_router
 from routes.schedule_combined import router as schedule_combined_router
 from routes.schedule_free import router as schedule_free_router
+from routes.change_watch import router as change_watch_router
 from routes.student_counts_report import router as student_counts_router
 from routes.stats_center import router as stats_center_router
 from routes.stats_center_pdf import router as stats_center_pdf_router
@@ -634,7 +635,7 @@ async def root_health_check():
 @app.get("/api/health")
 async def api_health_check_direct():
     """Direct API health check endpoint"""
-    return {"status": "ok", "message": "Server is running", "build": "2027.01.07-9"}
+    return {"status": "ok", "message": "Server is running", "build": "2027.01.07-11"}
 
 @app.get("/")
 async def root():
@@ -19848,6 +19849,12 @@ async def get_activity_logs(
             "department_id": log.get("department_id"),
             "timestamp": ts
         })
+    # 👤 الاسم الكامل لصاحب العملية (السجل يحفظ اسم الدخول فقط، وهو رقم عند بعض المستخدمين)
+    _uids = list({ObjectId(r["user_id"]) for r in result if r.get("user_id") and ObjectId.is_valid(str(r["user_id"]))})
+    _names = {str(u["_id"]): u.get("full_name") or "" async for u in db.users.find({"_id": {"$in": _uids}}, {"full_name": 1})}
+    _by_un = {u["username"]: u.get("full_name") or "" async for u in db.users.find({"username": {"$in": list({r["username"] for r in result if r.get("username")})}}, {"username": 1, "full_name": 1})}
+    for r in result:
+        r["full_name"] = _names.get(str(r.get("user_id") or "")) or _by_un.get(r.get("username")) or ""
     
     return {
         "logs": result,
@@ -19935,6 +19942,7 @@ async def get_activity_logs_stats(
     # إحصائيات حسب اليوم
     pipeline = [
         {"$match": query},
+        {"$match": {"timestamp": {"$type": "date"}}},
         {
             "$group": {
                 "_id": {"$dateToString": {"format": "%Y-%m-%d", "date": "$timestamp"}},
@@ -19952,7 +19960,7 @@ async def get_activity_logs_stats(
     return {
         "total": total,
         "by_action": [{"action": a["_id"], "action_ar": ACTION_TRANSLATIONS.get(a["_id"], a["_id"]), "count": a["count"]} for a in by_action],
-        "by_user": [{"username": u["_id"], "count": u["count"]} for u in by_user],
+        "by_user": [{"username": (await db.users.find_one({"username": u["_id"]}, {"full_name": 1}) or {}).get("full_name") or u["_id"], "count": u["count"]} for u in by_user],
         "by_day": [{"date": d["_id"], "count": d["count"]} for d in by_day]
     }
 
@@ -20163,6 +20171,7 @@ app.include_router(schedule_upload_pdf_router, prefix="/api")
 app.include_router(schedule_smart_router, prefix="/api")
 app.include_router(schedule_combined_router, prefix="/api")
 app.include_router(schedule_free_router, prefix="/api")
+app.include_router(change_watch_router, prefix="/api")
 app.include_router(student_counts_router, prefix="/api")
 app.include_router(stats_center_router, prefix="/api")
 app.include_router(stats_center_pdf_router, prefix="/api")

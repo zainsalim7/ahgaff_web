@@ -248,6 +248,7 @@ export default function RootLayout() {
           <Stack.Screen name="report-teacher-attendance" options={{ title: 'حضور الأساتذة' }} />
           <Stack.Screen name="report-absent-students" options={{ title: 'الطلاب المتغيبون' }} />
           <Stack.Screen name="activity-logs" options={{ title: 'سجلات النشاط' }} />
+          <Stack.Screen name="change-watch" options={{ title: 'مراقبة التعديلات' }} />
           <Stack.Screen name="teaching-load" options={{ title: 'العبء التدريسي' }} />
           <Stack.Screen name="teaching-load-report" options={{ title: 'تقارير العبء التدريسي' }} />
           <Stack.Screen name="weekly-schedule" options={{ title: 'الجدول الأسبوعي' }} />
