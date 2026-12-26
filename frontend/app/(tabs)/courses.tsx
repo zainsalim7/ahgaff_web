@@ -1753,6 +1753,17 @@ export default function AddCourseScreen() {
                   <Text style={styles.menuText}>{enrollingAll ? 'جاري التسجيل...' : 'تسجيل تلقائي للكل'}</Text>
                 </TouchableOpacity>
               )}
+              <TouchableOpacity style={styles.menuItem} testID="inherit-groups-btn" onPress={async () => {
+                setOpenMenuId(null);
+                const say = (m: string) => (Platform.OS === 'web' ? window.alert(m) : Alert.alert('توزيع المجموعات', m));
+                try {
+                  const d = (await api.post('/courses/groups/inherit')).data;
+                  say(d.lines?.length ? d.lines.join('\n') : 'لا يوجد طلاب بلا مجموعة يمكن توزيعهم من فصل سابق (لا تسجيل، أو أسماء المجموعات مختلفة)');
+                } catch (e: any) { say(e?.response?.data?.detail || 'حدث خطأ'); }
+              }}>
+                <Ionicons name="git-branch-outline" size={18} color="#2e7d32" />
+                <Text style={styles.menuText}>توزيع الطلاب على المجموعات (من الفصل السابق)</Text>
+              </TouchableOpacity>
               <TouchableOpacity style={styles.menuItem} testID="sync-enrollments-btn" onPress={async () => {
                 setOpenMenuId(null);
                 const scope = filterDept && filterDept !== 'all' ? 'لطلاب هذا القسم' : 'لجميع الطلاب';
