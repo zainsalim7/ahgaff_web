@@ -634,7 +634,7 @@ async def root_health_check():
 @app.get("/api/health")
 async def api_health_check_direct():
     """Direct API health check endpoint"""
-    return {"status": "ok", "message": "Server is running", "build": "2027.01.07-7"}
+    return {"status": "ok", "message": "Server is running", "build": "2027.01.07-8"}
 
 @app.get("/")
 async def root():
@@ -7325,8 +7325,14 @@ async def auto_enroll_matching_students(course_id: str, current_user: dict = Dep
         await db.enrollments.insert_one(_en_doc)
         enrolled += 1
     
+    try:  # 👥 من سُجّل الآن يأخذ مجموعته من الفصل السابق إن وُجدت
+        from routes.course_groups import inherit_groups as _ig, inherit_lines as _il
+        _gl = _il(await _ig(db, [course_id]))
+    except Exception as _e:  # noqa: BLE001
+        logging.warning(f"inherit groups failed: {_e}")
+        _gl = []
     return {
-        "message": f"تم تسجيل {enrolled} طالب في المقرر",
+        "message": f"تم تسجيل {enrolled} طالب في المقرر" + ("\n" + "\n".join(_gl) if _gl else ""),
         "enrolled": enrolled,
         "already_enrolled": already,
         "total_matching": len(students)
@@ -7389,7 +7395,14 @@ async def sync_students_enrollments(
             added += 1
         if stale or missing:
             students_fixed += 1
+    try:  # 👥 من سُجّل الآن يأخذ مجموعته من الفصل السابق إن وُجدت
+        from routes.course_groups import inherit_groups as _ig, inherit_lines as _il
+        _gl = _il(await _ig(db))
+    except Exception as _e:  # noqa: BLE001
+        logging.warning(f"inherit groups failed: {_e}")
+        _gl = []
     return {
+        "groups_inherited": _gl,
         "message": f"🔄 تمت المزامنة: فُحص {processed} طالباً — صُحح {students_fixed} (أُزيل {removed} تسجيلاً قديماً غير مطابق وأُضيف {added} ناقصاً)",
         "students_checked": processed, "students_fixed": students_fixed, "removed": removed, "added": added,
     }
@@ -7470,6 +7483,13 @@ async def auto_enroll_all_courses(
         if enrolled > 0:
             details.append(f"{course.get('name', '')} ({course.get('code', '')}): +{enrolled} طالب")
     
+    try:  # 👥 من سُجّل الآن يأخذ مجموعته من الفصل السابق إن وُجدت
+        from routes.course_groups import inherit_groups as _ig, inherit_lines as _il
+        _gl = _il(await _ig(db))
+    except Exception as _e:  # noqa: BLE001
+        logging.warning(f"inherit groups failed: {_e}")
+        _gl = []
+    details += _gl
     return {
         "message": f"تم معالجة {courses_processed} مقرر وتسجيل {total_enrolled} طالب جديد",
         "courses_processed": courses_processed,

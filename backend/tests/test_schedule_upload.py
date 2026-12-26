@@ -638,3 +638,30 @@ def test_heal_stuck_commit(ctx):
     requests.post(f"{API}/schedule-upload/batches/{bid}/rollback", headers=ctx["h"])
     _wait(ctx, bid, "rolled_back")
     assert db.weekly_schedule.count_documents({"department_id": ctx["dep"]}) == 0
+
+
+def test_inherit_groups_from_previous_semester(ctx):
+    """👥 طالب مسجَّل بلا مجموعة يأخذ مجموعته من مقرر فصل سابق له المجموعات نفسها؛ الموزَّع يدوياً والمقرر السابق لا يُمسّان"""
+    from bson import ObjectId
+    new_id = ctx["c"][(f"فقه {TAG} - 1", "أ")]
+    new = db.courses.find_one({"_id": ObjectId(new_id)})
+    grp = [{"key": "A", "name": "A", "teacher_id": None}, {"key": "B", "name": "B", "teacher_id": None}]
+    old = db.courses.insert_one({**{k: v for k, v in new.items() if k != "_id"}, "name": f"قديم {TAG}", "semester_id": "prev-" + TAG, "groups": grp}).inserted_id
+    db.courses.update_one({"_id": new["_id"]}, {"$set": {"groups": grp}})
+    st = [f"s{i}-{TAG}" for i in range(4)]
+    db.enrollments.insert_many([{"course_id": str(old), "student_id": s, "group": g} for s, g in zip(st, "AABB")])
+    db.enrollments.insert_many([{"course_id": new_id, "student_id": st[0]}, {"course_id": new_id, "student_id": st[2], "group": ""},
+                                {"course_id": new_id, "student_id": st[3], "group": "A"}, {"course_id": new_id, "student_id": f"x-{TAG}"}])
+    try:
+        r = requests.post(f"{API}/courses/groups/inherit", headers=ctx["h"])
+        assert r.status_code == 200, r.text
+        mine = [x for x in r.json()["results"] if x["course_id"] == new_id]
+        assert mine and mine[0]["assigned"] == 2 and mine[0]["left"] == 1 and mine[0]["source"] == f"قديم {TAG}", r.json()
+        got = {e["student_id"]: e.get("group") for e in db.enrollments.find({"course_id": new_id})}
+        assert got == {st[0]: "A", st[2]: "B", st[3]: "A", f"x-{TAG}": None}, got
+        assert [e["group"] for e in db.enrollments.find({"course_id": str(old)}).sort("student_id", 1)] == list("AABB")
+        assert not [x for x in requests.post(f"{API}/courses/groups/inherit", headers=ctx["h"]).json()["results"] if x["course_id"] == new_id]
+    finally:
+        db.enrollments.delete_many({"course_id": {"$in": [str(old), new_id]}})
+        db.courses.delete_one({"_id": old})
+        db.courses.update_one({"_id": new["_id"]}, {"$unset": {"groups": ""}})

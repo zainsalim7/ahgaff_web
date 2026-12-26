@@ -1045,6 +1045,11 @@ async def create_groups(batch_id: str, current_user: dict) -> int:
         seen.add(key)
         r = await db.courses.update_one({"_id": ObjectId(e["c"]), "groups.key": {"$ne": e["g"]}}, {"$push": {"groups": {"key": e["g"], "name": e["mkg"], "teacher_id": e["t"] or None}}})
         n += r.modified_count
+    try:  # 👥 الطلاب المسجَّلون يأخذون مجموعاتهم من مقرر الفصل السابق ذي المجموعات نفسها
+        from .course_groups import inherit_groups
+        await inherit_groups(db, [k[0] for k in seen])
+    except Exception:  # noqa: BLE001
+        pass
     if n:
         await log_activity(current_user, "create_import_groups", "courses", str(b["_id"]), b.get("filename", ""), {"summary": f"إنشاء {n} مجموعة (فارغة) من ملف الجدول عبر البناء الذكي"})
     return n

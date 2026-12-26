@@ -105,6 +105,57 @@ async def _view(db, course: dict) -> dict:
     }
 
 
+async def inherit_groups(db, course_ids: Optional[list] = None) -> list:
+    """👥 توزيع تلقائي: الطالب المسجَّل بلا مجموعة يأخذ مجموعته من مقرر فصل سابق لنفس القسم/المستوى/الشعبة له المجموعات نفسها — لا يُغيَّر طالب موزَّع ولا يُمسّ المقرر السابق"""
+    import re
+    from pymongo import UpdateOne
+    from services import schedule_scope as _ss
+    q = {"groups.0": {"$exists": True}, "is_deleted": {"$ne": True}}
+    if course_ids is not None:
+        q["_id"] = {"$in": [ObjectId(x) for x in course_ids if ObjectId.is_valid(str(x))]}
+    elif _ss.current():
+        q["semester_id"] = _ss.current()
+    none = {"$or": [{"group": {"$exists": False}}, {"group": None}, {"group": ""}]}
+    nk = lambda n: re.sub(r"[\d٠-٩\s()\-]+|عملي|نظري", "", str(n or ""))  # noqa: E731
+    out = []
+    async for c in db.courses.find(q):
+        cid, keys = str(c["_id"]), {g.get("key") for g in c.get("groups") or []}
+        free = [e["student_id"] async for e in db.enrollments.find({"course_id": cid, **none}, {"student_id": 1})]
+        if not free:
+            continue
+        best = None
+        async for o in db.courses.find({"_id": {"$ne": c["_id"]}, "department_id": c.get("department_id"), "level": c.get("level"), "groups.0": {"$exists": True},
+                                        "semester_id": {"$ne": c.get("semester_id")}, "is_deleted": {"$ne": True}}):
+            if (o.get("section") or "").strip() != (c.get("section") or "").strip() or {g.get("key") for g in o.get("groups") or []} != keys:
+                continue
+            amap = {e["student_id"]: e["group"] async for e in db.enrollments.find({"course_id": str(o["_id"]), "student_id": {"$in": free}, "group": {"$in": list(keys)}}, {"student_id": 1, "group": 1})}
+            rank = (nk(o.get("name")) == nk(c.get("name")), len(amap), o["_id"].generation_time)
+            if amap and (best is None or rank > best[0]):
+                best = (rank, o, amap)
+        if not best:
+            continue
+        _, o, amap = best
+        r = await db.enrollments.bulk_write([UpdateOne({"course_id": cid, "student_id": sid, **none}, {"$set": {"group": g}}) for sid, g in amap.items()])
+        if r.modified_count:
+            out.append({"course_id": cid, "course": c.get("name", ""), "source": o.get("name", ""), "assigned": r.modified_count, "left": len(free) - r.modified_count})
+    return out
+
+
+def inherit_lines(res: list) -> list:
+    return [f"👥 {x['course']}: وُزّع {x['assigned']} طالب على المجموعات كتوزيع «{x['source']}»" + (f" — بقي {x['left']} بلا مجموعة" if x["left"] else "") for x in res]
+
+
+@router.post("/courses/groups/inherit")
+async def inherit_groups_now(current_user: dict = Depends(get_current_user)):
+    """تطبيق التوزيع التلقائي على كل مقررات الفصل الحالي ذات المجموعات"""
+    if not _can(current_user):
+        raise HTTPException(status_code=403, detail="غير مصرح لك")
+    res = await inherit_groups(get_db())
+    if res:
+        await log_activity(current_user, "inherit_groups", "courses", "", "", {"summary": f"توزيع تلقائي على المجموعات من الفصل السابق: {sum(x['assigned'] for x in res)} طالب في {len(res)} مقرر"})
+    return {"results": res, "lines": inherit_lines(res)}
+
+
 @router.get("/courses/{course_id}/groups")
 async def get_course_groups(course_id: str, current_user: dict = Depends(get_current_user)):
     db = get_db()
